@@ -37,7 +37,7 @@ Failure text is actionable and sanitized, and it never carries raw provider payl
 ## It costs almost nothing to keep running
 
 A menu bar app runs all day, so every byte it holds and every wakeup it causes is paid for all day.
-Idle means idle: with the popover closed, nothing renders, nothing polls, and the only work that runs is a background task an extension declared.
+Idle means idle: once launched, with the popover closed and no turn or workspace edit in progress, nothing paints and nothing polls; the only work that runs is a background task an extension declared plus the re-render of the views whose data that task changed.
 The agent CLI runs only while a turn runs, and a browser engine or a script VM per widget has no place in the host.
 Memory, idle CPU, and wakeups have stated budgets that are measured on the packaged app, and a change that breaks a budget is a regression like a failing test.
 Every extension runs inside host-enforced limits, so one extension can never spend the machine on behalf of the rest.

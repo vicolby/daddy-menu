@@ -114,13 +114,13 @@ The rendering decision that matters most: **extension code produces a view tree,
 
 - **Launch.**
   At every core start, including a restart, the core instantiates the root layout and every widget in it and calls each one's `render` once, with the popover still closed, so the shell holds a tree for every widget before the first click.
-  A view that wants data calls `invoke` from that render, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one.
+  A view that wants data calls `invoke` from that render, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one; that later `render` cannot `invoke` again, so launch fetches each widget's data once.
   The shell only stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
-  It then reports visibility, and the core calls `render` on each visible widget; a view that wants fresh data calls `invoke` from that render, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place.
+  It then reports visibility, and the core calls `render` on each visible widget; a view that wants fresh data calls `invoke` from that render, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place and which cannot `invoke` again.
 - **Background update.**
-  A `background` tick writes to the shared store and posts an update, and the core re-renders the views whose data that tick changed, even while the popover is closed, so the retained frame stays the last real render.
+  A `background` tick writes to the shared store and posts an update, and the core re-renders the views whose data that tick changed, even while the popover is closed, so the retained frame stays the last real render; an `invoke` from that re-render is refused, because the tick already fetched the data.
   With the popover closed nothing paints and nothing polls: the tick and that re-render are the only work, and while no window is visible the shell only stores the new trees; it diffs, lays out, and paints them when a window next becomes visible.
 - **Agent turn.**
   Composer text goes to the core; the core rejects an overlapping turn, opens a change session, runs the agent, rebuilds changed modules as files land, and on turn end derives Keep/Undo from the actual diff and sends it to the shell.
@@ -158,31 +158,24 @@ The core runs each call with a context deadline and wazero's close-on-context-do
 | Named server action | none | 20 s wall clock | Two full HTTP timeouts, enough for one retry against a slow provider, and short enough that a hung provider shows as unavailable instead of an unexplained wait |
 | `background` | none | 30 s wall clock | Half the 60-second minimum tick, so a tick always finishes or is cut off before the next grid tick and ticks never pile up |
 
-Server actions and `background` also have a 1 s cap on guest compute, the call's wall time minus time blocked in host calls.
-Normalizing a response in TinyGo takes milliseconds, so 1 s is a wide margin, and it holds a runaway loop to under 2% of one core per minute-tick instead of half a core; view calls need no separate cap because their 50 ms deadline already is one.
-
 - **One call at a time per instance.**
   A wazero module instance does not take concurrent calls, so the core queues calls into each instance and runs them in order.
   An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
-- **Bounded queue.**
-  Pending renders of one instance coalesce into one, because only the latest tree matters.
-  Other pending calls are capped at 32 per instance: a person clicks a few times a second and a widget has a handful of actions, so 32 is far past legitimate use while keeping a looping `invoke` from growing core memory.
-  A call past the cap is refused at once; an `invoke` fails with a busy error through `on_message`, and an input event is dropped.
 - **Cut off means closed.**
   When a call hits a hard limit, the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
-  The next trigger (an input, a server result, a background tick, a visibility render) instantiates a fresh instance; three consecutive cut-offs suspend the module until its source changes, so a module that always hangs costs three deadlines rather than one per trigger.
+  The next trigger (an input, a server result, a background tick, a visibility render) instantiates a fresh instance.
 
-Host calls that reach outside the core have their own limits per call into the extension.
-Because calls are serialized and host calls are synchronous, an instance has at most one request or process in flight at a time.
+Host calls that start work outside the calling instance have their own limits; HTTP and process counts are per call into the extension.
+Because calls are serialized and HTTP and process exec are synchronous, a server instance has at most one request or process in flight at a time.
 
-| Host call | Count | Time | Output | Reason |
-| --- | --- | --- | --- | --- |
-| HTTP request | 16 | 10 s each | 4 MiB response body | A recipe fetches a few endpoints or pages, so 16 covers it and stops a request loop; provider APIs answer in well under a second, so past 10 s the truthful state is unavailable |
-| Process exec | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
+| Host call | Callable from | Count | Time | Output | Reason |
+| --- | --- | --- | --- | --- | --- |
+| `invoke` (`dm_view`) | `on_event`, and the `render` the host runs at launch or on popover open; from any other call, including the `render` after `on_message` or after a background re-render, it returns a refused error to the view | One pending or in-flight call per named action per view; a second `invoke` of that action is coalesced into the existing call | The named action's 20 s deadline | One `on_message` result, shared by coalesced calls | A user action or a popover open is what asks for fresh data, so a render the host ran because data arrived can never start another fetch and `invoke` cannot loop; coalescing keeps repeated clicks from queueing duplicate fetches |
+| HTTP request | Server actions and `background` | 16 | 10 s each | 4 MiB response body | A recipe fetches a few endpoints or pages, so 16 covers it and stops a request loop; provider APIs answer in well under a second, so past 10 s the truthful state is unavailable |
+| Process exec | Server actions and `background` | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
 
-Every other host result, such as a file or store read, is capped at 4 MiB, because each result is copied into a 16 MiB linear memory and the guest needs the rest to decode it.
-A result over its cap fails the host call with an explicit limit error instead of returning truncated data, so a widget never parses half a response as if it were whole.
+An HTTP or process result over its output cap fails the host call with an explicit limit error instead of returning truncated data, so a widget never parses half a response as if it were whole.
 
 ## Security boundaries
 

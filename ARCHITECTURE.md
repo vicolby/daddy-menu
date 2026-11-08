@@ -64,7 +64,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
   Only normalized results of server actions cross into a view.
 - **One generic invoke, one host ABI.**
   A view reaches server actions only through `invoke(extension, action, input)`, answered asynchronously through `on_message`.
-  `invoke` is callable only from `on_event`: the SDK exposes it only on the context `on_event` receives, and a raw import call from any other export traps like any other guest fault.
+  `invoke` is callable only from `on_event`: the SDK exposes it only on the context `on_event` receives, and a raw import call from any other export traps like any other guest fault, and a trap is handled as a cut-off (see extension limits).
   New capability is a new, versioned entry in `dm_server` or `dm_view`, never a function for one widget.
   Libraries an extension wants are compiled into its own module, so reach beyond the SDK never grows a host allowlist.
 - **Views render purely and fetch on `shown`.**
@@ -142,7 +142,7 @@ The first implementation spike either confirms each number or revises it in this
 | Idle CPU, popover closed, no background task due | < 0.1% of one core averaged over 10 min | No render loop, no polling; the shell sleeps on the run loop and the Go scheduler parks when no goroutine is runnable |
 | Host wakeups while idle | at most one per coalesced background tick | All background tasks align to one shared timer grid with the 60-second minimum from baby-menu, so ten extensions wake the machine once a minute, not ten times |
 | Resident memory, shell + core, 10 typical widgets | ≤ 60 MB closed, ≤ 80 MB open | A native Metal shell with no browser engine, one Go runtime, and TinyGo modules of a few hundred KB each |
-| Per-instance linear memory | 16 MiB cap by default | Enforced by wazero's memory page limit; an instance that hits it traps and its widget shows the failure |
+| Per-instance linear memory | 16 MiB cap by default | Enforced by wazero's memory page limit; an instance that hits it traps, and a trap is handled as a cut-off |
 | Launch render, 10 widgets, warm module and compilation caches | ≤ 300 ms from core start to a first tree per widget in the shell, once per core start | One instantiation from the compilation cache plus one `render` per widget and one layout `render`, each a few milliseconds; the instances it creates are the ones that serve afterwards, so it adds no resident memory beyond the closed budget, and once the server results its `shown` events requested have arrived the core is idle. A cold cache adds one TinyGo build per uncached module, as in save to updated widget |
 | Tray click to complete first frame | ≤ 16 ms p95 | The launch render guarantees retained trees, and with a warm atlas the first frame needs no core round trip and lays out only trees that changed while hidden |
 | View tree received to pixels, 10-widget popover | ≤ 4 ms p95 | Key/hash diffing touches only changed nodes; layout and paint are proportional to damage |
@@ -170,7 +170,7 @@ The core runs each call, including instantiation, with a context deadline and wa
   Each deadline starts when its call begins executing, not when it is queued, so a call is never cut off for time spent waiting; a queued `invoke` waits only for the calls ahead of it on the same server instance, each bounded by its own deadline (up to 30 s behind a `background` tick).
   An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
 - **Cut off means closed.**
-  When a call hits a hard limit, the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
+  When a call hits a hard limit or traps (a panic, the memory cap, or an illegal `invoke`), the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
   A server result whose issuing view instance was closed is discarded.
   A cut-off view stays in that state, ignoring input and background updates, until its next `shown` occasion; only then does the core create a fresh instance, which receives that one `shown` event.

@@ -8,7 +8,7 @@ import (
 	"reflect"
 )
 
-// ErrClosed is a short read or write. The connection closed.
+// ErrClosed reports a short read or write, or any transport I/O failure.
 var ErrClosed = errors.New("wire: connection closed")
 
 // ErrProtocol is an oversized frame, a malformed frame, or an unknown kind.
@@ -49,7 +49,7 @@ func Prepare(s Schema) *Prepared {
 }
 
 // Read reads one typed message.
-// A short read, including a close before the next frame, returns ErrClosed.
+// Transport failures, including a close before the next frame, return ErrClosed.
 // An oversized or malformed frame returns ErrProtocol.
 // An unknown kind returns *UnknownKindError.
 func Read(r io.Reader, p *Prepared) (any, error) {

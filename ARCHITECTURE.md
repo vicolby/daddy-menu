@@ -75,7 +75,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 - **WASI, minimally.**
   Modules target TinyGo's `wasip1` so the Go standard library works, but the core configures WASI with no preopened directories and no sockets; only clock, random, and stdout/stderr (routed to the extension log) are live.
 - **Contracts have one source.**
-  The host ABI, the view tree encoding, and the SDK types are defined once in the core's Go `sdk/abi` package.
+  The host ABI, the view tree encoding, and the SDK types are defined once in the Go `sdk/abi` package.
   A generator emits the shell's encode and decode; the generated file is tracked and CI fails when it is stale, as baby-menu does for `@babymenu/contracts`.
   The wire envelope is host-internal and is defined once in the core wire schema, not in `sdk/abi`, and that schema is what the generator runs on today.
   Every module records the ABI version it was built against, and the core refuses to instantiate a module from an unknown major version with a truthful error.
@@ -203,7 +203,7 @@ An HTTP or process result over its output cap fails the host call with an explic
 | --- | --- |
 | `shell/` | Odin shell: platform layer (AppKit through Objective-C interop), renderer, layout, component kit, generated wire codec and ABI decoder |
 | `core/` | Go core: agent runtime and adapters, change sessions, builder, wazero host, store, scheduler, socket server |
-| `sdk/` | Go SDK shipped into each workspace; `sdk/abi` is the single contract source |
+| `sdk/` | Go SDK shipped into each workspace |
 | `extensions/` | Shipped managed defaults (starter widget), recipes, and the workspace `AGENTS.md` |
 | `tests/` | Unit, end-to-end, and packaged-app budget tests |
 

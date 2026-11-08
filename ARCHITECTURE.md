@@ -79,7 +79,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 - **Contracts have one source.**
   The host ABI, the view tree encoding, and the SDK types are defined once in the Go `sdk/abi` package.
   A generator emits the shell's encode and decode; the generated file is tracked and CI fails when it is stale, as baby-menu does for `@babymenu/contracts`.
-  The wire envelope is host-internal and is defined once in the core wire schema, not in `sdk/abi`, and that schema is what the generator runs on today.
+  The wire envelope is host-internal and is defined once in the core wire schema, not in `sdk/abi`; the generator runs on that schema and on the `sdk/abi` view tree encoding.
   Every module records the ABI version it was built against, and the core refuses to instantiate a module from an unknown major version with a truthful error.
 - **Module lifetime.**
   An unchanged module instance stays alive across renders, invokes, and background ticks, so module-scope values remain an ephemeral cache that resets on code edits and restarts.
@@ -99,7 +99,7 @@ Change sessions, Keep/Undo, seeding of managed defaults, recipes, and the agent 
 The rendering decision that matters most: **extension code produces a view tree, the shell draws it, and no extension code runs per frame.**
 
 - **View tree.**
-  `render` returns a flat, versioned binary encoding of nodes (box, row, column, grid, text, image, path, and the host component kit: card, badge, progress, table, button, select, field) with stable keys and per-node content hashes.
+  `render` returns a flat, versioned binary encoding of nodes (box, row, column, grid, text, image, path, and the host component kit: card, badge, progress, status, table, button, select, field; ABI 1.0 ships box, row, column, text, card, badge, button, progress, and status) with stable keys and per-node content hashes.
   The SDK builds it in linear memory; the core copies the bytes out once and forwards them unchanged.
   A tree identical to the last one sent (same root hash) is not sent at all.
 - **The component kit lives in the shell.**

@@ -1,0 +1,212 @@
+// Package view builds the view tree a view module returns.
+// A widget writes nested constructor calls and Finish returns the encoded tree.
+package view
+
+import (
+	"encoding/binary"
+	"errors"
+	"math"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/vicolby/daddy-menu/sdk/abi"
+)
+
+// ErrDuplicateKey reports two nodes in one tree with the same key.
+var ErrDuplicateKey = errors.New("view: duplicate key")
+
+// ErrInvalidNode reports a zero Node, one no constructor made.
+var ErrInvalidNode = errors.New("view: node has no kind")
+
+// Node is one node and its children. Make one with a constructor.
+type Node struct {
+	kind      abi.NodeKind
+	props     []byte
+	propCount uint16
+	children  []Node
+	key       string
+	keyed     bool
+}
+
+// Key gives the node a key that stays with it when its siblings move.
+// Use it on list items. It must be unique among the node's siblings.
+func (n Node) Key(key string) Node {
+	n.key, n.keyed = key, true
+	return n
+}
+
+// Box is a plain container.
+func Box(children ...Node) Node { return Node{kind: abi.KindBox, children: children} }
+
+// Row lays its children out horizontally.
+func Row(children ...Node) Node { return Node{kind: abi.KindRow, children: children} }
+
+// Column lays its children out vertically.
+func Column(children ...Node) Node { return Node{kind: abi.KindColumn, children: children} }
+
+// Text is a run of text.
+func Text(text string) Node { return labeled(abi.KindText, text) }
+
+// Card is a titled kit container.
+func Card(title string, children ...Node) Node {
+	n := labeled(abi.KindCard, title)
+	n.children = children
+	return n
+}
+
+// Badge is a short kit label.
+func Badge(label string) Node { return labeled(abi.KindBadge, label) }
+
+// Button is a kit button. Pressing it sends handler and payload to on_event.
+func Button(label string, handler uint32, payload []byte) Node {
+	n := labeled(abi.KindButton, label)
+	n.props = appendU32(n.props, abi.PropHandler, handler)
+	n.props = appendBlob(n.props, abi.PropPayload, abi.TypeBytes, payload)
+	n.propCount += 2
+	return n
+}
+
+// Progress is a kit progress bar. value is a fraction of the whole.
+func Progress(value float32) Node {
+	props := appendPropHeader(nil, abi.PropValue, abi.TypeF32)
+	props = binary.LittleEndian.AppendUint32(props, math.Float32bits(value))
+	return Node{kind: abi.KindProgress, props: props, propCount: 1}
+}
+
+// Status is a kit status line reporting state, described by label.
+func Status(state abi.StatusState, label string) Node {
+	n := labeled(abi.KindStatus, label)
+	n.props = appendU32(n.props, abi.PropState, uint32(state))
+	n.propCount++
+	return n
+}
+
+// Finish encodes root and its descendants, with hashes and keys filled in.
+// It returns ErrInvalidNode or ErrDuplicateKey for a tree that would not decode.
+func Finish(root Node) ([]byte, error) {
+	b := builder{keys: map[uint64]struct{}{}}
+	b.buf = binary.LittleEndian.AppendUint16(b.buf, abi.ABIMajor)
+	b.buf = binary.LittleEndian.AppendUint16(b.buf, abi.ABIMinor)
+	countAt := len(b.buf)
+	b.buf = binary.LittleEndian.AppendUint32(b.buf, 0)
+
+	if _, err := b.emit(root, abi.RootParent, childKey(0, root, 0)); err != nil {
+		return nil, err
+	}
+	binary.LittleEndian.PutUint32(b.buf[countAt:], b.count)
+	return b.buf, nil
+}
+
+type builder struct {
+	buf   []byte
+	keys  map[uint64]struct{}
+	count uint32
+}
+
+// emit writes n and its descendants in pre-order and returns n's hash.
+func (b *builder) emit(n Node, parent uint32, nodeKey uint64) (uint64, error) {
+	if n.kind == 0 {
+		return 0, ErrInvalidNode
+	}
+	if _, dup := b.keys[nodeKey]; dup {
+		return 0, ErrDuplicateKey
+	}
+	b.keys[nodeKey] = struct{}{}
+
+	index := b.count
+	b.count++
+	b.buf = binary.LittleEndian.AppendUint64(b.buf, nodeKey)
+	b.buf = append(b.buf, byte(n.kind))
+	b.buf = binary.LittleEndian.AppendUint32(b.buf, parent)
+	hashAt := len(b.buf)
+	b.buf = binary.LittleEndian.AppendUint64(b.buf, 0)
+	b.buf = binary.LittleEndian.AppendUint16(b.buf, n.propCount)
+	b.buf = append(b.buf, n.props...)
+
+	// Props are self-delimiting and the child count closes the list, so no two trees share an input.
+	h := newHash().byte(byte(n.kind)).uint64(uint64(n.propCount)).bytes(n.props).uint64(uint64(len(n.children)))
+	for i, c := range n.children {
+		childHash, err := b.emit(c, index, childKey(nodeKey, c, uint32(i)))
+		if err != nil {
+			return 0, err
+		}
+		h = h.uint64(childHash)
+	}
+	sum := h.sum()
+	binary.LittleEndian.PutUint64(b.buf[hashAt:], sum)
+	return sum, nil
+}
+
+// The tags keep an authored key from colliding with a position.
+const (
+	tagPosition byte = 1
+	tagAuthored byte = 2
+)
+
+// childKey derives n's key from its parent's key and its authored key, or else its position.
+func childKey(parent uint64, n Node, position uint32) uint64 {
+	if n.keyed {
+		return newHash().uint64(parent).byte(tagAuthored).bytes([]byte(n.key)).sum()
+	}
+	return newHash().uint64(parent).byte(tagPosition).uint64(uint64(position)).sum()
+}
+
+// hash is FNV-1a over the input with a final avalanche, so a one-bit input change reaches every output bit.
+// The shell only compares the result, so the function can change without an ABI break.
+type hash uint64
+
+func newHash() hash { return 14695981039346656037 }
+
+func (h hash) byte(b byte) hash { return (h ^ hash(b)) * 1099511628211 }
+
+func (h hash) bytes(p []byte) hash {
+	for _, b := range p {
+		h = h.byte(b)
+	}
+	return h
+}
+
+func (h hash) uint64(v uint64) hash {
+	for i := 0; i < 8; i++ {
+		h = h.byte(byte(v >> (8 * i)))
+	}
+	return h
+}
+
+func (h hash) sum() uint64 {
+	v := uint64(h)
+	v ^= v >> 33
+	v *= 0xff51afd7ed558ccd
+	v ^= v >> 33
+	v *= 0xc4ceb9fe1a85ec53
+	v ^= v >> 33
+	return v
+}
+
+func labeled(kind abi.NodeKind, label string) Node {
+	return Node{kind: kind, props: appendText(nil, label), propCount: 1}
+}
+
+// appendText replaces invalid UTF-8, so one bad provider byte cannot fail the whole tree.
+func appendText(props []byte, text string) []byte {
+	if !utf8.ValidString(text) {
+		text = strings.ToValidUTF8(text, "�")
+	}
+	return appendBlob(props, abi.PropText, abi.TypeString, []byte(text))
+}
+
+func appendU32(props []byte, id abi.PropID, v uint32) []byte {
+	props = appendPropHeader(props, id, abi.TypeU32)
+	return binary.LittleEndian.AppendUint32(props, v)
+}
+
+func appendBlob(props []byte, id abi.PropID, typ abi.PropType, v []byte) []byte {
+	props = appendPropHeader(props, id, typ)
+	props = binary.LittleEndian.AppendUint32(props, uint32(len(v)))
+	return append(props, v...)
+}
+
+func appendPropHeader(props []byte, id abi.PropID, typ abi.PropType) []byte {
+	props = binary.LittleEndian.AppendUint16(props, uint16(id))
+	return append(props, byte(typ))
+}

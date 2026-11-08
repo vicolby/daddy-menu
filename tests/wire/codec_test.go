@@ -252,14 +252,14 @@ func TestBackToBack(t *testing.T) {
 
 func TestWriteRejectsNonMessage(t *testing.T) {
 	var buf bytes.Buffer
-	if err := wire.Write(&buf, nil); err == nil || errors.Is(err, wire.ErrProtocol) {
+	if err := wire.Write(&buf, nil); !errors.Is(err, wire.ErrProtocol) {
 		t.Fatalf("nil: %v", err)
 	}
 	hello := shellHello()
-	if err := wire.Write(&buf, &hello); err == nil || errors.Is(err, wire.ErrProtocol) {
+	if err := wire.Write(&buf, &hello); !errors.Is(err, wire.ErrProtocol) {
 		t.Fatalf("pointer: %v", err)
 	}
-	if err := wire.Write(&buf, 1); err == nil || errors.Is(err, wire.ErrProtocol) {
+	if err := wire.Write(&buf, 1); !errors.Is(err, wire.ErrProtocol) {
 		t.Fatalf("int: %v", err)
 	}
 	if buf.Len() != 0 {

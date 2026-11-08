@@ -81,14 +81,11 @@ func Read(r io.Reader, p *Prepared) (any, error) {
 }
 
 // Write writes one typed message. msg is a schema value, not a pointer.
+// Any other value returns ErrProtocol.
 func Write(w io.Writer, p *Prepared, msg any) error {
-	if msg == nil {
-		return errors.New("wire: nil message")
-	}
-	t := reflect.TypeOf(msg)
-	m, ok := p.byType[t]
+	m, ok := p.byType[reflect.TypeOf(msg)]
 	if !ok {
-		return fmt.Errorf("wire: unknown message %s", t)
+		return ErrProtocol
 	}
 	payload := encode(p.order, m, reflect.ValueOf(msg))
 	n := len(payload) + 2

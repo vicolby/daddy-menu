@@ -140,8 +140,8 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	if err.kind != .None {
 		return
 	}
-	frame_len, ok := endian.get_u32(hdr[:], BYTE_ORDER)
-	if !ok || frame_len < 2 {
+	frame_len, _ := endian.get_u32(hdr[:], BYTE_ORDER)
+	if frame_len < 2 {
 		err.kind = .Protocol
 		return
 	}
@@ -155,11 +155,7 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	if err.kind != .None {
 		return
 	}
-	msg_kind, kind_ok := endian.get_u16(body[:2], BYTE_ORDER)
-	if !kind_ok {
-		err.kind = .Protocol
-		return
-	}
+	msg_kind, _ := endian.get_u16(body[:2], BYTE_ORDER)
 	payload := body[2:]
 	switch msg_kind {
 {{range .Messages}}	case {{.KindConst}}:
@@ -189,12 +185,8 @@ decode_{{.Snake}} :: proc(payload: []byte) -> (msg: Message, err: Error) {
 		err.kind = .Protocol
 		return
 	}
-{{$name := .Name}}{{range $i, $f := .Fields}}{{if .U8}}	{{.Name}} := payload[{{.Offset}}]
-{{else}}	{{.Name}}, ok_{{$i}} := endian.get_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER)
-	if !ok_{{$i}} {
-		err.kind = .Protocol
-		return
-	}
+{{$name := .Name}}{{range .Fields}}{{if .U8}}	{{.Name}} := payload[{{.Offset}}]
+{{else}}	{{.Name}}, _ := endian.get_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER)
 {{end}}{{end}}	msg = {{$name}}{
 {{range .Fields}}		{{.Name}} = {{.Name}},
 {{end}}	}
@@ -205,10 +197,7 @@ decode_{{.Snake}} :: proc(payload: []byte) -> (msg: Message, err: Error) {
 write_{{.Snake}} :: proc(w: io.Writer, m: {{.Name}}) -> (err: Error) {
 	payload: [{{.Size}}]byte
 {{range .Fields}}{{if .U8}}	payload[{{.Offset}}] = m.{{.Name}}
-{{else}}	if !endian.put_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER, m.{{.Name}}) {
-		err.kind = .Protocol
-		return
-	}
+{{else}}	endian.put_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER, m.{{.Name}})
 {{end}}{{end}}	return write_frame(w, {{.KindConst}}, payload[:])
 }
 {{end}}
@@ -216,14 +205,8 @@ write_{{.Snake}} :: proc(w: io.Writer, m: {{.Name}}) -> (err: Error) {
 write_frame :: proc(w: io.Writer, kind: u16, payload: []byte) -> (err: Error) {
 	frame := make([]byte, 4 + len(payload) + 2)
 	defer delete(frame)
-	if !endian.put_u32(frame[0:4], BYTE_ORDER, u32(len(payload) + 2)) {
-		err.kind = .Protocol
-		return
-	}
-	if !endian.put_u16(frame[4:6], BYTE_ORDER, kind) {
-		err.kind = .Protocol
-		return
-	}
+	endian.put_u32(frame[0:4], BYTE_ORDER, u32(len(payload) + 2))
+	endian.put_u16(frame[4:6], BYTE_ORDER, kind)
 	copy(frame[6:], payload)
 	err.kind = write_exact(w, frame)
 	return

@@ -1,0 +1,62 @@
+# Runs `make lint`, `make test`, and `make build`.
+#
+# Pinned from the current official releases:
+# - actions/checkout v7.0.1 (3d3c42e5aac5ba805825da76410c181273ba90b1)
+# - actions/setup-go v7.0.0 (b7ad1dad31e06c5925ef5d2fc7ad053ef454303e)
+# - Go 1.27.3 (https://go.dev/VERSION)
+# - staticcheck 2026.2.2 via `go install honnef.co/go/tools/cmd/staticcheck@2026.2.2`
+#   (https://staticcheck.dev/docs/getting-started/)
+# - Odin dev-2026-11a (https://github.com/odin-lang/Odin/releases/tag/dev-2026-11a)
+#   check flags `-vet -strict-style` (odin check -help)
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Lint, test, build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go 1.27.3
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.3"
+          # No go.sum yet, so there is nothing to key a module cache on.
+          cache: false
+
+      - name: Install staticcheck 2026.2.2
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+          staticcheck -version
+
+      - name: Install Odin dev-2026-11a
+        run: |
+          set -euo pipefail
+          url="https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-linux-amd64-dev-2026-11a.tar.gz"
+          sha="65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618"
+          curl -fsSL -o "${RUNNER_TEMP}/odin.tar.gz" "$url"
+          echo "${sha}  ${RUNNER_TEMP}/odin.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/odin"
+          tar -xzf "${RUNNER_TEMP}/odin.tar.gz" -C "${RUNNER_TEMP}/odin" --strip-components=1
+          test -x "${RUNNER_TEMP}/odin/odin"
+          echo "${RUNNER_TEMP}/odin" >> "${GITHUB_PATH}"
+
+      - name: Lint
+        run: make lint
+
+      - name: Test
+        run: make test
+
+      - name: Build
+        run: make build

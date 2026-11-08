@@ -55,7 +55,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
-| `view.wasm` | `<id>/view/` | `render`, `on_event`, `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view`: log, clock, `invoke` (async server-action request). Nothing privileged |
+| `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view`: log, clock, `invoke` (async server-action request, from `on_event` only). Nothing privileged |
 | `server.wasm` | `<id>/server/`, optional | named actions, optional `background` | `dm_server`: HTTP, process exec, filesystem read/write, shared store, notifications, log, clock |
 | `layout.wasm` | root `layout/`, optional | `render` | same as `dm_view`, plus the active widget list |
 
@@ -64,8 +64,14 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
   Only normalized results of server actions cross into a view.
 - **One generic invoke, one host ABI.**
   A view reaches server actions only through `invoke(extension, action, input)`, answered asynchronously through `on_message`.
+  `invoke` is callable only from `on_event`: the SDK exposes it only on the context `on_event` receives, and a raw import call from any other export traps like any other guest fault.
   New capability is a new, versioned entry in `dm_server` or `dm_view`, never a function for one widget.
   Libraries an extension wants are compiled into its own module, so reach beyond the SDK never grows a host allowlist.
+- **Views render purely and fetch on `shown`.**
+  `render` is a pure function of view state and never calls `invoke`; server data enters a view only through `on_message`, and every `on_event` and `on_message` is followed by a `render`.
+  The host delivers the lifecycle event `shown` through `on_event` at launch, when the popover opens, right after the first `render` of a new view instance (a newly added widget or a re-instantiation after a cut-off), after a build swap of the widget's view or server module, and when a pinned widget window is shown; a view that wants fresh data calls `invoke` from it.
+  User input arrives through `on_event` as before, and `shown` is part of the SDK contract in `sdk/abi` alongside the input event kinds.
+  Because `render` and `on_message` cannot `invoke`, a server result can never start another fetch, so a view cannot loop.
 - **WASI, minimally.**
   Modules target TinyGo's `wasip1` so the Go standard library works, but the core configures WASI with no preopened directories and no sockets; only clock, random, and stdout/stderr (routed to the extension log) are live.
 - **Contracts have one source.**
@@ -80,7 +86,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 1. The core watches the workspace (FSEvents through the Go watcher), debounces, and maps changed files to the affected modules.
 2. It runs the pinned TinyGo, together with the Go toolchain TinyGo requires (see open questions), against the changed module with `-no-debug`, writing output content-addressed by source hash under `~/.daddy-menu/cache/modules/`.
 3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
-4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash, then swaps atomically and closes the old instance.
+4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash, then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
 5. A build or instantiate failure leaves the old instance serving and attaches the sanitized compiler error to that widget's card; a root layout that fails falls back to the built-in column, and the reason is visible, not just logged.
 
 Change sessions, Keep/Undo, seeding of managed defaults, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
@@ -108,22 +114,22 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **Input.**
   The shell hit-tests against its retained tree and sends `(widget, handler id, payload)` to the core, which calls `on_event` and returns the next tree.
   Text fields, focus, and IME are owned by the shell; the extension receives committed values.
-- **Pinned widgets** are additional shell windows rendering the same retained tree, so pinning costs a window, not a second render.
+- **Pinned widgets** are additional shell windows rendering the same retained tree, so pinning costs a window, not a second render; showing a pinned window delivers `shown` to its widget, so it refreshes without the popover.
 
 ## Data flow
 
 - **Launch.**
   At every core start, including a restart, the core instantiates the root layout and every widget in it and calls each one's `render` once, with the popover still closed, so the shell holds a tree for every widget before the first click.
-  A view that wants data calls `invoke` from that render, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one; that later `render` cannot `invoke` again, so launch fetches each widget's data once.
+  It then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
   The shell only stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
-  It then reports visibility, and the core calls `render` on each visible widget; a view that wants fresh data calls `invoke` from that render, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place and which cannot `invoke` again.
+  It then reports visibility, and the core delivers `shown` to each visible widget; a view that wants fresh data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place.
 - **Background update.**
-  A `background` tick writes to the shared store and posts an update, and the core re-renders the views whose data that tick changed, even while the popover is closed, so the retained frame stays the last real render; an `invoke` from that re-render is refused, because the tick already fetched the data.
+  A `background` tick writes to the shared store and posts an update, which the core delivers through `on_message` to the views whose data that tick changed, each followed by a `render`, even while the popover is closed, so the retained frame stays the last real render.
   With the popover closed nothing paints and nothing polls: the tick and that re-render are the only work, and while no window is visible the shell only stores the new trees; it diffs, lays out, and paints them when a window next becomes visible.
 - **Agent turn.**
-  Composer text goes to the core; the core rejects an overlapping turn, opens a change session, runs the agent, rebuilds changed modules as files land, and on turn end derives Keep/Undo from the actual diff and sends it to the shell.
+  Composer text goes to the core; the core rejects an overlapping turn, opens a change session, runs the agent, rebuilds changed modules as files land (each swapped or new widget receives `shown` and fetches its data), and on turn end derives Keep/Undo from the actual diff and sends it to the shell.
 
 ## Budgets
 
@@ -137,11 +143,11 @@ The first implementation spike either confirms each number or revises it in this
 | Host wakeups while idle | at most one per coalesced background tick | All background tasks align to one shared timer grid with the 60-second minimum from baby-menu, so ten extensions wake the machine once a minute, not ten times |
 | Resident memory, shell + core, 10 typical widgets | ≤ 60 MB closed, ≤ 80 MB open | A native Metal shell with no browser engine, one Go runtime, and TinyGo modules of a few hundred KB each |
 | Per-instance linear memory | 16 MiB cap by default | Enforced by wazero's memory page limit; an instance that hits it traps and its widget shows the failure |
-| Launch render, 10 widgets, warm module and compilation caches | ≤ 300 ms from core start to a first tree per widget in the shell, once per core start | One instantiation from the compilation cache plus one `render` per widget and one layout `render`, each a few milliseconds; the instances it creates are the ones that serve afterwards, so it adds no resident memory beyond the closed budget, and once the server results it requested have arrived the core is idle. A cold cache adds one TinyGo build per uncached module, as in save to updated widget |
+| Launch render, 10 widgets, warm module and compilation caches | ≤ 300 ms from core start to a first tree per widget in the shell, once per core start | One instantiation from the compilation cache plus one `render` per widget and one layout `render`, each a few milliseconds; the instances it creates are the ones that serve afterwards, so it adds no resident memory beyond the closed budget, and once the server results its `shown` events requested have arrived the core is idle. A cold cache adds one TinyGo build per uncached module, as in save to updated widget |
 | Tray click to complete first frame | ≤ 16 ms p95 | The launch render guarantees retained trees, and with a warm atlas the first frame needs no core round trip and lays out only trees that changed while hidden |
 | View tree received to pixels, 10-widget popover | ≤ 4 ms p95 | Key/hash diffing touches only changed nodes; layout and paint are proportional to damage |
 | Input to updated pixels | ≤ 16 ms p95 | One socket round trip plus one `on_event` and `render` call, each bounded by the limits below |
-| Save to updated widget | ≤ 3 s p50 | TinyGo build time dominates; wazero compile and swap are milliseconds |
+| Save to updated widget | ≤ 3 s p50 | TinyGo build time dominates; wazero compile, swap, and the view's next `render` are milliseconds, and its data follows from the `shown` event |
 
 The core and shell each expose counters (RSS, wakeups, render and paint timings per widget) to a development-only stats view and to the budget test, so every number above is read from the product rather than estimated.
 
@@ -164,14 +170,14 @@ The core runs each call with a context deadline and wazero's close-on-context-do
 - **Cut off means closed.**
   When a call hits a hard limit, the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
-  The next trigger (an input, a server result, a background tick, a visibility render) instantiates a fresh instance.
+  The next trigger (an input, a server result, a background update, a popover open) instantiates a fresh instance, which receives `shown` like any new instance.
 
-Host calls that start work outside the calling instance have their own limits; HTTP and process counts are per call into the extension.
+Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.
 Because calls are serialized and HTTP and process exec are synchronous, a server instance has at most one request or process in flight at a time.
 
 | Host call | Callable from | Count | Time | Output | Reason |
 | --- | --- | --- | --- | --- | --- |
-| `invoke` (`dm_view`) | `on_event`, and the `render` the host runs at launch or on popover open; from any other call, including the `render` after `on_message` or after a background re-render, it returns a refused error to the view | One pending or in-flight call per named action per view; a second `invoke` of that action is coalesced into the existing call | The named action's 20 s deadline | One `on_message` result, shared by coalesced calls | A user action or a popover open is what asks for fresh data, so a render the host ran because data arrived can never start another fetch and `invoke` cannot loop; coalescing keeps repeated clicks from queueing duplicate fetches |
+| `invoke` (`dm_view`) | `on_event` only, for user input or `shown` | No separate cap; each `invoke` is one server action, queued on the server instance | The named action's 20 s deadline | One `on_message` per `invoke` | Data is fetched only when a person acts or a widget is shown, and `render` and `on_message` cannot `invoke`, so a server result never starts another fetch and no loop exists |
 | HTTP request | Server actions and `background` | 16 | 10 s each | 4 MiB response body | A recipe fetches a few endpoints or pages, so 16 covers it and stops a request loop; provider APIs answer in well under a second, so past 10 s the truthful state is unavailable |
 | Process exec | Server actions and `background` | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
 

@@ -8,7 +8,7 @@ import (
 	"reflect"
 )
 
-// ErrClosed is a short read or write. The connection closed mid-frame.
+// ErrClosed is a short read or write. The connection closed.
 var ErrClosed = errors.New("wire: connection closed")
 
 // ErrProtocol is an oversized frame, a malformed frame, or an unknown kind.
@@ -59,7 +59,7 @@ func Prepare(s Schema) (*Prepared, error) {
 	}
 	p := &Prepared{
 		schema: s,
-		order:  s.binary(),
+		order:  s.Order.binary,
 		byKind: make(map[uint16]Message, len(s.Messages)),
 		byType: make(map[reflect.Type]Message, len(s.Messages)),
 	}
@@ -70,24 +70,13 @@ func Prepare(s Schema) (*Prepared, error) {
 	return p, nil
 }
 
-// Order is the schema byte order.
-func (p *Prepared) Order() binary.ByteOrder { return p.order }
-
-func (s Schema) binary() binary.ByteOrder {
-	if s.Order == Big {
-		return binary.BigEndian
-	}
-	return binary.LittleEndian
-}
-
 // Read reads one typed message.
-// A clean close before the next frame returns io.EOF.
-// A short read returns ErrClosed.
+// A short read, including a close before the next frame, returns ErrClosed.
 // An oversized or malformed frame returns *ProtocolError.
 // An unknown kind returns *UnknownKindError.
 func Read(r io.Reader, p *Prepared) (any, error) {
 	var hdr [4]byte
-	if err := readFrameStart(r, hdr[:]); err != nil {
+	if err := readFull(r, hdr[:]); err != nil {
 		return nil, err
 	}
 	n := p.order.Uint32(hdr[:])
@@ -98,7 +87,7 @@ func Read(r io.Reader, p *Prepared) (any, error) {
 		return nil, &ProtocolError{Reason: ProtocolOversized}
 	}
 	body := make([]byte, n)
-	if err := readRest(r, body); err != nil {
+	if err := readFull(r, body); err != nil {
 		return nil, err
 	}
 	kind := p.order.Uint16(body[:2])
@@ -163,10 +152,6 @@ func putScalar(order binary.ByteOrder, dst []byte, v reflect.Value, sc Scalar) {
 		dst[0] = byte(v.Uint())
 	case U16:
 		order.PutUint16(dst, uint16(v.Uint()))
-	case U32:
-		order.PutUint32(dst, uint32(v.Uint()))
-	case U64:
-		order.PutUint64(dst, v.Uint())
 	}
 }
 
@@ -177,32 +162,11 @@ func setScalar(order binary.ByteOrder, dst reflect.Value, sc Scalar, src []byte)
 		n = uint64(src[0])
 	case U16:
 		n = uint64(order.Uint16(src))
-	case U32:
-		n = uint64(order.Uint32(src))
-	case U64:
-		n = order.Uint64(src)
 	}
 	dst.SetUint(n)
 }
 
-func readFrameStart(r io.Reader, buf []byte) error {
-	n, err := io.ReadFull(r, buf)
-	if err == nil {
-		return nil
-	}
-	if n == 0 && errors.Is(err, io.EOF) {
-		return io.EOF
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return ErrClosed
-	}
-	return err
-}
-
-func readRest(r io.Reader, buf []byte) error {
-	if len(buf) == 0 {
-		return nil
-	}
+func readFull(r io.Reader, buf []byte) error {
 	_, err := io.ReadFull(r, buf)
 	if err == nil {
 		return nil

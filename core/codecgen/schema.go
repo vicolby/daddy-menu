@@ -4,6 +4,7 @@
 package codecgen
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"reflect"
@@ -12,12 +13,13 @@ import (
 )
 
 // Order is a schema byte order. The zero value is unset.
-type Order int
+type Order struct {
+	binary binary.ByteOrder
+	odin   string
+}
 
-const (
-	Little Order = iota + 1
-	Big
-)
+// Little is the little-endian byte order.
+var Little = Order{binary: binary.LittleEndian, odin: "Little"}
 
 // Scalar is a wire field type.
 type Scalar int
@@ -25,8 +27,6 @@ type Scalar int
 const (
 	U8 Scalar = iota + 1
 	U16
-	U32
-	U64
 )
 
 // Const is an integer constant the shell codec must see.
@@ -63,7 +63,7 @@ type Schema struct {
 	Messages      []Message
 }
 
-// Describe reads exported unsigned integer fields in source order.
+// Describe reads exported uint8 and uint16 fields in source order.
 // Each value must be a named struct with a value-receiver Kind method.
 func Describe(values ...any) ([]Message, error) {
 	out := make([]Message, 0, len(values))
@@ -107,7 +107,7 @@ func (s *Schema) Normalize() error {
 	if !validPackage(s.Package) {
 		return errors.New("codecgen: package name is empty or not an identifier")
 	}
-	if s.Order != Little && s.Order != Big {
+	if s.Order == (Order{}) {
 		return errors.New("codecgen: byte order is unset")
 	}
 	if s.MaxFrameBytes < 2 {
@@ -189,17 +189,13 @@ func scalarOf(t reflect.Type) (Scalar, error) {
 		return U8, nil
 	case reflect.Uint16:
 		return U16, nil
-	case reflect.Uint32:
-		return U32, nil
-	case reflect.Uint64:
-		return U64, nil
 	default:
 		return 0, fmt.Errorf("unsupported type %s", t)
 	}
 }
 
 func (s Scalar) valid() bool {
-	return s >= U8 && s <= U64
+	return s >= U8 && s <= U16
 }
 
 func (s Scalar) size() int {
@@ -208,10 +204,6 @@ func (s Scalar) size() int {
 		return 1
 	case U16:
 		return 2
-	case U32:
-		return 4
-	case U64:
-		return 8
 	default:
 		return 0
 	}
@@ -223,10 +215,6 @@ func (s Scalar) odin() string {
 		return "u8"
 	case U16:
 		return "u16"
-	case U32:
-		return "u32"
-	case U64:
-		return "u64"
 	default:
 		return ""
 	}
@@ -238,10 +226,6 @@ func (s Scalar) fits(v uint64) bool {
 		return v <= 0xff
 	case U16:
 		return v <= 0xffff
-	case U32:
-		return v <= 0xffffffff
-	case U64:
-		return true
 	default:
 		return false
 	}

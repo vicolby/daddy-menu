@@ -50,9 +50,6 @@ func TestSchema(t *testing.T) {
 	if wire.MaxFrameBytes != 16<<20 {
 		t.Fatalf("frame max %d", wire.MaxFrameBytes)
 	}
-	if wire.Order() != binary.LittleEndian {
-		t.Fatal("byte order")
-	}
 	s, err := wire.Schema()
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +107,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatalf("got %#v", msg)
 	}
 	_, err = wire.Read(&buf)
-	if !errors.Is(err, io.EOF) || errors.Is(err, wire.ErrClosed) {
+	if !errors.Is(err, wire.ErrClosed) || errors.Is(err, io.EOF) {
 		t.Fatalf("after frame: %v", err)
 	}
 }
@@ -126,9 +123,8 @@ func TestTruncatedFrame(t *testing.T) {
 }
 
 func TestOversizedFrame(t *testing.T) {
-	var want [4]byte
-	wire.Order().PutUint32(want[:], wire.MaxFrameBytes+1)
-	if !bytes.Equal(oversizedGolden, want[:]) {
+	maxPlusOne := []byte{1, 0, 0, 1}
+	if !bytes.Equal(oversizedGolden, maxPlusOne) {
 		t.Fatalf("fixture %x", oversizedGolden)
 	}
 	_, err := wire.Read(bytes.NewReader(oversizedGolden))
@@ -164,9 +160,7 @@ func TestMalformedFrame(t *testing.T) {
 	_, err := wire.Read(bytes.NewReader(malformedGolden))
 	requireProtocol(t, err, wire.ProtocolMalformed)
 
-	var short [4]byte
-	wire.Order().PutUint32(short[:], 1)
-	_, err = wire.Read(bytes.NewReader(short[:]))
+	_, err = wire.Read(bytes.NewReader([]byte{1, 0, 0, 0}))
 	requireProtocol(t, err, wire.ProtocolMalformed)
 }
 
@@ -182,17 +176,16 @@ func TestBadPayloadSize(t *testing.T) {
 	requireProtocol(t, err, wire.ProtocolMalformed)
 }
 
-func TestCleanEOF(t *testing.T) {
+func TestZeroByteClose(t *testing.T) {
 	_, err := wire.Read(bytes.NewReader(nil))
-	if !errors.Is(err, io.EOF) || errors.Is(err, wire.ErrClosed) {
+	if !errors.Is(err, wire.ErrClosed) || errors.Is(err, wire.ErrProtocol) || errors.Is(err, io.EOF) {
 		t.Fatalf("got %v", err)
 	}
 }
 
 func TestFrameBoundary(t *testing.T) {
-	var hdr [4]byte
-	wire.Order().PutUint32(hdr[:], wire.MaxFrameBytes)
-	_, err := wire.Read(bytes.NewReader(hdr[:]))
+	maxLength := []byte{0, 0, 0, 1}
+	_, err := wire.Read(bytes.NewReader(maxLength))
 	if !errors.Is(err, wire.ErrClosed) {
 		t.Fatalf("max length: %v", err)
 	}
@@ -201,8 +194,7 @@ func TestFrameBoundary(t *testing.T) {
 		t.Fatal("the maximum itself is not oversized")
 	}
 
-	wire.Order().PutUint32(hdr[:], ^uint32(0))
-	_, err = wire.Read(bytes.NewReader(hdr[:]))
+	_, err = wire.Read(bytes.NewReader([]byte{0xff, 0xff, 0xff, 0xff}))
 	requireProtocol(t, err, wire.ProtocolOversized)
 }
 
@@ -251,7 +243,7 @@ func TestBackToBack(t *testing.T) {
 		t.Fatalf("second %#v %v", second, err)
 	}
 	_, err = wire.Read(r)
-	if !errors.Is(err, io.EOF) {
+	if !errors.Is(err, wire.ErrClosed) {
 		t.Fatalf("end: %v", err)
 	}
 
@@ -300,8 +292,8 @@ func requireProtocol(t *testing.T, err error, reason wire.ProtocolReason) {
 func frame(kind uint16, payload []byte) []byte {
 	n := 2 + len(payload)
 	buf := make([]byte, 4+n)
-	wire.Order().PutUint32(buf[:4], uint32(n))
-	wire.Order().PutUint16(buf[4:6], kind)
+	binary.LittleEndian.PutUint32(buf[:4], uint32(n))
+	binary.LittleEndian.PutUint16(buf[4:6], kind)
 	copy(buf[6:], payload)
 	return buf
 }

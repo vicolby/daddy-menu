@@ -6,6 +6,7 @@ import "core:encoding/endian"
 import "core:io"
 
 // BYTE_ORDER is the wire byte order.
+@(private)
 BYTE_ORDER :: endian.Byte_Order.Little
 
 // MAX_FRAME_BYTES is the largest legal frame length.
@@ -30,13 +31,11 @@ Message :: union {
 }
 
 // Error_Kind is the outcome of reading or writing one frame.
-// .EOF means the connection closed before the next frame.
-// .Closed means a short read or write: the connection closed mid-frame.
+// .Closed means a short read or write: the connection closed.
 // .Protocol means the frame is oversized or malformed.
 // .Unknown_Kind is a protocol error that carries the kind.
 Error_Kind :: enum {
 	None,
-	EOF,
 	Closed,
 	Protocol,
 	Unknown_Kind,
@@ -61,7 +60,7 @@ Error :: struct {
 // Callers do not see frame lengths.
 read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	hdr: [4]byte
-	err.kind = read_frame_start(r, hdr[:])
+	err.kind = read_exact(r, hdr[:])
 	if err.kind != .None {
 		return
 	}
@@ -78,7 +77,7 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	}
 	body := make([]byte, int(frame_len))
 	defer delete(body)
-	err.kind = read_rest(r, body)
+	err.kind = read_exact(r, body)
 	if err.kind != .None {
 		return
 	}
@@ -183,22 +182,7 @@ write_frame :: proc(w: io.Writer, kind: u16, payload: []byte) -> (err: Error) {
 }
 
 @(private)
-read_frame_start :: proc(r: io.Reader, buf: []byte) -> Error_Kind {
-	n, io_err := io.read_full(r, buf)
-	if io_err == nil {
-		return .None
-	}
-	if n == 0 && io_err == .EOF {
-		return .EOF
-	}
-	return .Closed
-}
-
-@(private)
-read_rest :: proc(r: io.Reader, buf: []byte) -> Error_Kind {
-	if len(buf) == 0 {
-		return .None
-	}
+read_exact :: proc(r: io.Reader, buf: []byte) -> Error_Kind {
 	_, io_err := io.read_full(r, buf)
 	if io_err == nil {
 		return .None

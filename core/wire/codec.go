@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"encoding/binary"
 	"io"
 
 	"github.com/vicolby/daddy-menu/core/codecgen"
@@ -21,7 +20,7 @@ func init() {
 	state = p
 }
 
-// ErrClosed is a short read or write. The connection closed mid-frame.
+// ErrClosed is a short read or write. The connection closed.
 var ErrClosed = codecgen.ErrClosed
 
 // ErrProtocol is an oversized frame, a malformed frame, or an unknown kind.
@@ -42,8 +41,7 @@ type ProtocolError = codecgen.ProtocolError
 type UnknownKindError = codecgen.UnknownKindError
 
 // Read reads one typed message from r.
-// A clean close before the next frame returns io.EOF.
-// A short read returns ErrClosed.
+// A short read, including a close before the next frame, returns ErrClosed.
 // An oversized or malformed frame returns *ProtocolError, which matches ErrProtocol.
 // An unknown kind returns *UnknownKindError carrying the kind, which also matches ErrProtocol.
 // Callers never see frame lengths.
@@ -55,9 +53,4 @@ func Read(r io.Reader) (any, error) {
 // msg must be a schema value, not a pointer.
 func Write(w io.Writer, msg any) error {
 	return codecgen.Write(w, state, msg)
-}
-
-// Order is the schema byte order.
-func Order() binary.ByteOrder {
-	return state.Order()
 }

@@ -1,7 +1,6 @@
 package wire_test
 
 import "core:bytes"
-import "core:encoding/endian"
 import "core:testing"
 import wire "../../shell/wire"
 
@@ -40,7 +39,6 @@ write_bytes :: proc(msg: wire.Message) -> (data: []byte, err: wire.Error) {
 
 @(test)
 schema_pins :: proc(t: ^testing.T) {
-	testing.expect(t, wire.BYTE_ORDER == endian.Byte_Order.Little)
 	testing.expect(t, wire.MAX_FRAME_BYTES == 16 * 1024 * 1024)
 	testing.expect(t, wire.KIND_HELLO == 1)
 	testing.expect(t, wire.ROLE_SHELL == 1)
@@ -96,15 +94,14 @@ oversized_length :: proc(t: ^testing.T) {
 	testing.expect(t, err.kind == .Protocol)
 	testing.expect(t, err.reason == .Oversized)
 
-	hdr: [4]byte
-	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, wire.MAX_FRAME_BYTES + 1)
-	testing.expect(t, bytes.equal(hdr[:], oversized_golden))
-	_, err = read_bytes(hdr[:])
+	max_plus_one := [4]byte{1, 0, 0, 1}
+	testing.expect(t, bytes.equal(max_plus_one[:], oversized_golden))
+	_, err = read_bytes(max_plus_one[:])
 	testing.expect(t, err.kind == .Protocol)
 	testing.expect(t, err.reason == .Oversized)
 
-	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, max(u32))
-	_, err = read_bytes(hdr[:])
+	all_ones := [4]byte{0xff, 0xff, 0xff, 0xff}
+	_, err = read_bytes(all_ones[:])
 	testing.expect(t, err.kind == .Protocol)
 	testing.expect(t, err.reason == .Oversized)
 }
@@ -123,9 +120,8 @@ malformed_frame :: proc(t: ^testing.T) {
 	testing.expect(t, err.kind == .Protocol)
 	testing.expect(t, err.reason == .Malformed)
 
-	hdr: [4]byte
-	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, 1)
-	_, err = read_bytes(hdr[:])
+	short_length := [4]byte{1, 0, 0, 0}
+	_, err = read_bytes(short_length[:])
 	testing.expect(t, err.kind == .Protocol)
 	testing.expect(t, err.reason == .Malformed)
 }
@@ -138,16 +134,16 @@ bad_payload_size :: proc(t: ^testing.T) {
 }
 
 @(test)
-clean_end :: proc(t: ^testing.T) {
+zero_byte_close :: proc(t: ^testing.T) {
 	_, err := read_bytes(nil)
-	testing.expect(t, err.kind == .EOF)
+	testing.expect(t, err.kind == .Closed)
+	testing.expect(t, err.reason == .None)
 }
 
 @(test)
 frame_boundary :: proc(t: ^testing.T) {
-	hdr: [4]byte
-	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, wire.MAX_FRAME_BYTES)
-	_, err := read_bytes(hdr[:])
+	max_length := [4]byte{0, 0, 0, 1}
+	_, err := read_bytes(max_length[:])
 	testing.expect(t, err.kind == .Closed)
 	testing.expect(t, err.reason == .None)
 }
@@ -205,7 +201,7 @@ back_to_back :: proc(t: ^testing.T) {
 	fb, b_ok := second.(wire.Hello)
 	testing.expect(t, err1.kind == .None && a_ok && fa == shell_hello())
 	testing.expect(t, err2.kind == .None && b_ok && fb == core)
-	testing.expect(t, err3.kind == .EOF)
+	testing.expect(t, err3.kind == .Closed)
 
 	partial := make([]byte, len(joined) + 3)
 	defer delete(partial)

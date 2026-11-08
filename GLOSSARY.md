@@ -23,6 +23,10 @@ _Avoid_: main process, backend, server
 The single connection between the shell and the core, carrying view trees down and input up.
 _Avoid_: bridge, IPC channel
 
+**Wire test client**:
+The headless Go program in the test suite that speaks the shell side of the wire so core features test end to end without Odin, with no windows and no drawing, and which is distinct from the Shell test driver, a launch mode of the real shell.
+_Avoid_: test shell, headless shell, fake shell
+
 **Popover**:
 The window the tray icon opens, holding the composer, the Keep/Undo bar, and every widget.
 _Avoid_: dropdown, panel

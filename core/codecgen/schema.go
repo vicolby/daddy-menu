@@ -1,5 +1,5 @@
-// Package codecgen is the shared generator for framed host contracts.
-// A schema states a byte order, a maximum frame length, constants, and messages.
+// Package codecgen generates the shell codecs from host contract schemas.
+// A framed schema states a byte order, a maximum frame length, constants, and messages.
 // The core wire schema is the framed source. The sdk/abi view tree has its own emitter, EmitViewTree.
 package codecgen
 

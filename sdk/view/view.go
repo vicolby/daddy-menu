@@ -122,7 +122,7 @@ func (b *builder) emit(n Node, parent uint32, nodeKey uint64) (uint64, error) {
 	b.buf = binary.LittleEndian.AppendUint16(b.buf, n.propCount)
 	b.buf = append(b.buf, n.props...)
 
-	// Props are self-delimiting and the child count closes the list, so no two trees share an input.
+	// Self-delimiting props and explicit counts keep the hash input sequences unambiguous.
 	h := newHash().byte(byte(n.kind)).uint64(uint64(n.propCount)).bytes(n.props).keyIdentity(n).uint64(uint64(len(n.children)))
 	for i, c := range n.children {
 		childHash, err := b.emit(c, index, childKey(nodeKey, c, uint32(i)))

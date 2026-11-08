@@ -78,7 +78,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
   Modules target TinyGo's `wasip1` so the Go standard library works, but the core configures WASI with no preopened directories and no sockets; only clock, random, and stdout/stderr (routed to the extension log) are live.
 - **Contracts have one source.**
   The host ABI, the view tree encoding, and the SDK types are defined once in the Go `sdk/abi` package.
-  A generator emits the shell's encode and decode; the generated file is tracked and CI fails when it is stale, as baby-menu does for `@babymenu/contracts`.
+  A generator emits the shell's codecs; the generated files are tracked and CI fails when they are stale, as baby-menu does for `@babymenu/contracts`.
   The wire envelope is host-internal and is defined once in the core wire schema, not in `sdk/abi`; the generator runs on that schema and on the `sdk/abi` view tree encoding.
   Every module records the ABI version it was built against, and the core refuses to instantiate a module from an unknown major version with a truthful error.
 - **Module lifetime.**
@@ -99,9 +99,9 @@ Change sessions, Keep/Undo, seeding of managed defaults, recipes, and the agent 
 The rendering decision that matters most: **extension code produces a view tree, the shell draws it, and no extension code runs per frame.**
 
 - **View tree.**
-  `render` returns a flat, versioned binary encoding of nodes (box, row, column, grid, text, image, path, and the host component kit: card, badge, progress, status, table, button, select, field; ABI 1.0 ships box, row, column, text, card, badge, button, progress, and status) with stable keys and per-node content hashes.
+  `render` returns a flat, versioned binary encoding of nodes with stable keys and per-node content hashes.
+  The encoding, supported node kinds, and hash inputs are defined in [`sdk/abi/view_tree.go`](sdk/abi/view_tree.go); grid, image, path, table, select, and field remain planned.
   The SDK builds it in linear memory; the core copies the bytes out once and forwards them unchanged.
-  Each hash covers the node's kind, props, authored-key identity (keyed or unkeyed, with a length-delimited key value when keyed), and ordered child hashes, recursively covering all descendants.
   A tree identical to the last one sent (same root hash) is not sent at all.
 - **The component kit lives in the shell.**
   Design tokens, text styles, and components are drawn by Odin from one token source, so every widget matches the host and none ships its own styling engine.

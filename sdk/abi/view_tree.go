@@ -7,7 +7,7 @@ package abi
 //	prop = id:u16 type:u8 value
 //
 // All integers are little-endian. Nodes are in pre-order.
-// A value is a u32, an f32, or a u32 byte length followed by that many bytes.
+// A value is a u32, an f32, or a u32 byte length followed by UTF-8 (string) or opaque bytes.
 //
 // The SDK hashes each node's kind, props, authored-key identity, and ordered child
 // hashes (which cover all descendants). Authored-key identity distinguishes an

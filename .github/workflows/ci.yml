@@ -1,13 +1,20 @@
-# Runs `make lint`, `make test`, and `make build`.
+# Runs `make lint`, `make test`, and `make build` on Apple silicon, the platform the product ships on.
+#
+# Every toolchain is pinned by exact version and sha256. A missing tool fails the job; nothing is skipped.
 #
 # Pinned from the current official releases:
+# - Runner macos-26, the arm64 macOS 26 image (https://docs.github.com/en/actions/reference/runners/github-hosted-runners,
+#   https://github.com/actions/runner-images#available-images)
 # - actions/checkout v7.0.1 (3d3c42e5aac5ba805825da76410c181273ba90b1)
-# - actions/setup-go v7.0.0 (b7ad1dad31e06c5925ef5d2fc7ad053ef454303e)
-# - Go 1.27.3 (https://go.dev/VERSION)
-# - staticcheck 2026.2.2 via `go install honnef.co/go/tools/cmd/staticcheck@2026.2.2`
-#   (https://staticcheck.dev/docs/getting-started/)
-# - Odin dev-2026-11a (https://github.com/odin-lang/Odin/releases/tag/dev-2026-11a)
+# - Go 1.27.3 (https://go.dev/VERSION), sha256 from https://go.dev/dl/?mode=json
+# - staticcheck 2026.2.2 (https://github.com/dominikh/go-tools/releases/tag/2026.2.2), sha256 from its release asset
+# - Odin dev-2026-11a (https://github.com/odin-lang/Odin/releases/tag/dev-2026-11a), sha256 from its release asset digest
 #   check flags `-vet -strict-style` (odin check -help)
+# - TinyGo 0.44.0 (https://github.com/tinygo-org/tinygo/releases/tag/v0.44.0), sha256 from its release asset digest
+#   supports Go 1.25 through 1.27 (MinimumGoMinorVersion and MaximumGoMinorVersion in
+#   https://github.com/tinygo-org/tinygo/blob/v0.44.0/compileopts/config.go)
+# - Binaryen version_133 (https://github.com/WebAssembly/binaryen/releases/tag/version_133), sha256 from its release asset
+#   provides wasm-opt, which TinyGo runs on every wasm build but does not ship in its darwin archive
 
 name: CI
 
@@ -23,34 +30,77 @@ permissions:
 jobs:
   ci:
     name: Lint, test, build
-    runs-on: ubuntu-24.04
+    runs-on: macos-26
+    env:
+      # Fail on a go.mod that needs a newer Go instead of downloading an unpinned toolchain.
+      GOTOOLCHAIN: local
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Go 1.27.3
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.27.3"
-          # No go.sum yet, so there is nothing to key a module cache on.
-          cache: false
-
+      - name: Install Go 1.27.3
+        run: |
+          set -euo pipefail
+          url="https://go.dev/dl/go1.27.3.darwin-arm64.tar.gz"
+          sha="dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"
+          curl -fsSL -o "${RUNNER_TEMP}/go.tar.gz" "$url"
+          echo "${sha}  ${RUNNER_TEMP}/go.tar.gz" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/go"
+          tar -xzf "${RUNNER_TEMP}/go.tar.gz" -C "${RUNNER_TEMP}/go" --strip-components=1
+          test -x "${RUNNER_TEMP}/go/bin/go"
+          echo "${RUNNER_TEMP}/go/bin" >> "${GITHUB_PATH}"
       - name: Install staticcheck 2026.2.2
         run: |
-          go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
-          staticcheck -version
-
+          set -euo pipefail
+          url="https://github.com/dominikh/go-tools/releases/download/2026.2.2/staticcheck_darwin_arm64.tar.gz"
+          sha="c054bf7f561f5668175d31ec8770f6104b89ccb41f0f0b4ce92d423c34365417"
+          curl -fsSL -o "${RUNNER_TEMP}/staticcheck.tar.gz" "$url"
+          echo "${sha}  ${RUNNER_TEMP}/staticcheck.tar.gz" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/staticcheck"
+          tar -xzf "${RUNNER_TEMP}/staticcheck.tar.gz" -C "${RUNNER_TEMP}/staticcheck" --strip-components=1
+          test -x "${RUNNER_TEMP}/staticcheck/staticcheck"
+          echo "${RUNNER_TEMP}/staticcheck" >> "${GITHUB_PATH}"
       - name: Install Odin dev-2026-11a
         run: |
           set -euo pipefail
-          url="https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-linux-amd64-dev-2026-11a.tar.gz"
-          sha="65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618"
+          url="https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-macos-arm64-dev-2026-11a.tar.gz"
+          sha="fa10eee280c8786758e3ff0b8fdd9355e1c9447b1f0b8c72764e25ee4ebc3e22"
           curl -fsSL -o "${RUNNER_TEMP}/odin.tar.gz" "$url"
-          echo "${sha}  ${RUNNER_TEMP}/odin.tar.gz" | sha256sum -c -
+          echo "${sha}  ${RUNNER_TEMP}/odin.tar.gz" | shasum -a 256 -c -
           mkdir -p "${RUNNER_TEMP}/odin"
           tar -xzf "${RUNNER_TEMP}/odin.tar.gz" -C "${RUNNER_TEMP}/odin" --strip-components=1
           test -x "${RUNNER_TEMP}/odin/odin"
           echo "${RUNNER_TEMP}/odin" >> "${GITHUB_PATH}"
+      - name: Install TinyGo 0.44.0
+        run: |
+          set -euo pipefail
+          url="https://github.com/tinygo-org/tinygo/releases/download/v0.44.0/tinygo0.44.0.darwin-arm64.tar.gz"
+          sha="696a37db149c2c37ed0da96cc1f2cca2630fca0c4dd19823a2a481c9b4a6a748"
+          curl -fsSL -o "${RUNNER_TEMP}/tinygo.tar.gz" "$url"
+          echo "${sha}  ${RUNNER_TEMP}/tinygo.tar.gz" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/tinygo"
+          tar -xzf "${RUNNER_TEMP}/tinygo.tar.gz" -C "${RUNNER_TEMP}/tinygo" --strip-components=1
+          test -x "${RUNNER_TEMP}/tinygo/bin/tinygo"
+          echo "${RUNNER_TEMP}/tinygo/bin" >> "${GITHUB_PATH}"
+      - name: Install Binaryen version_133
+        run: |
+          set -euo pipefail
+          url="https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-arm64-macos.tar.gz"
+          sha="ad66da82ac13f163e424b1643f16c6dfcccc98b5966296b43e52d3cab04f84a8"
+          curl -fsSL -o "${RUNNER_TEMP}/binaryen.tar.gz" "$url"
+          echo "${sha}  ${RUNNER_TEMP}/binaryen.tar.gz" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/binaryen"
+          tar -xzf "${RUNNER_TEMP}/binaryen.tar.gz" -C "${RUNNER_TEMP}/binaryen" --strip-components=1
+          test -x "${RUNNER_TEMP}/binaryen/bin/wasm-opt"
+          echo "${RUNNER_TEMP}/binaryen/bin" >> "${GITHUB_PATH}"
+      - name: Print toolchain versions
+        run: |
+          set -euo pipefail
+          go version
+          staticcheck -version
+          odin version
+          tinygo version
+          wasm-opt --version
 
       - name: Lint
         run: make lint

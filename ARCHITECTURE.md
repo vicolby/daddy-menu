@@ -13,7 +13,7 @@ Each section states a decision and its reason; tradeoffs and open questions are 
 
 The shell never runs extension code and never holds a secret.
 The core never draws a pixel.
-Extensions never reach the filesystem, network, or a process except through host imports the core implements.
+Extensions never reach the filesystem, network, or a process except through host functions the core implements.
 
 ## Process model
 
@@ -213,7 +213,7 @@ An HTTP or process result over its output cap fails the host call with an explic
   This is the price of the resource and rendering principles, and it is paid in the shell once rather than by every widget.
 - **Extensions cannot draw arbitrary pixels.**
   A widget is limited to the node set and the kit; a new visual primitive is a host change.
-  That keeps extension code off the frame path and every widget on the design system, at the cost of expressiveness.
+  That keeps extension code off the frame path and every widget on the component kit, at the cost of expressiveness.
 - **TinyGo is a subset of Go.**
   Some reflection-heavy and OS-dependent standard library packages do not work.
   TinyGo is not self-contained: it ships its own LLVM-based compiler and wasi-libc, and it also needs a full Go toolchain, because it loads packages through `go list` and compiles against GOROOT's standard library sources.
@@ -238,5 +238,5 @@ An HTTP or process result over its output cap fails the host call with an explic
   The renderer backend is Metal only; its interface is kept to quads, glyphs, paths, and images so a Windows or Linux host can add its own backend, but none is designed yet.
 - **Per-extension capability grants.**
   Every server module currently gets the full `dm_server` set, matching baby-menu's server actions; the import table makes narrower grants possible without an ABI break if they are ever wanted.
-- **Hot-reload state.**
+- **State across build swaps.**
   `snapshot`/`restore` preserves view state only across schema-compatible edits; whether that matches what Fast Refresh gave baby-menu well enough is decided by use.

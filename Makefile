@@ -1,17 +1,44 @@
 # build, test, and lint. A language with no sources is skipped.
-# ONLY=go or ONLY=odin runs one language. The default is both.
 
-ONLY ?= all
-
-ifneq ($(ONLY),all)
-ifneq ($(ONLY),go)
-ifneq ($(ONLY),odin)
-$(error ONLY must be all, go, or odin)
-endif
-endif
-endif
+GO_DIRS := $(strip $(foreach d,core sdk extensions tests,$(if $(shell find $(d) -name '*.go' 2>/dev/null),$(d))))
+ODIN_PKGS := $(sort $(patsubst %/,%,$(dir $(shell find shell tests -name '*.odin' 2>/dev/null))))
+ODIN_VET := -vet -strict-style
 
 .PHONY: build test lint
 
-build test lint:
-	@ONLY='$(ONLY)' TARGET='$@' bash '$(dir $(lastword $(MAKEFILE_LIST)))scripts/ci.sh'
+lint:
+ifeq ($(GO_DIRS),)
+	@echo "go: no sources, skip"
+else
+	@test -z "$$(gofmt -l $(GO_DIRS))" || { gofmt -l $(GO_DIRS); echo "gofmt: files above are not formatted" >&2; exit 1; }
+	@for d in $(GO_DIRS); do (cd $$d && go vet ./... && staticcheck ./...) || exit 1; done
+endif
+ifeq ($(ODIN_PKGS),)
+	@echo "odin: no sources, skip"
+else
+	@for p in $(ODIN_PKGS); do odin check $$p $(ODIN_VET) -no-entry-point || exit 1; done
+endif
+
+test:
+ifeq ($(GO_DIRS),)
+	@echo "go: no sources, skip"
+else
+	@for d in $(GO_DIRS); do (cd $$d && go test ./...) || exit 1; done
+endif
+ifeq ($(ODIN_PKGS),)
+	@echo "odin: no sources, skip"
+else
+	@for p in $(ODIN_PKGS); do odin test $$p $(ODIN_VET) || exit 1; done
+endif
+
+build:
+ifeq ($(GO_DIRS),)
+	@echo "go: no sources, skip"
+else
+	@for d in $(GO_DIRS); do (cd $$d && go build -o $(CURDIR)/build/ ./...) || exit 1; done
+endif
+ifeq ($(wildcard shell/*.odin),)
+	@echo "odin: no shell sources, skip"
+else
+	@mkdir -p build && odin build shell $(ODIN_VET) -out:build/shell
+endif

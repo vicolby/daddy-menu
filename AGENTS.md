@@ -1,3 +1,5 @@
+`VISION.md` is the acceptance policy. Terms are in `GLOSSARY.md`. Layout, the process model, and budgets are in `ARCHITECTURE.md`.
+
 ## Agent skills
 
 ### Issue tracker
@@ -14,11 +16,7 @@ Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain
 
 ## Commands
 
-`VISION.md` is the acceptance policy. Terms are in `GLOSSARY.md`. Layout, the process model, and budgets are in `ARCHITECTURE.md`.
-
-- `make build`, `make test`, `make lint`.
-- Lint runs `gofmt -l`, `go vet`, and `staticcheck` on Go, and `odin check -vet -strict-style` on Odin. Test runs `go test` and `odin test` with the same Odin vet flags.
-- Go is picked up from `core/`, `sdk/`, `extensions/`, and `tests/`. Odin is picked up from `shell/` and `tests/`. A language with no sources is skipped.
+`make build`, `make test`, `make lint`. The `Makefile` shows what each runs, and CI runs the same three.
 
 ## Hard rules
 

@@ -1,5 +1,4 @@
-# Same commands as `make lint`, `make test`, and `make build`.
-# Each job skips its language when that language has no sources.
+# Runs `make lint`, `make test`, and `make build`.
 #
 # Pinned from the current official releases:
 # - actions/checkout v7.0.1 (3d3c42e5aac5ba805825da76410c181273ba90b1)
@@ -22,8 +21,8 @@ permissions:
   contents: read
 
 jobs:
-  go:
-    name: Go
+  ci:
+    name: Lint, test, build
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -41,22 +40,6 @@ jobs:
           go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
           staticcheck -version
 
-      - name: Lint
-        run: make ONLY=go lint
-
-      - name: Test
-        run: make ONLY=go test
-
-      - name: Build
-        run: make ONLY=go build
-
-  odin:
-    name: Odin
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - name: Install Odin dev-2026-11a
         run: |
           set -euo pipefail
@@ -70,10 +53,10 @@ jobs:
           echo "${RUNNER_TEMP}/odin" >> "${GITHUB_PATH}"
 
       - name: Lint
-        run: make ONLY=odin lint
+        run: make lint
 
       - name: Test
-        run: make ONLY=odin test
+        run: make test
 
       - name: Build
-        run: make ONLY=odin build
+        run: make build

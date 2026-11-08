@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
@@ -172,6 +173,45 @@ func TestBadPayloadSize(t *testing.T) {
 func TestZeroByteClose(t *testing.T) {
 	_, err := wire.Read(bytes.NewReader(nil))
 	if !errors.Is(err, wire.ErrClosed) || errors.Is(err, wire.ErrProtocol) || errors.Is(err, io.EOF) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReadClosedPipe(t *testing.T) {
+	for _, stage := range []struct {
+		name   string
+		prefix []byte
+	}{
+		{name: "header"},
+		{name: "body", prefix: helloGolden[:4]},
+	} {
+		for _, closeErr := range []error{nil, io.ErrClosedPipe} {
+			t.Run(stage.name+"/"+fmt.Sprint(closeErr), func(t *testing.T) {
+				r, w := io.Pipe()
+				defer r.Close()
+				defer w.Close()
+				go func() {
+					if len(stage.prefix) > 0 {
+						_, _ = w.Write(stage.prefix)
+					}
+					_ = w.CloseWithError(closeErr)
+				}()
+				msg, err := wire.Read(r)
+				if msg != nil || !errors.Is(err, wire.ErrClosed) {
+					t.Fatalf("got %#v, %v", msg, err)
+				}
+			})
+		}
+	}
+}
+
+func TestWriteClosedPipe(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.Write(w, shellHello()); !errors.Is(err, wire.ErrClosed) {
 		t.Fatalf("got %v", err)
 	}
 }

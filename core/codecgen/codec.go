@@ -143,10 +143,7 @@ func readFull(r io.Reader, buf []byte) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return ErrClosed
-	}
-	return err
+	return ErrClosed
 }
 
 func writeFull(w io.Writer, p []byte) error {
@@ -156,13 +153,7 @@ func writeFull(w io.Writer, p []byte) error {
 			p = p[n:]
 		}
 		if err != nil {
-			if len(p) == 0 && errors.Is(err, io.ErrShortWrite) {
-				return nil
-			}
-			if errors.Is(err, io.ErrShortWrite) || errors.Is(err, io.EOF) {
-				return ErrClosed
-			}
-			return err
+			return ErrClosed
 		}
 		if n == 0 {
 			return ErrClosed

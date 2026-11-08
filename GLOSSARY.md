@@ -42,7 +42,7 @@ A self-contained unit of capability in the extension workspace, identified by it
 _Avoid_: plugin, add-on, app
 
 **Extension workspace**:
-The active directory holding every extension, the root layout, the SDK, and the guidance, and the only place the embedded agent edits.
+The active directory holding every extension, the root layout, the SDK, the workspace agent instructions, and the recipes, and the only place the embedded agent edits.
 _Avoid_: extensions folder, project
 
 **Widget**:
@@ -154,7 +154,7 @@ The record of the extension workspace around one accepted turn, whose diff is wh
 _Avoid_: transaction, checkpoint, agent session
 
 **Keep**:
-The user's choice to accept a turn's recorded changes, made by hand or automatically when the user opted into that.
+The user's choice to retain a turn's recorded changes, made by hand or automatically when the user opted into that.
 _Avoid_: save, accept, approve, commit
 
 **Undo**:
@@ -189,7 +189,7 @@ _Avoid_: template, example, guide
 
 **Provider**:
 An external service or tool whose real data a widget shows.
-_Avoid_: source, vendor, backend
+_Avoid_: vendor, backend
 
 ### Truthful states
 
@@ -206,11 +206,11 @@ The marking on data a widget shows that is no longer current, instead of passing
 _Avoid_: cached, outdated
 
 **Stopped responding**:
-The state of a widget whose extension was cut off, held until its next shown event.
+The state of a widget whose view or server module was cut off, where a cut-off view is held until its next shown event.
 _Avoid_: crashed, frozen, hung
 
 **Error card**:
-The host-generated tree shown in place of a widget that has no running instance to serve, carrying the sanitized reason.
+The host-generated tree shown in place of a widget whose view failed to build or instantiate with no earlier instance to keep serving, carrying the sanitized reason.
 _Avoid_: error boundary, crash screen
 
 ### Resources and limits
@@ -224,11 +224,11 @@ A stated target for memory, idle CPU, wakeups, or rendering speed, measured on t
 _Avoid_: goal, SLA
 
 **Extension limit**:
-A host-enforced bound on an extension's time, memory, or host function use, where passing the soft bound is reported as slow and passing the hard bound causes a cut-off.
+A host-enforced bound on an extension's call time, memory, or host function use, where passing a call's soft deadline is reported as slow, passing its hard deadline or the memory cap causes a cut-off, and passing a host function cap fails that host call with a limit error.
 _Avoid_: quota, throttle
 
 **Cut-off**:
-The host closing an extension that passed a hard limit or faulted, failing its pending work rather than replaying it.
+The host closing one view, server, or root layout module instance that passed a hard deadline or trapped, failing its queued calls rather than replaying them.
 _Avoid_: kill, crash, timeout
 
 **Packaged app**:

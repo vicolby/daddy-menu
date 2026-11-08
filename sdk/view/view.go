@@ -6,8 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -82,7 +80,8 @@ func Status(state abi.StatusState, label string) Node {
 }
 
 // Finish encodes root and its descendants, with hashes and keys filled in.
-// It returns ErrInvalidNode or ErrDuplicateKey for a tree that would not decode.
+// It returns ErrInvalidNode for a node without a kind, or ErrDuplicateKey for repeated keys.
+// Text must be valid UTF-8 for the encoded tree to decode.
 func Finish(root Node) ([]byte, error) {
 	b := builder{keys: map[uint64]struct{}{}}
 	b.buf = binary.LittleEndian.AppendUint16(b.buf, abi.ABIMajor)
@@ -124,7 +123,7 @@ func (b *builder) emit(n Node, parent uint32, nodeKey uint64) (uint64, error) {
 	b.buf = append(b.buf, n.props...)
 
 	// Props are self-delimiting and the child count closes the list, so no two trees share an input.
-	h := newHash().byte(byte(n.kind)).uint64(uint64(n.propCount)).bytes(n.props).uint64(uint64(len(n.children)))
+	h := newHash().byte(byte(n.kind)).uint64(uint64(n.propCount)).bytes(n.props).keyIdentity(n).uint64(uint64(len(n.children)))
 	for i, c := range n.children {
 		childHash, err := b.emit(c, index, childKey(nodeKey, c, uint32(i)))
 		if err != nil {
@@ -145,10 +144,11 @@ const (
 
 // childKey derives n's key from its parent's key and its authored key, or else its position.
 func childKey(parent uint64, n Node, position uint32) uint64 {
-	if n.keyed {
-		return newHash().uint64(parent).byte(tagAuthored).bytes([]byte(n.key)).sum()
+	h := newHash().uint64(parent).keyIdentity(n)
+	if !n.keyed {
+		h = h.uint64(uint64(position))
 	}
-	return newHash().uint64(parent).byte(tagPosition).uint64(uint64(position)).sum()
+	return h.sum()
 }
 
 // hash is FNV-1a over the input with a final avalanche, so a one-bit input change reaches every output bit.
@@ -173,6 +173,13 @@ func (h hash) uint64(v uint64) hash {
 	return h
 }
 
+func (h hash) keyIdentity(n Node) hash {
+	if n.keyed {
+		return h.byte(tagAuthored).uint64(uint64(len(n.key))).bytes([]byte(n.key))
+	}
+	return h.byte(tagPosition)
+}
+
 func (h hash) sum() uint64 {
 	v := uint64(h)
 	v ^= v >> 33
@@ -184,15 +191,7 @@ func (h hash) sum() uint64 {
 }
 
 func labeled(kind abi.NodeKind, label string) Node {
-	return Node{kind: kind, props: appendText(nil, label), propCount: 1}
-}
-
-// appendText replaces invalid UTF-8, so one bad provider byte cannot fail the whole tree.
-func appendText(props []byte, text string) []byte {
-	if !utf8.ValidString(text) {
-		text = strings.ToValidUTF8(text, "�")
-	}
-	return appendBlob(props, abi.PropText, abi.TypeString, []byte(text))
+	return Node{kind: kind, props: appendBlob(nil, abi.PropText, abi.TypeString, []byte(label)), propCount: 1}
 }
 
 func appendU32(props []byte, id abi.PropID, v uint32) []byte {

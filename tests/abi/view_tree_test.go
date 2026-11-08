@@ -503,6 +503,55 @@ func TestIdenticalSubtreesHashAlike(t *testing.T) {
 	}
 }
 
+func TestAuthoredKeyChangeChangesOnlyItsPath(t *testing.T) {
+	for _, location := range []int{0, 3, 4} {
+		for name, pair := range map[string][2]*string{
+			"value":         {keyString("a"), keyString("b")},
+			"keyed_empty":   {nil, keyString("")},
+			"empty_value":   {keyString(""), keyString("a")},
+			"embedded_zero": {keyString("a"), keyString("a\x00")},
+		} {
+			t.Run(fmt.Sprintf("node_%d/%s", location, name), func(t *testing.T) {
+				build := func(key *string) view.Node {
+					at := func(index int, n view.Node) view.Node {
+						if index == location && key != nil {
+							return n.Key(*key)
+						}
+						return n
+					}
+					return at(0, view.Column(
+						at(1, view.Row(
+							at(2, view.Text("sibling")),
+							at(3, view.Column(at(4, view.Text("same")))),
+						)),
+						at(5, view.Text("other")),
+					))
+				}
+				aBytes := finish(t, build(pair[0]))
+				bBytes := finish(t, build(pair[1]))
+				if string(bBytes) != string(finish(t, build(pair[1]))) {
+					t.Fatal("identical authored trees produced different bytes")
+				}
+				a, b := decode(t, aBytes), decode(t, bBytes)
+				onPath := map[uint32]bool{}
+				for i := uint32(location); i != abi.RootParent; i = a.Nodes[i].Parent {
+					onPath[i] = true
+				}
+				for i := range a.Nodes {
+					if changed := a.Nodes[i].Hash != b.Nodes[i].Hash; changed != onPath[uint32(i)] {
+						t.Errorf("node %d: changed=%v, on path=%v", i, changed, onPath[uint32(i)])
+					}
+				}
+				if a.Nodes[location].Key == b.Nodes[location].Key {
+					t.Fatal("authored identity change did not change key")
+				}
+			})
+		}
+	}
+}
+
+func keyString(s string) *string { return &s }
+
 func TestDerivedKeysFollowPosition(t *testing.T) {
 	a := decode(t, finish(t, view.Row(view.Text("x"), view.Text("y"))))
 	b := decode(t, finish(t, view.Row(view.Text("edited"), view.Text("z"))))
@@ -519,6 +568,9 @@ func TestAuthoredKeysSurviveReorder(t *testing.T) {
 	b := decode(t, finish(t, view.Column(item("new"), item("b"), item("a"))))
 	if a.Nodes[1].Key != b.Nodes[3].Key || a.Nodes[2].Key != b.Nodes[2].Key {
 		t.Fatal("authored key depends on position")
+	}
+	if a.Nodes[1].Hash != b.Nodes[3].Hash || a.Nodes[2].Hash != b.Nodes[2].Hash {
+		t.Fatal("authored subtree hash depends on position")
 	}
 }
 
@@ -548,21 +600,15 @@ func TestZeroNodeIsAnError(t *testing.T) {
 	}
 }
 
-func TestBuilderOutputAlwaysDecodes(t *testing.T) {
+func TestBuilderEdgeValuesDecode(t *testing.T) {
 	got := decode(t, finish(t, view.Column(
 		view.Text(""),
-		view.Text("bad\xffbyte"),
-		view.Badge("\xc0\x80"),
-		view.Button("\xed\xa0\x80", 0, nil),
 		view.Progress(float32(math.NaN())),
 		view.Progress(float32(math.Inf(1))),
 		view.Card(""),
 	)))
 	if got.Nodes[1].Props[0].Str != "" {
 		t.Fatalf("empty text %q", got.Nodes[1].Props[0].Str)
-	}
-	if got.Nodes[2].Props[0].Str != "bad�byte" {
-		t.Fatalf("invalid text %q", got.Nodes[2].Props[0].Str)
 	}
 }
 

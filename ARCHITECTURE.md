@@ -101,6 +101,7 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **View tree.**
   `render` returns a flat, versioned binary encoding of nodes (box, row, column, grid, text, image, path, and the host component kit: card, badge, progress, status, table, button, select, field; ABI 1.0 ships box, row, column, text, card, badge, button, progress, and status) with stable keys and per-node content hashes.
   The SDK builds it in linear memory; the core copies the bytes out once and forwards them unchanged.
+  Each hash covers the node's kind, props, authored-key identity (keyed or unkeyed, with a length-delimited key value when keyed), and ordered child hashes, recursively covering all descendants.
   A tree identical to the last one sent (same root hash) is not sent at all.
 - **The component kit lives in the shell.**
   Design tokens, text styles, and components are drawn by Odin from one token source, so every widget matches the host and none ships its own styling engine.

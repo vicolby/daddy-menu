@@ -9,6 +9,13 @@ package abi
 // All integers are little-endian. Nodes are in pre-order.
 // A value is a u32, an f32, or a u32 byte length followed by that many bytes.
 //
+// The SDK hashes each node's kind, props, authored-key identity, and ordered child
+// hashes (which cover all descendants). Authored-key identity distinguishes an
+// unkeyed node from a keyed node, including an empty key. A keyed identity includes
+// the key's byte length and bytes. Prop and child counts delimit their sequences.
+// Derived parent keys and child positions are excluded from the content hash.
+// The shell compares hashes without recomputing them.
+//
 // The host ABI is versioned from day one: a tree from an unknown major is refused.
 // Props with an id this version does not know are skipped, so a later minor can add them.
 

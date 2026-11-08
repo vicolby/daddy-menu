@@ -54,7 +54,7 @@ The unprivileged half of an extension, which turns view state into view trees an
 _Avoid_: renderer module, components, client
 
 **Server module**:
-The optional privileged half of an extension, which holds its server actions and background task and is the only place filesystem, shell, network, credential, and token work happens.
+The optional privileged half of an extension, which holds its server actions and background task and is the only place filesystem, process, network, credential, and token work happens.
 _Avoid_: backend, server.ts
 
 **Server action**:
@@ -206,7 +206,7 @@ The marking on data a widget shows that is no longer current, instead of passing
 _Avoid_: cached, outdated
 
 **Stopped responding**:
-The state of a widget whose view or server module was cut off, where a cut-off view is held until its next shown event.
+The state of a widget whose running view or server instance was cut off, where a cut-off view is held until its next shown event.
 _Avoid_: crashed, frozen, hung
 
 **Error card**:

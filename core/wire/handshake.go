@@ -22,7 +22,7 @@ func (e *RefusedError) Error() string { return e.reason }
 
 // Negotiate applies one side of the handshake: local is this process's hello and peer is the one it received.
 // The majors must match, and the negotiated minor is the lower of the two.
-// Anything else is a *RefusedError that names both sides.
+// An unexpected peer role or a major mismatch returns a *RefusedError.
 func Negotiate(local, peer Hello) (Version, error) {
 	if peer.Role != otherRole(local.Role) {
 		return Version{}, &RefusedError{fmt.Sprintf("%s sent a hello with unexpected role %d", roleName(local.Role), peer.Role)}

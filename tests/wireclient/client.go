@@ -1,4 +1,4 @@
-// Package wireclient is the wire test client: a headless Go program that speaks the shell side of the wire.
+// Package wireclient implements the wire test client defined in GLOSSARY.md.
 package wireclient
 
 import (

@@ -24,7 +24,7 @@ The single connection between the shell and the core, carrying view trees down a
 _Avoid_: bridge, IPC channel
 
 **Wire test client**:
-The headless Go program in the test suite that speaks the shell side of the wire so core features test end to end without Odin, with no windows and no drawing, and which is distinct from the Shell test driver, a launch mode of the real shell.
+The headless Go client library in the test suite that speaks the shell side of the wire so core features test end to end without Odin, windows, or drawing.
 _Avoid_: test shell, headless shell, fake shell
 
 **Popover**:

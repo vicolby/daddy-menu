@@ -37,8 +37,10 @@ Extensions never reach the filesystem, network, or a process except through host
 ```
 
 - **Two host processes, one wire.**
-  The shell is the login item; it spawns the core as a bundled helper, talks to it over a Unix domain socket with length-prefixed binary frames, and restarts it with a capped backoff if it dies.
-  The core exits when the socket closes, so it can never outlive the shell.
+  The shell is the login item; it spawns the core as a bundled helper, talks to it over a shell-named Unix domain socket with length-prefixed binary frames, and restarts it with a capped backoff if it dies, reporting each restart.
+  The core accepts one shell connection and closes the listener; both sides exchange hello frames and log the negotiated protocol version.
+  A protocol major mismatch is refused with an error naming both versions; the shell reports a terminal down state rather than retrying.
+  The core exits when the socket closes. From spawn, it also watches an inherited pipe on stdin, whose EOF ends the core even before the shell connects, so it can never outlive the shell.
   Two processes rather than one Go c-archive linked into the shell, because a crash in extension hosting, agent handling, or a host function must not take the popover with it, and because keeping secrets in a process that never draws is the same boundary baby-menu drew between main and renderer.
 - **Shell survives core restarts.**
   The shell keeps the last view tree per widget, so a core restart shows the last real render plus an explicit "core restarting" state, never a blank popover.
@@ -191,7 +193,7 @@ An HTTP or process result over its output cap fails the host call with an explic
 
 ## Security boundaries
 
-- The shell holds no credentials, runs no extension code, and parses only view trees, which are data with no scripting.
+- The shell holds no credentials, runs no extension code, and parses wire messages as data with no scripting.
 - View modules have no privileged imports; their only route outward is `invoke`, answered with server-action results.
 - Server modules hold secrets in their own linear memory and the core; failure text crossing to the shell is sanitized by the core first.
 - Packaged runtime state lives under `~/.daddy-menu`: extensions, the SQLite store, module and compilation caches, preferences, logs, snapshots, and agent sessions.

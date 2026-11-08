@@ -1,0 +1,230 @@
+package wire_test
+
+import "core:bytes"
+import "core:encoding/endian"
+import "core:testing"
+import wire "../../shell/wire"
+
+hello_golden :: #load("testdata/hello.bin")
+truncated_golden :: #load("testdata/truncated.bin")
+oversized_golden :: #load("testdata/oversized.bin")
+unknown_kind_golden :: #load("testdata/unknown_kind.bin")
+malformed_golden :: #load("testdata/malformed.bin")
+bad_hello_golden :: #load("testdata/bad_hello.bin")
+
+shell_hello :: proc() -> wire.Hello {
+	return wire.Hello {
+		protocol_major = wire.PROTOCOL_MAJOR,
+		protocol_minor = wire.PROTOCOL_MINOR,
+		role = wire.ROLE_SHELL,
+	}
+}
+
+read_bytes :: proc(data: []byte) -> (msg: wire.Message, err: wire.Error) {
+	r: bytes.Reader
+	return wire.read(bytes.reader_init(&r, data))
+}
+
+write_bytes :: proc(msg: wire.Message) -> (data: []byte, err: wire.Error) {
+	buf: bytes.Buffer
+	defer bytes.buffer_destroy(&buf)
+	err = wire.write(bytes.buffer_to_stream(&buf), msg)
+	if err.kind != .None {
+		return
+	}
+	src := bytes.buffer_to_bytes(&buf)
+	data = make([]byte, len(src))
+	copy(data, src)
+	return
+}
+
+@(test)
+schema_pins :: proc(t: ^testing.T) {
+	testing.expect(t, wire.BYTE_ORDER == endian.Byte_Order.Little)
+	testing.expect(t, wire.MAX_FRAME_BYTES == 16 * 1024 * 1024)
+	testing.expect(t, wire.KIND_HELLO == 1)
+	testing.expect(t, wire.ROLE_SHELL == 1)
+	testing.expect(t, wire.ROLE_CORE == 2)
+	testing.expect(t, wire.PROTOCOL_MAJOR == 1)
+	testing.expect(t, wire.PROTOCOL_MINOR == 0)
+}
+
+@(test)
+golden_hello :: proc(t: ^testing.T) {
+	hello := shell_hello()
+	msg: wire.Message = hello
+	got, werr := write_bytes(msg)
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, hello_golden))
+
+	decoded, err := read_bytes(hello_golden)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Hello)
+	testing.expect(t, ok)
+	testing.expect(t, value == hello)
+}
+
+@(test)
+round_trip :: proc(t: ^testing.T) {
+	hello := wire.Hello {
+		protocol_major = 9,
+		protocol_minor = 8,
+		role = wire.ROLE_CORE,
+	}
+	msg: wire.Message = hello
+	got, werr := write_bytes(msg)
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	decoded, err := read_bytes(got)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Hello)
+	testing.expect(t, ok)
+	testing.expect(t, value == hello)
+}
+
+@(test)
+truncated_frame :: proc(t: ^testing.T) {
+	_, err := read_bytes(truncated_golden)
+	testing.expect(t, err.kind == .Closed)
+	testing.expect(t, err.reason == .None)
+}
+
+@(test)
+oversized_length :: proc(t: ^testing.T) {
+	_, err := read_bytes(oversized_golden)
+	testing.expect(t, err.kind == .Protocol)
+	testing.expect(t, err.reason == .Oversized)
+
+	hdr: [4]byte
+	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, wire.MAX_FRAME_BYTES + 1)
+	testing.expect(t, bytes.equal(hdr[:], oversized_golden))
+	_, err = read_bytes(hdr[:])
+	testing.expect(t, err.kind == .Protocol)
+	testing.expect(t, err.reason == .Oversized)
+
+	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, max(u32))
+	_, err = read_bytes(hdr[:])
+	testing.expect(t, err.kind == .Protocol)
+	testing.expect(t, err.reason == .Oversized)
+}
+
+@(test)
+unknown_kind :: proc(t: ^testing.T) {
+	_, err := read_bytes(unknown_kind_golden)
+	testing.expect(t, err.kind == .Unknown_Kind)
+	testing.expect(t, err.unknown_kind == 99)
+	testing.expect(t, err.reason == .None)
+}
+
+@(test)
+malformed_frame :: proc(t: ^testing.T) {
+	_, err := read_bytes(malformed_golden)
+	testing.expect(t, err.kind == .Protocol)
+	testing.expect(t, err.reason == .Malformed)
+
+	hdr: [4]byte
+	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, 1)
+	_, err = read_bytes(hdr[:])
+	testing.expect(t, err.kind == .Protocol)
+	testing.expect(t, err.reason == .Malformed)
+}
+
+@(test)
+bad_payload_size :: proc(t: ^testing.T) {
+	_, err := read_bytes(bad_hello_golden)
+	testing.expect(t, err.kind == .Protocol)
+	testing.expect(t, err.reason == .Malformed)
+}
+
+@(test)
+clean_end :: proc(t: ^testing.T) {
+	_, err := read_bytes(nil)
+	testing.expect(t, err.kind == .EOF)
+}
+
+@(test)
+frame_boundary :: proc(t: ^testing.T) {
+	hdr: [4]byte
+	_ = endian.put_u32(hdr[:], wire.BYTE_ORDER, wire.MAX_FRAME_BYTES)
+	_, err := read_bytes(hdr[:])
+	testing.expect(t, err.kind == .Closed)
+	testing.expect(t, err.reason == .None)
+}
+
+@(test)
+read_continues_after_consumed_frame :: proc(t: ^testing.T) {
+	stream := make([]byte, len(malformed_golden) + len(hello_golden))
+	defer delete(stream)
+	copy(stream, malformed_golden)
+	copy(stream[len(malformed_golden):], hello_golden)
+	r: bytes.Reader
+	s := bytes.reader_init(&r, stream)
+	_, err := wire.read(s)
+	testing.expect(t, err.kind == .Protocol && err.reason == .Malformed)
+	msg, err2 := wire.read(s)
+	testing.expect(t, err2.kind == .None)
+	value, ok := msg.(wire.Hello)
+	testing.expect(t, ok && value == shell_hello())
+
+	unknown := make([]byte, len(unknown_kind_golden) + len(hello_golden))
+	defer delete(unknown)
+	copy(unknown, unknown_kind_golden)
+	copy(unknown[len(unknown_kind_golden):], hello_golden)
+	s = bytes.reader_init(&r, unknown)
+	_, err = wire.read(s)
+	testing.expect(t, err.kind == .Unknown_Kind && err.unknown_kind == 99)
+	msg, err2 = wire.read(s)
+	testing.expect(t, err2.kind == .None)
+	value, ok = msg.(wire.Hello)
+	testing.expect(t, ok && value == shell_hello())
+}
+
+@(test)
+back_to_back :: proc(t: ^testing.T) {
+	core := wire.Hello {
+		protocol_major = 4,
+		protocol_minor = 5,
+		role = wire.ROLE_CORE,
+	}
+	a, ea := write_bytes(shell_hello())
+	b, eb := write_bytes(core)
+	defer delete(a)
+	defer delete(b)
+	testing.expect(t, ea.kind == .None && eb.kind == .None)
+	joined := make([]byte, len(a) + len(b))
+	defer delete(joined)
+	copy(joined, a)
+	copy(joined[len(a):], b)
+	r: bytes.Reader
+	s := bytes.reader_init(&r, joined)
+	first, err1 := wire.read(s)
+	second, err2 := wire.read(s)
+	_, err3 := wire.read(s)
+	fa, a_ok := first.(wire.Hello)
+	fb, b_ok := second.(wire.Hello)
+	testing.expect(t, err1.kind == .None && a_ok && fa == shell_hello())
+	testing.expect(t, err2.kind == .None && b_ok && fb == core)
+	testing.expect(t, err3.kind == .EOF)
+
+	partial := make([]byte, len(joined) + 3)
+	defer delete(partial)
+	copy(partial, joined)
+	head: [3]byte
+	copy(head[:], hello_golden)
+	copy(partial[len(joined):], head[:])
+	s = bytes.reader_init(&r, partial)
+	_, err1 = wire.read(s)
+	_, err2 = wire.read(s)
+	_, err3 = wire.read(s)
+	testing.expect(t, err1.kind == .None && err2.kind == .None)
+	testing.expect(t, err3.kind == .Closed)
+}
+
+@(test)
+nil_message :: proc(t: ^testing.T) {
+	msg: wire.Message
+	_, err := write_bytes(msg)
+	testing.expect(t, err.kind == .Protocol)
+	testing.expect(t, err.reason == .Malformed)
+}

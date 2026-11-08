@@ -4,7 +4,7 @@ GO_DIRS := $(strip $(foreach d,core sdk extensions tests,$(if $(shell find $(d) 
 ODIN_PKGS := $(sort $(patsubst %/,%,$(dir $(shell find shell tests -name '*.odin' 2>/dev/null))))
 ODIN_VET := -vet -strict-style
 
-.PHONY: build test lint
+.PHONY: build test lint generate check-codegen
 
 lint:
 ifeq ($(GO_DIRS),)
@@ -18,6 +18,7 @@ ifeq ($(ODIN_PKGS),)
 else
 	@for p in $(ODIN_PKGS); do odin check $$p $(ODIN_VET) -no-entry-point || exit 1; done
 endif
+	@$(MAKE) check-codegen
 
 test:
 ifeq ($(GO_DIRS),)
@@ -35,10 +36,18 @@ build:
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
-	@for d in $(GO_DIRS); do (cd $$d && go build -o $(CURDIR)/build/ ./...) || exit 1; done
+	@mkdir -p build
+	@for d in $(GO_DIRS); do (cd $$d && if go list -f '{{.Name}}' ./... | grep -qx main; then go build -o $(CURDIR)/build/ ./...; else go build ./...; fi) || exit 1; done
 endif
 ifeq ($(wildcard shell/*.odin),)
 	@echo "odin: no shell sources, skip"
 else
 	@mkdir -p build && odin build shell $(ODIN_VET) -out:build/shell
 endif
+
+generate:
+	@mkdir -p shell/wire
+	@tmp=$$(mktemp) && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) && mv "$$tmp" shell/wire/codec.odin
+
+check-codegen:
+	@tmp=$$(mktemp) && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) && diff -u shell/wire/codec.odin "$$tmp"; rc=$$?; rm -f "$$tmp"; exit $$rc

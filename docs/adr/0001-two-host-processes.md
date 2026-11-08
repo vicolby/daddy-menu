@@ -7,4 +7,5 @@ Each language is picked for its side: Odin for predictable frame times and direc
 ## Consequences
 
 The shell keeps the last view tree per widget, so a core restart shows the last real render plus an explicit restarting state instead of a blank popover.
-The host ABI and the view tree encoding are defined once in Go and a generator emits the shell's decoder, so the two languages cannot drift.
+The host ABI and the view tree encoding are defined once in Go, and a generator emits the shell's encode and decode, so the two languages cannot drift.
+The wire envelope is host-internal, so it is defined once in the core wire schema rather than in `sdk/abi`, and that schema goes through the same generator.

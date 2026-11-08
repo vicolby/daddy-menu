@@ -3,6 +3,7 @@
 GO_DIRS := $(strip $(foreach d,core sdk extensions tests,$(if $(shell find $(d) -name '*.go' 2>/dev/null),$(d))))
 ODIN_PKGS := $(sort $(patsubst %/,%,$(dir $(shell find shell tests -name '*.odin' 2>/dev/null))))
 ODIN_VET := -vet -strict-style
+GENERATED := wire/codec.odin abi/codec.odin
 
 .PHONY: build test lint generate check-codegen
 
@@ -46,8 +47,9 @@ else
 endif
 
 generate:
-	@mkdir -p shell/wire
-	@tmp=$$(mktemp) && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) && mv "$$tmp" shell/wire/codec.odin
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) || exit 1; \
+	for f in $(GENERATED); do mkdir -p "shell/$$(dirname $$f)" && cp "$$tmp/$$f" "shell/$$f" || exit 1; done
 
 check-codegen:
-	@tmp=$$(mktemp) && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) && diff -u shell/wire/codec.odin "$$tmp"; rc=$$?; rm -f "$$tmp"; exit $$rc
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) || exit 1; \
+	rc=0; for f in $(GENERATED); do diff -u "shell/$$f" "$$tmp/$$f" || rc=1; done; exit $$rc

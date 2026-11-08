@@ -1,0 +1,350 @@
+// Code generated, do not edit.
+
+package abi
+
+import "core:encoding/endian"
+import "core:slice"
+import "core:unicode/utf8"
+
+// BYTE_ORDER is the view tree byte order.
+@(private)
+BYTE_ORDER :: endian.Byte_Order.Little
+
+ABI_MAJOR :: u16({{.Major}})
+ABI_MINOR :: u16({{.Minor}})
+
+// ROOT_PARENT is the parent index of the root node.
+ROOT_PARENT :: u32({{.RootParent}})
+
+TREE_HEADER_SIZE :: {{.TreeSize}}
+NODE_HEADER_SIZE :: {{.NodeSize}}
+PROP_HEADER_SIZE :: {{.PropSize}}
+
+Node_Kind :: enum u8 {
+{{range .Kinds}}	{{.Name}} = {{.Value}},
+{{end}}}
+
+Prop_Type :: enum u8 {
+{{range .PropTypes}}	{{.Name}} = {{.Value}},
+{{end}}}
+
+Prop_Id :: enum u16 {
+{{range .Props}}	{{.Name}} = {{.ID}},
+{{end}}}
+
+Status_State :: enum u32 {
+{{range .States}}	{{.Name}} = {{.Value}},
+{{end}}}
+
+// Prop_Value is one decoded value. Strings and bytes alias the decoded input.
+Prop_Value :: union {
+	u32,
+	f32,
+	string,
+	[]byte,
+}
+
+// Prop is one decoded known prop.
+Prop :: struct {
+	id:    Prop_Id,
+	value: Prop_Value,
+}
+
+// Node is one decoded node. Read its props with node_props.
+Node :: struct {
+	key:        u64,
+	kind:       Node_Kind,
+	parent:     u32,
+	hash:       u64,
+	first_prop: int,
+	prop_count: int,
+}
+
+// Tree is a read-only view of decoded input. It is valid while the input is.
+// nodes[0] is the root, and its hash identifies the whole tree.
+Tree :: struct {
+	major: u16,
+	minor: u16,
+	nodes: []Node,
+	props: []Prop,
+}
+
+// Decode_Error_Kind is why a tree was refused.
+// .Out_Of_Memory is the allocator failing, and says nothing about the input.
+Decode_Error_Kind :: enum {
+	None,
+{{range .Errors}}	{{.Name}} = {{.Value}},
+{{end}}	Out_Of_Memory,
+}
+
+// Decode_Error is the result of decoding one tree.
+// On .Unknown_Major, major is the major from the input.
+Decode_Error :: struct {
+	kind:  Decode_Error_Kind,
+	major: u16,
+}
+
+// node_props returns the known props of node, a node of tree.
+node_props :: proc(tree: Tree, node: Node) -> []Prop {
+	return tree.props[node.first_prop:][:node.prop_count]
+}
+
+// destroy frees a decoded tree. allocator is the one given to decode.
+destroy :: proc(tree: Tree, allocator := context.allocator) {
+	delete(tree.nodes, allocator)
+	delete(tree.props, allocator)
+}
+
+// decode bounds-checks data and returns its tree.
+// Every byte of data is untrusted. On error the returned tree is empty and owns nothing.
+decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err: Decode_Error) {
+	if len(data) < TREE_HEADER_SIZE {
+		err.kind = .Truncated
+		return
+	}
+{{range .TreeFields}}{{if .U8}}	{{.Name}} := data[{{.Offset}}]
+{{else}}	{{.Name}}, _ := endian.get_{{.Type}}(data[{{.Offset}}:{{.End}}], BYTE_ORDER)
+{{end}}{{end}}	if abi_major != ABI_MAJOR {
+		err.kind = .Unknown_Major
+		err.major = abi_major
+		return
+	}
+	if node_count == 0 {
+		err.kind = .Empty_Tree
+		return
+	}
+	// Refuse before allocating, so a forged count costs nothing.
+	if u64(node_count) * NODE_HEADER_SIZE > u64(len(data) - TREE_HEADER_SIZE) {
+		err.kind = .Truncated
+		return
+	}
+
+	nodes, nodes_err := make([]Node, int(node_count), allocator)
+	if nodes_err != nil {
+		err.kind = .Out_Of_Memory
+		return
+	}
+	defer if err.kind != .None {
+		delete(nodes, allocator)
+	}
+	props, props_err := make([dynamic]Prop, 0, int(node_count), allocator)
+	if props_err != nil {
+		err.kind = .Out_Of_Memory
+		return
+	}
+	defer if err.kind != .None {
+		delete(props)
+	}
+
+	off := TREE_HEADER_SIZE
+	for i in 0 ..< len(nodes) {
+		if len(data) - off < NODE_HEADER_SIZE {
+			err.kind = .Truncated
+			return
+		}
+		head := data[off:][:NODE_HEADER_SIZE]
+{{range .NodeFields}}{{if .U8}}		{{.Name}} := head[{{.Offset}}]
+{{else}}		{{.Name}}, _ := endian.get_{{.Type}}(head[{{.Offset}}:{{.End}}], BYTE_ORDER)
+{{end}}{{end}}		off += NODE_HEADER_SIZE
+
+		known_kind, interactive := kind_info(kind)
+		if !known_kind {
+			err.kind = .Unknown_Kind
+			return
+		}
+		if !valid_parent(nodes[:i], parent) {
+			err.kind = .Bad_Parent
+			return
+		}
+
+		first_prop := len(props)
+		seen: u64
+		for _ in 0 ..< int(prop_count) {
+			prop, known, next, prop_err := decode_prop(data, off, &seen)
+			if prop_err != .None {
+				err.kind = prop_err
+				return
+			}
+			off = next
+			if known {
+				if _, append_err := append(&props, prop); append_err != nil {
+					err.kind = .Out_Of_Memory
+					return
+				}
+			}
+		}
+		if interactive && (seen & prop_bit(.Handler) == 0 || seen & prop_bit(.Payload) == 0) {
+			err.kind = .Missing_Interactive_Prop
+			return
+		}
+
+		nodes[i] = Node {
+			key        = key,
+			kind       = Node_Kind(kind),
+			parent     = parent,
+			hash       = hash,
+			first_prop = first_prop,
+			prop_count = len(props) - first_prop,
+		}
+	}
+	if off != len(data) {
+		err.kind = .Trailing_Bytes
+		return
+	}
+	err.kind = check_unique_keys(nodes, allocator)
+	if err.kind != .None {
+		return
+	}
+	// The slice in tree loses the capacity, so destroy can only free an exact fit.
+	if _, shrink_err := shrink(&props); shrink_err != nil {
+		err.kind = .Out_Of_Memory
+		return
+	}
+
+	tree = Tree {
+		major = abi_major,
+		minor = abi_minor,
+		nodes = nodes,
+		props = props[:],
+	}
+	return
+}
+
+// decode_prop reads the prop at off and returns the offset after it.
+// known is false for a prop this version skips.
+@(private)
+decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known: bool, next: int, err: Decode_Error_Kind) {
+	off := start
+	if len(data) - off < PROP_HEADER_SIZE {
+		err = .Truncated
+		return
+	}
+	head := data[off:][:PROP_HEADER_SIZE]
+{{range .PropFields}}{{if .U8}}	{{.Name}} := head[{{.Offset}}]
+{{else}}	{{.Name}}, _ := endian.get_{{.Type}}(head[{{.Offset}}:{{.End}}], BYTE_ORDER)
+{{end}}{{end}}	off += PROP_HEADER_SIZE
+
+	value: []byte
+	switch value_type {
+	case u8(Prop_Type.U32), u8(Prop_Type.F32):
+		if len(data) - off < 4 {
+			err = .Truncated
+			return
+		}
+		value = data[off:][:4]
+		off += 4
+	case u8(Prop_Type.String), u8(Prop_Type.Bytes):
+		if len(data) - off < 4 {
+			err = .Truncated
+			return
+		}
+		value_len, _ := endian.get_u32(data[off:][:4], BYTE_ORDER)
+		off += 4
+		if u64(value_len) > u64(len(data) - off) {
+			err = .Truncated
+			return
+		}
+		value = data[off:][:int(value_len)]
+		off += int(value_len)
+	case:
+		err = .Unknown_Prop_Type
+		return
+	}
+
+	want_type, known_id := prop_info(id)
+	if !known_id {
+		next = off
+		return
+	}
+	if u8(want_type) != value_type {
+		err = .Prop_Type_Mismatch
+		return
+	}
+	bit := prop_bit(Prop_Id(id))
+	if seen^ & bit != 0 {
+		err = .Duplicate_Prop
+		return
+	}
+	seen^ |= bit
+
+	switch want_type {
+	case .U32:
+		v, _ := endian.get_u32(value, BYTE_ORDER)
+		prop.value = v
+	case .F32:
+		v, _ := endian.get_u32(value, BYTE_ORDER)
+		prop.value = transmute(f32)v
+	case .String:
+		text := string(value)
+		if !utf8.valid_string(text) {
+			err = .Invalid_Text
+			return
+		}
+		prop.value = text
+	case .Bytes:
+		prop.value = value
+	}
+	prop.id = Prop_Id(id)
+	known = true
+	next = off
+	return
+}
+
+// valid_parent reports whether a node after prior extends their pre-order walk.
+// Its parent must be the previous node or one of that node's ancestors.
+@(private)
+valid_parent :: proc(prior: []Node, parent: u32) -> bool {
+	if len(prior) == 0 {
+		return parent == ROOT_PARENT
+	}
+	if u64(parent) >= u64(len(prior)) {
+		return false
+	}
+	cursor := u32(len(prior) - 1)
+	for cursor > parent {
+		cursor = prior[cursor].parent
+	}
+	return cursor == parent
+}
+
+@(private)
+check_unique_keys :: proc(nodes: []Node, allocator := context.allocator) -> Decode_Error_Kind {
+	keys, keys_err := make([]u64, len(nodes), allocator)
+	if keys_err != nil {
+		return .Out_Of_Memory
+	}
+	defer delete(keys, allocator)
+	for node, i in nodes {
+		keys[i] = node.key
+	}
+	slice.sort(keys)
+	for i in 1 ..< len(keys) {
+		if keys[i] == keys[i - 1] {
+			return .Duplicate_Key
+		}
+	}
+	return .None
+}
+
+@(private)
+kind_info :: proc(kind: u8) -> (known: bool, interactive: bool) {
+	switch kind {
+{{range .Kinds}}	case u8(Node_Kind.{{.Name}}):
+		return true, {{.Interactive}}
+{{end}}	}
+	return false, false
+}
+
+@(private)
+prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
+	switch id {
+{{range .Props}}	case u16(Prop_Id.{{.Name}}):
+		return .{{.Type}}, true
+{{end}}	}
+	return
+}
+
+@(private)
+prop_bit :: proc(id: Prop_Id) -> u64 {
+	return u64(1) << u64(id)
+}

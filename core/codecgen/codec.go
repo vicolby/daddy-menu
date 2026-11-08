@@ -1,0 +1,163 @@
+package codecgen
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"reflect"
+)
+
+// ErrClosed reports a short read or write, or any transport I/O failure.
+var ErrClosed = errors.New("wire: connection closed")
+
+// ErrProtocol is an oversized frame, a malformed frame, or an unknown kind.
+var ErrProtocol = errors.New("wire: protocol error")
+
+// UnknownKindError is a protocol error that carries the frame kind.
+type UnknownKindError struct {
+	Kind uint16
+}
+
+func (e *UnknownKindError) Error() string {
+	return fmt.Sprintf("wire: unknown kind %d", e.Kind)
+}
+
+func (e *UnknownKindError) Unwrap() error { return ErrProtocol }
+
+// Prepared is a schema indexed for the frame codec.
+type Prepared struct {
+	schema Schema
+	order  binary.ByteOrder
+	byKind map[uint16]Message
+	byType map[reflect.Type]Message
+}
+
+// Prepare indexes a schema.
+func Prepare(s Schema) *Prepared {
+	p := &Prepared{
+		schema: s,
+		order:  s.Order.binary,
+		byKind: make(map[uint16]Message, len(s.Messages)),
+		byType: make(map[reflect.Type]Message, len(s.Messages)),
+	}
+	for _, m := range s.Messages {
+		p.byKind[m.Kind] = m
+		p.byType[m.goType] = m
+	}
+	return p
+}
+
+// Read reads one typed message.
+// Transport failures, including a close before the next frame, return ErrClosed.
+// An oversized or malformed frame returns ErrProtocol.
+// An unknown kind returns *UnknownKindError.
+func Read(r io.Reader, p *Prepared) (any, error) {
+	var hdr [4]byte
+	if err := readFull(r, hdr[:]); err != nil {
+		return nil, err
+	}
+	n := p.order.Uint32(hdr[:])
+	if n < 2 {
+		return nil, ErrProtocol
+	}
+	if n > p.schema.MaxFrameBytes {
+		return nil, ErrProtocol
+	}
+	body := make([]byte, n)
+	if err := readFull(r, body); err != nil {
+		return nil, err
+	}
+	kind := p.order.Uint16(body[:2])
+	payload := body[2:]
+	msg, ok := p.byKind[kind]
+	if !ok {
+		return nil, &UnknownKindError{Kind: kind}
+	}
+	if len(payload) != msg.size() {
+		return nil, ErrProtocol
+	}
+	return decode(p.order, msg, payload)
+}
+
+// Write writes one typed message. msg is a schema value, not a pointer.
+// Any other value returns ErrProtocol.
+func Write(w io.Writer, p *Prepared, msg any) error {
+	m, ok := p.byType[reflect.TypeOf(msg)]
+	if !ok {
+		return ErrProtocol
+	}
+	payload := encode(p.order, m, reflect.ValueOf(msg))
+	n := len(payload) + 2
+	frame := make([]byte, 4+n)
+	p.order.PutUint32(frame[:4], uint32(n))
+	p.order.PutUint16(frame[4:6], m.Kind)
+	copy(frame[6:], payload)
+	return writeFull(w, frame)
+}
+
+func decode(order binary.ByteOrder, m Message, payload []byte) (any, error) {
+	v := reflect.New(m.goType).Elem()
+	off := 0
+	for _, f := range m.Fields {
+		sz := f.Type.size()
+		setScalar(order, v.Field(f.index), f.Type, payload[off:off+sz])
+		off += sz
+	}
+	return v.Interface(), nil
+}
+
+func encode(order binary.ByteOrder, m Message, v reflect.Value) []byte {
+	payload := make([]byte, m.size())
+	off := 0
+	for _, f := range m.Fields {
+		sz := f.Type.size()
+		putScalar(order, payload[off:off+sz], v.Field(f.index), f.Type)
+		off += sz
+	}
+	return payload
+}
+
+func putScalar(order binary.ByteOrder, dst []byte, v reflect.Value, sc Scalar) {
+	switch sc {
+	case U8:
+		dst[0] = byte(v.Uint())
+	case U16:
+		order.PutUint16(dst, uint16(v.Uint()))
+	}
+}
+
+func setScalar(order binary.ByteOrder, dst reflect.Value, sc Scalar, src []byte) {
+	var n uint64
+	switch sc {
+	case U8:
+		n = uint64(src[0])
+	case U16:
+		n = uint64(order.Uint16(src))
+	}
+	dst.SetUint(n)
+}
+
+func readFull(r io.Reader, buf []byte) error {
+	_, err := io.ReadFull(r, buf)
+	if err == nil {
+		return nil
+	}
+	return ErrClosed
+}
+
+func writeFull(w io.Writer, p []byte) error {
+	for len(p) > 0 {
+		n, err := w.Write(p)
+		if n > 0 {
+			p = p[n:]
+		}
+		if err != nil {
+			return ErrClosed
+		}
+		if n == 0 {
+			return ErrClosed
+		}
+	}
+	return nil
+}

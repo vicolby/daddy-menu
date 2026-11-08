@@ -69,7 +69,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
   Libraries an extension wants are compiled into its own module, so reach beyond the SDK never grows a host allowlist.
 - **Views render purely and fetch on `shown`.**
   `render` is a pure function of view state and never calls `invoke`; server data enters a view only through `on_message`, and every `on_event` and `on_message` is followed by a `render`.
-  The host delivers the lifecycle event `shown` through `on_event` at launch, when the popover opens, right after the first `render` of a new view instance (a newly added widget or a re-instantiation after a cut-off), after a build swap of the widget's view or server module, and when a pinned widget window is shown; a view that wants fresh data calls `invoke` from it.
+  The host delivers the lifecycle event `shown` through `on_event` at launch, when the popover opens, right after the first `render` of a newly added widget, after a build swap of the widget's view or server module, and when a pinned widget window is shown; a view that wants fresh data calls `invoke` from it.
   User input arrives through `on_event` as before, and `shown` is part of the SDK contract in `sdk/abi` alongside the input event kinds.
   Because `render` and `on_message` cannot `invoke`, a server result can never start another fetch, so a view cannot loop.
 - **WASI, minimally.**
@@ -170,7 +170,8 @@ The core runs each call with a context deadline and wazero's close-on-context-do
 - **Cut off means closed.**
   When a call hits a hard limit, the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
-  The next trigger (an input, a server result, a background update, a popover open) instantiates a fresh instance, which receives `shown` like any new instance.
+  A server result whose issuing view instance was closed is discarded.
+  The next trigger (an input, a background update, a popover open) instantiates a fresh instance, which fetches on its next `shown` occasion rather than on instantiation.
 
 Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.
 Because calls are serialized and HTTP and process exec are synchronous, a server instance has at most one request or process in flight at a time.

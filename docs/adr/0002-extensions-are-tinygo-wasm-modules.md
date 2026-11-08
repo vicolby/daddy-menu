@@ -1,0 +1,14 @@
+# Extensions are Go compiled by TinyGo to WebAssembly
+
+Extensions are Go source in the extension workspace that the host builds with a pinned TinyGo into WebAssembly modules, rather than JavaScript in a browser engine, a script VM per widget, or native plugins.
+Wasm gives each extension its own memory, an import list the host chooses, and execution the host can interrupt; Go is the language the embedded agent writes most reliably, and the SDK types come from the same Go source the core uses.
+
+## Considered Options
+
+- Standard Go `wasip1` output: rejected because each module is megabytes with a much larger minimum heap, which breaks the memory budget at ten widgets.
+- Odin as an extension language: kept out until the embedded agent's Odin output is proven.
+
+## Consequences
+
+TinyGo is a subset of Go, so some reflection-heavy and OS-dependent standard library packages do not work.
+TinyGo needs a full Go toolchain to build, which leaves bundling a Go toolchain or requiring the user's own as an open question in `ARCHITECTURE.md`.

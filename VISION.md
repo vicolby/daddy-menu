@@ -9,19 +9,19 @@ It owns exactly one thing: the tray popover surface and the safe loop that lets 
 The agent edits extensions, never the host.
 Widgets, root layouts, settings sections, server actions, and background tasks all live in the active extension workspace, and new capability arrives as a new extension.
 Extensions are WebAssembly modules that the host builds from the workspace source and runs; the host itself is a native Odin shell and a Go core.
-The core stays immutable at runtime, because that immutability is what keeps baseline behavior stable and the security posture enforced.
+The host stays immutable at runtime, because that immutability is what keeps baseline behavior stable and the security posture enforced.
 The Odin shell, the Go core, and the wire between them stay boring infrastructure, and growing them to serve one widget is the wrong shape.
 Everything an extension can reach arrives through the stable versioned host ABI and the generated daddy-menu SDK.
-Per-widget host functions and per-capability bridge messages are refused.
-Widgets may reach past the SDK and the host component kit by compiling libraries into their own module, but never by lengthening a hardcoded list of host imports, so that capability has to arrive as its own explicit mechanism.
-Privileged work - filesystem, shell, network, credentials, tokens - lives in extension server modules in the Go core, and only normalized non-secret data crosses into a view module or the Odin shell.
+Per-widget host functions and per-capability wire messages are refused.
+Widgets may reach past the SDK and the host component kit by compiling libraries into their own module, but never by lengthening a hardcoded list of host functions, so that capability has to arrive as its own explicit mechanism.
+Privileged work - filesystem, process, network, credentials, tokens - lives in extension server modules in the Go core, and only normalized non-secret data crosses into a view module or the Odin shell.
 
 ## The user can always undo
 
 An agent that edits running software is only acceptable if the user can take it back.
 Every accepted turn runs inside a change session, and the diff that session records is what the Keep/Undo bar reports.
 Ultimate control sits with the user, so the guarantee is the ability to undo rather than a mandatory confirmation: a user may opt into keeping turns automatically, and may never be opted out of being able to undo them.
-The tracked-source path refuses to start on a dirty tree and refuses to save or roll back once `HEAD` has moved, because rollback runs `git reset --hard` and `git clean -fd`.
+The tracked-source path refuses to start on a dirty tree and refuses to keep or undo once `HEAD` has moved, because undo runs `git reset --hard` and `git clean -fd`.
 A guard like that may be made more precise about which paths a turn can touch, and it is not removed for convenience.
 Overlapping turns are rejected rather than queued or interleaved.
 Managed defaults self-heal on every launch, and that repair never deletes an extension the user created.
@@ -43,7 +43,7 @@ Memory, idle CPU, and wakeups have stated budgets that are measured on the packa
 Every extension runs inside host-enforced limits, so one extension can never spend the machine on behalf of the rest.
 Saving resources never buys a false picture: a widget that skipped work says its data is stale rather than passing it off as current.
 
-## Plugins render instantly
+## Widgets render instantly
 
 Opening the popover shows every widget in its first frame, never a spinner standing in for content the host already has.
 Extension code is never on the frame path: an extension describes what to show, and the host draws it.

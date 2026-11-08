@@ -28,6 +28,8 @@ func Read(r io.Reader) (any, error) {
 
 // Write writes one typed message to w.
 // msg must be a schema value, not a pointer.
+// Any other value, including nil, returns ErrProtocol.
+// A short write returns ErrClosed.
 func Write(w io.Writer, msg any) error {
 	return codecgen.Write(w, state, msg)
 }

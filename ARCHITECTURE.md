@@ -1,0 +1,242 @@
+# Architecture
+
+How daddy-menu realizes [VISION.md](VISION.md) on Odin, Go, and WebAssembly.
+Each section states a decision and its reason; tradeoffs and open questions are collected at the end.
+
+## Who owns what
+
+| Part | Language | Owns | Why this language |
+| --- | --- | --- | --- |
+| Shell | Odin | Tray icon, popover and pinned windows, layout, text, GPU rendering, input, the composer and Keep/Undo bar | No GC and explicit allocators give predictable frame times and a small resident footprint; direct Objective-C and Metal interop without a runtime in between |
+| Core | Go | Agent runtime (ACP), change sessions, the file watcher and extension builds, the Wasm runtime for every extension, the shared store, background scheduling, telemetry, update checks | Subprocesses, JSON-RPC over stdio, HTTP, git, and concurrency are what Go's standard library is built for; wazero gives a pure-Go Wasm runtime with no cgo |
+| Extensions | Go, compiled by TinyGo to Wasm | Widgets, root layouts, settings sections, server actions, background tasks | Wasm gives each extension its own memory, a host-chosen import list, and interruptible execution; Go is the language the embedded agent writes most reliably, and the SDK types come from the same Go source the core uses |
+
+The shell never runs extension code and never holds a secret.
+The core never draws a pixel.
+Extensions never reach the filesystem, network, or a process except through host imports the core implements.
+
+## Process model
+
+```
+ ┌──────────────────────────── DaddyMenu.app ───────────────────────────┐
+ │                                                                      │
+ │  ┌──────────────────────┐   unix socket, framed    ┌───────────────┐ │
+ │  │ shell (Odin)         │◄────── binary msgs ─────►│ core (Go)     │ │
+ │  │ tray, windows        │   view trees down,       │ wazero        │ │
+ │  │ layout, Metal paint  │   input events up        │  ├ view.wasm  │ │
+ │  │ cached view trees    │                          │  ├ server.wasm│ │
+ │  └──────────────────────┘                          │  └ layout.wasm│ │
+ │                                                    │ SQLite, git   │ │
+ │                                                    └──────┬────────┘ │
+ └───────────────────────────────────────────────────────────┼──────────┘
+                                    stdio ACP, only during a turn │
+                                                  ┌──────────────▼──┐
+                                                  │ agent CLI       │
+                                                  │ claude/codex/...│
+                                                  └─────────────────┘
+```
+
+- **Two host processes, one wire.**
+  The shell is the login item; it spawns the core as a bundled helper, talks to it over a Unix domain socket with length-prefixed binary frames, and restarts it with a capped backoff if it dies.
+  The core exits when the socket closes, so it can never outlive the shell.
+  Two processes rather than one Go c-archive linked into the shell, because a crash in extension hosting, agent handling, or a host function must not take the popover with it, and because keeping secrets in a process that never draws is the same boundary baby-menu drew between main and renderer.
+- **Shell survives core restarts.**
+  The shell keeps the last view tree per widget, so a core restart shows the last real render plus an explicit "core restarting" state, never a blank popover.
+- **Agent CLI only during a turn.**
+  The core starts the agent subprocess when a turn is accepted and lets it exit when the turn ends; the conversation resumes from the core's session store.
+  Built-in agent adapters are Go packages in the core, so no Node runtime ships with the app.
+- **All extensions in one core.**
+  Every extension module runs as its own wazero module instance inside the core, not as its own process.
+  Wasm already gives each instance separate linear memory and a separate import list, so per-process isolation would multiply memory for no extra boundary.
+
+## Extensions
+
+An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/extensions` packaged, a gitignored dev copy in source mode), holding Go source against the SDK that the host ships into the workspace.
+
+| Module | Built from | Exports | Imports it gets |
+| --- | --- | --- | --- |
+| `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view`: log, clock, `invoke` (async server-action request, from `on_event` only). Nothing privileged |
+| `server.wasm` | `<id>/server/`, optional | named actions, optional `background` | `dm_server`: HTTP, process exec, filesystem read/write, shared store, notifications, log, clock |
+| `layout.wasm` | root `layout/`, optional | `render` | log, clock, the active widget list |
+
+- **Two modules per extension, split by privilege.**
+  The view/server split that baby-menu enforced by convention is enforced here by the import table: a view module that wants the network has no function to call.
+  Only normalized results of server actions cross into a view.
+- **One generic invoke, one host ABI.**
+  A view reaches server actions only through `invoke(extension, action, input)`, answered asynchronously through `on_message`.
+  `invoke` is callable only from `on_event`: the SDK exposes it only on the context `on_event` receives, and a raw import call from any other export traps like any other guest fault, and a trap is handled as a cut-off (see extension limits).
+  New capability is a new, versioned entry in `dm_server` or `dm_view`, never a function for one widget.
+  Libraries an extension wants are compiled into its own module, so reach beyond the SDK never grows a host allowlist.
+- **Views render purely and fetch on `shown`.**
+  `render` is a pure function of view state and never calls `invoke`; server data enters a view only through `on_message`, and every `on_event` and `on_message` is followed by a `render`.
+  The host delivers the lifecycle event `shown` through `on_event` at launch, when the popover opens, right after the first `render` of a newly added widget, after a build swap of the widget's view or server module, and when a pinned widget window is shown; a view that wants fresh data calls `invoke` from it.
+  User input arrives through `on_event` as before, and `shown` is part of the SDK contract in `sdk/abi` alongside the input event kinds.
+  Because `render` and `on_message` cannot `invoke`, a server result can never start another fetch, so a view cannot loop.
+- **WASI, minimally.**
+  Modules target TinyGo's `wasip1` so the Go standard library works, but the core configures WASI with no preopened directories and no sockets; only clock, random, and stdout/stderr (routed to the extension log) are live.
+- **Contracts have one source.**
+  The host ABI, the view tree encoding, and the SDK types are defined once in the core's Go `sdk/abi` package.
+  A generator emits the Odin decoder for the shell; the generated file is tracked and CI fails when it is stale, as baby-menu does for `@babymenu/contracts`.
+  Every module records the ABI version it was built against, and the core refuses to instantiate a module from an unknown major version with a truthful error.
+- **Module lifetime.**
+  An unchanged module instance stays alive across renders, invokes, and background ticks, so module-scope values remain an ephemeral cache that resets on code edits and restarts.
+
+## Build and load
+
+1. The core watches the workspace (FSEvents through the Go watcher), debounces, and maps changed files to the affected modules.
+2. It runs the pinned TinyGo, together with the Go toolchain TinyGo requires (see open questions), against the changed module with `-no-debug`, writing output content-addressed by source hash under `~/.daddy-menu/cache/modules/`.
+3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
+4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash and the old instance was not cut off (otherwise the new one starts with fresh state and says so), then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
+5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized build, instantiate, or deadline error to that widget's card; when there is no instance to keep serving, as at launch or for a newly added widget, the core sends a host-generated error card carrying that error as the widget's tree, and a pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
+
+Change sessions, Keep/Undo, seeding of managed defaults, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
+
+## Rendering
+
+The rendering decision that matters most: **extension code produces a view tree, the shell draws it, and no extension code runs per frame.**
+
+- **View tree.**
+  `render` returns a flat, versioned binary encoding of nodes (box, row, column, grid, text, image, path, and the host component kit: card, badge, progress, table, button, select, field) with stable keys and per-node content hashes.
+  The SDK builds it in linear memory; the core copies the bytes out once and forwards them unchanged.
+  A tree identical to the last one sent (same root hash) is not sent at all.
+- **The component kit lives in the shell.**
+  Design tokens, text styles, and components are drawn by Odin from one token source, so every widget matches the host and none ships its own styling engine.
+  This is the counterpart of `@babymenu/ui`: a deliberate, tested public surface.
+- **Root layout composes by reference.**
+  A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
+- **Retained, damage-tracked, on-demand painting.**
+  The shell keeps a retained tree per widget; while a window is visible it diffs incoming trees by key and hash, re-lays out only dirty subtrees, and repaints only damaged regions through Metal, and while none is visible it only stores them.
+  It requests frames from the display link only while something is dirty or a host-owned transition is running, and it draws nothing while no window is visible.
+- **Text.**
+  Shaping and fallback go through Core Text; rasterized glyphs live in a shared atlas that survives popover close, so reopening never re-rasterizes.
+- **Animation is host-owned.**
+  Transitions (value tweens, appear/disappear) are declared on nodes and run in the shell, so smooth motion never requires calling into Wasm per frame.
+- **Input.**
+  The shell hit-tests against its retained tree and sends `(widget, handler id, payload)` to the core, which calls `on_event` and returns the next tree.
+  Text fields, focus, and IME are owned by the shell; the extension receives committed values.
+- **Pinned widgets** are additional shell windows rendering the same retained tree, so pinning costs a window, not a second render; showing a pinned window delivers `shown` to its widget, so it refreshes without the popover.
+
+## Data flow
+
+- **Launch.**
+  At every core start, including a restart, the core instantiates the root layout and every widget in it and calls each one's `render` once, with the popover still closed, so the shell holds a tree for every widget before the first click.
+  It then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
+  The shell only stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show; a widget whose view fails to build or instantiate gets the host-generated error card of build and load step 5 as its tree instead.
+- **Opening the popover.**
+  The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
+  It then reports visibility, and the core delivers `shown` to each visible widget; a view that wants fresh data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place.
+- **Background update.**
+  A `background` tick writes to the shared store and posts an update, which the core delivers through `on_message` to the views whose data that tick changed, each followed by a `render`, even while the popover is closed, so the retained frame stays the last real render.
+  With the popover closed nothing paints and nothing polls: the tick and that re-render are the only work, and while no window is visible the shell only stores the new trees; it diffs, lays out, and paints them when a window next becomes visible.
+- **Agent turn.**
+  Composer text goes to the core; the core rejects an overlapping turn, opens a change session, runs the agent, rebuilds changed modules as files land (each swapped or new widget receives `shown` and fetches its data), and on turn end derives Keep/Undo from the actual diff and sends it to the shell.
+
+## Budgets
+
+These are the targets the design is built to meet.
+They are measured on the packaged app on Apple silicon, held by an automated budget test against the packaged build, and treated as regressions when exceeded.
+The first implementation spike either confirms each number or revises it in this file with the measurement that justified the change.
+
+| Metric | Target | Basis |
+| --- | --- | --- |
+| Idle CPU, popover closed, no background task due | < 0.1% of one core averaged over 10 min | No render loop, no polling; the shell sleeps on the run loop and the Go scheduler parks when no goroutine is runnable |
+| Host wakeups while idle | at most one per coalesced background tick | All background tasks align to one shared timer grid with the 60-second minimum from baby-menu, so ten extensions wake the machine once a minute, not ten times |
+| Resident memory, shell + core, 10 typical widgets | ≤ 60 MB closed, ≤ 80 MB open | A native Metal shell with no browser engine, one Go runtime, and TinyGo modules of a few hundred KB each |
+| Per-instance linear memory | 16 MiB cap by default | Enforced by wazero's memory page limit; an instance that hits it traps, and a trap is handled as a cut-off |
+| Launch render, 10 widgets, warm module and compilation caches | ≤ 300 ms from core start to a first tree per widget in the shell, once per core start | One instantiation from the compilation cache plus one `render` per widget and one layout `render`, each a few milliseconds; the instances it creates are the ones that serve afterwards, so it adds no resident memory beyond the closed budget, and once the server results its `shown` events requested have arrived the core is idle. A cold cache adds one TinyGo build per uncached module, as in save to updated widget |
+| Tray click to complete first frame | ≤ 16 ms p95 | The launch render guarantees retained trees, and with a warm atlas the first frame needs no core round trip and lays out only trees that changed while hidden |
+| View tree received to pixels, 10-widget popover | ≤ 4 ms p95 | Key/hash diffing touches only changed nodes; layout and paint are proportional to damage |
+| Input to updated pixels | ≤ 16 ms p95 | One socket round trip plus one `on_event` and `render` call, each bounded by the limits below |
+| Save to updated widget | ≤ 3 s p50 | TinyGo build time dominates; wazero compile, swap, and the view's next `render` are milliseconds, and its data follows from the `shown` event |
+
+The core and shell each expose counters (RSS, wakeups, render and paint timings per widget) to a development-only stats view and to the budget test, so every number above is read from the product rather than estimated.
+
+## Extension limits
+
+Every call into an extension runs under a deadline, and every host call it makes runs under that same deadline plus its own limits, so no extension can hold a core thread, the network, or a process beyond what is stated here.
+The core runs each call, including instantiation, with a context deadline and wazero's close-on-context-done, which interrupts guest code even inside a tight loop; host functions take the same context, so an expired deadline also cancels an in-flight HTTP request and kills a running process.
+
+| Entry point | Soft (reported as slow) | Hard (cut off) | Reason |
+| --- | --- | --- | --- |
+| `render` (widget and root layout), `render_settings` | 2 ms | 50 ms | They produce the trees the shell paints; 2 ms leaves most of the 16 ms input budget to the socket, diff, and paint, and 50 ms is three missed frames, the point where a user sees a widget hang |
+| `on_event`, `on_message` | 2 ms | 50 ms | Each is followed by a `render` on the input and data paths, so they share its budget |
+| Instantiation (runtime init, package initializers, `init()`) | none | 50 ms | Start-up code only initializes state, so it takes microseconds; 50 ms keeps a hung `init()` from holding launch past its 300 ms budget, and a cut-off there is an instantiate failure, handled as in build and load step 5, including when there is no old instance |
+| `snapshot`, `restore` | none | 50 ms each | State is small plain data, so serializing it takes microseconds; a cut-off swap proceeds with fresh state, as for a schema mismatch, and says so on the widget |
+| Named server action | none | 20 s wall clock | Two full HTTP timeouts, enough for one retry against a slow provider, and short enough that a hung provider shows as unavailable instead of an unexplained wait |
+| `background` | none | 30 s wall clock | Half the 60-second minimum tick, so a tick always finishes or is cut off before the next grid tick and ticks never pile up |
+
+- **One call at a time per instance.**
+  A wazero module instance does not take concurrent calls, so the core queues calls into each instance and runs them in order.
+  Each deadline starts when its call begins executing, not when it is queued, so a call is never cut off for time spent waiting; a queued `invoke` waits only for the calls ahead of it on the same server instance, each bounded by its own deadline (up to 30 s behind a `background` tick).
+  An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
+- **Cut off means closed.**
+  When a call hits a hard limit or traps (a panic, the memory cap, or an illegal `invoke`), the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
+  Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
+  A server result whose issuing view instance was closed is discarded.
+  A cut-off view stays in that state, ignoring input and background updates, until its next `shown` occasion; only then does the core create a fresh instance, which receives that one `shown` event.
+  A cut-off server module is re-instantiated by its next `invoke` or `background` tick; if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.
+  A cut-off root layout falls back to the built-in column with the reason visible, as in build and load step 5, and is re-instantiated on the next popover open or change to the widget list.
+
+Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.
+Because calls are serialized and HTTP and process exec are synchronous, a server instance has at most one request or process in flight at a time.
+
+| Host call | Callable from | Count | Time | Output | Reason |
+| --- | --- | --- | --- | --- | --- |
+| `invoke` (`dm_view`) | `on_event` only, for user input or `shown` | No separate cap; each `invoke` is one server action, queued on the server instance | The named action's 20 s deadline | One `on_message` per `invoke` | Data is fetched only when a person acts or a widget is shown, and `render` and `on_message` cannot `invoke`, so a server result never starts another fetch and no loop exists |
+| HTTP request | Server actions and `background` | 16 | 10 s each | 4 MiB response body | A recipe fetches a few endpoints or pages, so 16 covers it and stops a request loop; provider APIs answer in well under a second, so past 10 s the truthful state is unavailable |
+| Process exec | Server actions and `background` | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
+
+An HTTP or process result over its output cap fails the host call with an explicit limit error instead of returning truncated data, so a widget never parses half a response as if it were whole.
+
+## Security boundaries
+
+- The shell holds no credentials, runs no extension code, and parses only view trees, which are data with no scripting.
+- View modules have no privileged imports; their only route outward is `invoke`, answered with server-action results.
+- Server modules hold secrets in their own linear memory and the core; failure text crossing to the shell is sanitized by the core first.
+- Packaged runtime state lives under `~/.daddy-menu`: extensions, the SQLite store, module and compilation caches, preferences, logs, snapshots, and agent sessions.
+  None of it is written into the app bundle, which holds only the shell, the core, and the pinned TinyGo toolchain (TinyGo with its LLVM-based compiler and its wasi-libc), plus a Go toolchain if the open question below resolves to bundling one.
+
+## Repository layout
+
+| Path | What lives here |
+| --- | --- |
+| `shell/` | Odin shell: platform layer (AppKit through Objective-C interop), renderer, layout, component kit, generated ABI decoder |
+| `core/` | Go core: agent runtime and adapters, change sessions, builder, wazero host, store, scheduler, socket server |
+| `sdk/` | Go SDK shipped into each workspace; `sdk/abi` is the single contract source |
+| `extensions/` | Shipped managed defaults (starter widget), recipes, and the workspace `AGENTS.md` |
+| `tests/` | Unit, end-to-end, and packaged-app budget tests |
+
+## Tradeoffs
+
+- **The shell rebuilds what a browser gave baby-menu for free.**
+  Text input with IME, accessibility through `NSAccessibility`, and the component kit are now ours to write and test.
+  This is the price of the resource and rendering principles, and it is paid in the shell once rather than by every widget.
+- **Extensions cannot draw arbitrary pixels.**
+  A widget is limited to the node set and the kit; a new visual primitive is a host change.
+  That keeps extension code off the frame path and every widget on the design system, at the cost of expressiveness.
+- **TinyGo is a subset of Go.**
+  Some reflection-heavy and OS-dependent standard library packages do not work.
+  TinyGo is not self-contained: it ships its own LLVM-based compiler and wasi-libc, and it also needs a full Go toolchain, because it loads packages through `go list` and compiles against GOROOT's standard library sources.
+  TinyGo with its LLVM and wasi-libc is on the order of a hundred megabytes on disk, and a bundled Go toolchain adds roughly as much again; it costs disk, not memory, because it runs only during a build.
+  It is chosen over standard Go's `wasip1` output because standard Go modules are megabytes each with a much larger minimum heap, which breaks the memory budget at ten widgets.
+- **Starting the agent per turn costs latency.**
+  A cold agent CLI adds startup time to every turn in exchange for zero idle cost between turns.
+- **One core process is one failure domain for extension hosting.**
+  A bug in wazero or a host function restarts the core and every extension with it; the shell's retained trees keep the popover truthful while it does.
+
+## Open questions
+
+- **Bundling Go or requiring the user's Go.**
+  TinyGo cannot build without a Go toolchain, and each TinyGo release supports only a range of Go versions.
+  Bundling a pinned Go makes the app self-contained and builds reproducible, at the cost of roughly doubling the toolchain's share of the bundle size.
+  Requiring the user's Go keeps the bundle smaller, at the cost of an install requirement and of builds that depend on whichever Go version the user has installed.
+- **TinyGo coverage for real recipes.**
+  The bundled quota recipes need JSON, HTTP through `dm_server`, and token handling; a spike porting them decides whether any gap needs an SDK helper.
+- **Odin as a second extension language.**
+  Odin compiles to Wasm with no GC and smaller modules; it stays out until the agent's Odin output quality is proven by the same recipe spike.
+- **Other hosts.**
+  The renderer backend is Metal only; its interface is kept to quads, glyphs, paths, and images so a Windows or Linux host can add its own backend, but none is designed yet.
+- **Per-extension capability grants.**
+  Every server module currently gets the full `dm_server` set, matching baby-menu's server actions; the import table makes narrower grants possible without an ABI break if they are ever wanted.
+- **Hot-reload state.**
+  `snapshot`/`restore` preserves view state only across schema-compatible edits; whether that matches what Fast Refresh gave baby-menu well enough is decided by use.

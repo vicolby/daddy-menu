@@ -212,31 +212,6 @@ backoff_doubles_to_the_cap_and_reports_each_restart :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_stable_connection_resets_the_backoff :: proc(t: ^testing.T) {
-	f: Fake
-	defer destroy(&f)
-	f.script = script(core_hello())
-	s: supervisor.Supervisor
-	setup(&f, &s)
-
-	next_state(t, &s)
-	testing.expect_value(t, next_state(t, &s).attempt, 1)
-	next_state(t, &s)
-	testing.expect_value(t, next_state(t, &s).attempt, 2)
-	next_state(t, &s)
-
-	f.now += supervisor.STABLE_AFTER - 1
-	state := next_state(t, &s)
-	testing.expect_value(t, state.attempt, 3)
-	next_state(t, &s)
-
-	f.now += supervisor.STABLE_AFTER
-	state = next_state(t, &s)
-	testing.expect_value(t, state.attempt, 1)
-	testing.expect_value(t, state.delay, supervisor.BACKOFF_INITIAL)
-}
-
-@(test)
 a_major_mismatch_is_down_and_never_retried :: proc(t: ^testing.T) {
 	f: Fake
 	defer destroy(&f)

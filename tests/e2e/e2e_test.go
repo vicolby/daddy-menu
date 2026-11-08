@@ -122,9 +122,9 @@ func (l *logs) waitFor(pattern string) []string {
 }
 
 // waitEnd blocks until every process holding the log pipe has exited.
-func (l *logs) waitEnd() {
+func (l *logs) waitEnd(timeout time.Duration) {
 	l.t.Helper()
-	guard := time.After(hangGuard)
+	guard := time.After(timeout)
 	for {
 		select {
 		case line, open := <-l.lines:
@@ -183,7 +183,7 @@ func TestCoreExitsWhenTheClientCloses(t *testing.T) {
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
 	}
-	l.waitEnd()
+	l.waitEnd(hangGuard)
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("core exit: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestCoreRefusesAMajorMismatch(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	l.waitFor(`protocol mismatch: core speaks 1\.0, shell speaks 2\.0`)
-	l.waitEnd()
+	l.waitEnd(hangGuard)
 	var exit *exec.ExitError
 	if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("core exit: %v", err)
@@ -246,11 +246,95 @@ func TestShellStartsTheCoreAndTheCoreExitsWhenTheShellIsKilled(t *testing.T) {
 	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	l.waitEnd()
+	l.waitEnd(2 * time.Second)
 	for _, want := range []string{`core: negotiated protocol 1\.0`, `core: shell gone, exiting`} {
 		if !containsLine(l.seen, want) {
 			t.Fatalf("no line %q, saw:\n%s", want, strings.Join(l.seen, "\n"))
 		}
+	}
+}
+
+func TestCoreExitsWhenTheShellIsKilledBeforeConnecting(t *testing.T) {
+	dir := shortTemp(t)
+	for _, name := range []string{"shell", "core"} {
+		data, err := os.ReadFile(filepath.Join(binaries(t), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := name
+		if name == "core" {
+			target = "realcore"
+		}
+		if err := os.WriteFile(filepath.Join(dir, target), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build := exec.Command("go", "build", "-o", filepath.Join(dir, "core"), "./testdata/stopbeforeconnect")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build stopbeforeconnect: %v\n%s", err, out)
+	}
+	cmd, l := startShell(t, dir)
+	m := l.waitFor(`core: listening pid=(\d+)`)
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	l.waitEnd(2 * time.Second)
+	if containsLine(l.seen, `negotiated protocol`) {
+		t.Fatalf("shell connected before it was killed, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+}
+
+func TestCoreExitsWhenTheLifetimePipeCloses(t *testing.T) {
+	for _, stage := range []string{"accept", "handshake", "connected"} {
+		t.Run(stage, func(t *testing.T) {
+			path := filepath.Join(shortTemp(t), "s")
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+			cmd := exec.Command(filepath.Join(binaries(t), "core"), "--socket", path, "--shell-lifetime-stdin")
+			cmd.Stdin = r
+			l, closeWrite := capture(t, cmd)
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			closeWrite()
+			t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+			l.waitFor(`listening`)
+			if stage != "accept" {
+				client, err := wireclient.Dial(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer client.Close()
+				if stage == "handshake" {
+					err = client.WriteRaw([]byte{7, 0})
+				} else {
+					_, err = client.Handshake(wireclient.Current())
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stage == "connected" {
+					l.waitFor(`negotiated protocol 1\.0`)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			l.waitEnd(2 * time.Second)
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("core exit: %v", err)
+			}
+		})
 	}
 }
 
@@ -286,7 +370,7 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 	}
 	cmd, l := startShell(t, dir)
 	l.waitFor(`shell: core down: protocol mismatch: shell speaks 1\.0, core speaks 9\.3`)
-	l.waitEnd()
+	l.waitEnd(hangGuard)
 	var exit *exec.ExitError
 	if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("shell exit: %v", err)

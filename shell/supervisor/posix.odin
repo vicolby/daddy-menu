@@ -21,9 +21,10 @@ real_clock :: proc() -> Clock {
 
 // Process_Spawner holds the one core process a Spawner runs.
 Process_Spawner :: struct {
-	helper:  string,
-	process: os.Process,
-	running: bool,
+	helper:   string,
+	process:  os.Process,
+	running:  bool,
+	lifetime: ^os.File,
 }
 
 // real_spawner runs helper, which inherits this process's stderr so both processes log to one place.
@@ -34,16 +35,24 @@ real_spawner :: proc(p: ^Process_Spawner) -> Spawner {
 			p := (^Process_Spawner)(data)
 			// A core that was killed leaves its socket behind.
 			_ = os.remove(socket_path)
+			read, write, pipe_err := os.pipe()
+			if pipe_err != nil {
+				return 0, false
+			}
+			defer os.close(read)
 			process, err := os.process_start({
-				command = {p.helper, "--socket", socket_path},
-				stdout = os.stdout,
-				stderr = os.stderr,
+				command = {p.helper, "--socket", socket_path, "--shell-lifetime-stdin"},
+				stdin   = read,
+				stdout  = os.stdout,
+				stderr  = os.stderr,
 			})
 			if err != nil {
+				os.close(write)
 				return 0, false
 			}
 			p.process = process
 			p.running = true
+			p.lifetime = write
 			return process.pid, true
 		},
 		exited = proc(data: rawptr, _: int) -> bool {
@@ -56,6 +65,8 @@ real_spawner :: proc(p: ^Process_Spawner) -> Spawner {
 				return false
 			}
 			p.running = false
+			os.close(p.lifetime)
+			p.lifetime = nil
 			return true
 		},
 		stop = proc(data: rawptr, _: int) {
@@ -66,6 +77,8 @@ real_spawner :: proc(p: ^Process_Spawner) -> Spawner {
 			_ = os.process_kill(p.process)
 			_, _ = os.process_wait(p.process)
 			p.running = false
+			os.close(p.lifetime)
+			p.lifetime = nil
 		},
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/vicolby/daddy-menu/core/wireserver"
 )
 
-// shellDeadline bounds the wait for a shell, so a core whose shell died before connecting cannot outlive it.
 const shellDeadline = 15 * time.Second
 
 func main() {
@@ -24,6 +23,7 @@ func run(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("core", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	socket := fs.String("socket", "", "Unix domain socket path the shell named")
+	lifetimeStdin := fs.Bool("shell-lifetime-stdin", false, "watch the inherited shell lifetime pipe on stdin")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -31,14 +31,26 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "core: --socket is required")
 		return 2
 	}
-	if err := serve(*socket, stderr); err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if *lifetimeStdin {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			cancel()
+		}()
+	}
+	if err := serve(ctx, *socket, stderr); err != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "core: shell gone, exiting")
+			return 0
+		}
 		fmt.Fprintf(stderr, "core: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func serve(socket string, stderr io.Writer) error {
+func serve(ctx context.Context, socket string, stderr io.Writer) error {
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return err
@@ -48,13 +60,15 @@ func serve(socket string, stderr io.Writer) error {
 	defer os.Remove(socket)
 	fmt.Fprintf(stderr, "core: listening pid=%d\n", os.Getpid())
 
-	ctx, cancel := context.WithTimeout(context.Background(), shellDeadline)
+	handshakeCtx, cancel := context.WithTimeout(ctx, shellDeadline)
 	defer cancel()
-	srv, err := wireserver.Serve(ctx, ln)
+	srv, err := wireserver.Serve(handshakeCtx, ln)
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
+	stopLifetime := context.AfterFunc(ctx, func() { srv.Close() })
+	defer stopLifetime()
 	fmt.Fprintf(stderr, "core: negotiated protocol %s\n", srv.Version())
 
 	for msg := range srv.Messages() {

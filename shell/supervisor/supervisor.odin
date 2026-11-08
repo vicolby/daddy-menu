@@ -9,8 +9,6 @@ import wire "../wire"
 
 BACKOFF_INITIAL :: 250 * time.Millisecond
 BACKOFF_CAP :: 30 * time.Second
-// STABLE_AFTER is how long a core must stay connected for its restarts to be forgiven.
-STABLE_AFTER :: 60 * time.Second
 CONNECT_TIMEOUT :: 5 * time.Second
 CONNECT_RETRY :: 5 * time.Millisecond
 HANDSHAKE_TIMEOUT :: 5 * time.Second
@@ -73,15 +71,14 @@ Event :: union {
 }
 
 Supervisor :: struct {
-	clock:        Clock,
-	spawner:      Spawner,
-	sockets:      Sockets,
-	socket_path:  string,
-	state:        State,
-	conn:         io.Stream,
-	pid:          int,
-	connected_at: time.Duration,
-	reason_buf:   [256]byte,
+	clock:       Clock,
+	spawner:     Spawner,
+	sockets:     Sockets,
+	socket_path: string,
+	state:       State,
+	conn:        io.Stream,
+	pid:         int,
+	reason_buf:  [256]byte,
 }
 
 init :: proc(s: ^Supervisor, clock: Clock, spawner: Spawner, sockets: Sockets, socket_path: string) {
@@ -107,9 +104,6 @@ next :: proc(s: ^Supervisor) -> Event {
 		msg, err := wire.read(s.conn)
 		if err.kind == .None {
 			return msg
-		}
-		if s.clock.now(s.clock.data) - s.connected_at >= STABLE_AFTER {
-			s.state.attempt = 0
 		}
 		return restart(s, "wire to the core closed" if err.kind == .Closed else "core sent a bad frame")
 	case .Down:
@@ -177,7 +171,6 @@ start :: proc(s: ^Supervisor) -> State {
 	}
 	s.sockets.set_read_timeout(s.sockets.data, s.conn, 0)
 
-	s.connected_at = s.clock.now(s.clock.data)
 	s.state = State {
 		kind    = .Connected,
 		version = version,

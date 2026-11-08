@@ -49,7 +49,7 @@ Opening the popover shows every widget in its first frame, never a spinner stand
 Extension code is never on the frame path: an extension describes what to show, and the host draws it.
 A slow or stuck extension is bounded, reported, and cut off without stalling the frame or any other extension.
 Rendering speed has stated budgets measured on the real popover, held to the same standard as the resource budgets.
-Speed never buys a false picture either: the first frame is the last real render of real data, and it updates in place as fresh data arrives, fetched when a widget is shown or acted on and never by drawing it.
+Speed never buys a false picture either: the first frame is the last real render of real data, and it updates in place as fresh data arrives, fetched when a widget is shown or acted on or by a background task it declared, and never by drawing it.
 
 ## Guidance is code
 

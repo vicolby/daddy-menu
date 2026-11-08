@@ -57,7 +57,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 | --- | --- | --- | --- |
 | `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view`: log, clock, `invoke` (async server-action request, from `on_event` only). Nothing privileged |
 | `server.wasm` | `<id>/server/`, optional | named actions, optional `background` | `dm_server`: HTTP, process exec, filesystem read/write, shared store, notifications, log, clock |
-| `layout.wasm` | root `layout/`, optional | `render` | same as `dm_view`, plus the active widget list |
+| `layout.wasm` | root `layout/`, optional | `render` | log, clock, the active widget list |
 
 - **Two modules per extension, split by privilege.**
   The view/server split that baby-menu enforced by convention is enforced here by the import table: a view module that wants the network has no function to call.
@@ -86,8 +86,8 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 1. The core watches the workspace (FSEvents through the Go watcher), debounces, and maps changed files to the affected modules.
 2. It runs the pinned TinyGo, together with the Go toolchain TinyGo requires (see open questions), against the changed module with `-no-debug`, writing output content-addressed by source hash under `~/.daddy-menu/cache/modules/`.
 3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
-4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash, then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
-5. A build or instantiate failure leaves the old instance serving and attaches the sanitized compiler error to that widget's card; a root layout that fails falls back to the built-in column, and the reason is visible, not just logged.
+4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash and the old instance was not cut off (otherwise the new one starts with fresh state and says so), then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
+5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized compiler error to that widget's card; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
 
 Change sessions, Keep/Undo, seeding of managed defaults, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
 
@@ -154,18 +154,20 @@ The core and shell each expose counters (RSS, wakeups, render and paint timings 
 ## Extension limits
 
 Every call into an extension runs under a deadline, and every host call it makes runs under that same deadline plus its own limits, so no extension can hold a core thread, the network, or a process beyond what is stated here.
-The core runs each call with a context deadline and wazero's close-on-context-done, which interrupts guest code even inside a tight loop; host functions take the same context, so an expired deadline also cancels an in-flight HTTP request and kills a running process.
+The core runs each call, including instantiation, with a context deadline and wazero's close-on-context-done, which interrupts guest code even inside a tight loop; host functions take the same context, so an expired deadline also cancels an in-flight HTTP request and kills a running process.
 
 | Entry point | Soft (reported as slow) | Hard (cut off) | Reason |
 | --- | --- | --- | --- |
 | `render` (widget and root layout), `render_settings` | 2 ms | 50 ms | They produce the trees the shell paints; 2 ms leaves most of the 16 ms input budget to the socket, diff, and paint, and 50 ms is three missed frames, the point where a user sees a widget hang |
 | `on_event`, `on_message` | 2 ms | 50 ms | Each is followed by a `render` on the input and data paths, so they share its budget |
+| Instantiation (runtime init, package initializers, `init()`) | none | 50 ms | Start-up code only initializes state, so it takes microseconds; 50 ms keeps a hung `init()` from holding launch past its 300 ms budget, and a cut-off there is an instantiate failure, handled as in build and load step 5 |
 | `snapshot`, `restore` | none | 50 ms each | State is small plain data, so serializing it takes microseconds; a cut-off swap proceeds with fresh state, as for a schema mismatch, and says so on the widget |
 | Named server action | none | 20 s wall clock | Two full HTTP timeouts, enough for one retry against a slow provider, and short enough that a hung provider shows as unavailable instead of an unexplained wait |
 | `background` | none | 30 s wall clock | Half the 60-second minimum tick, so a tick always finishes or is cut off before the next grid tick and ticks never pile up |
 
 - **One call at a time per instance.**
   A wazero module instance does not take concurrent calls, so the core queues calls into each instance and runs them in order.
+  Each deadline starts when its call begins executing, not when it is queued, so a call is never cut off for time spent waiting; a queued `invoke` waits only for the calls ahead of it on the same server instance, each bounded by its own deadline (up to 30 s behind a `background` tick).
   An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
 - **Cut off means closed.**
   When a call hits a hard limit, the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
@@ -173,6 +175,7 @@ The core runs each call with a context deadline and wazero's close-on-context-do
   A server result whose issuing view instance was closed is discarded.
   A cut-off view stays in that state, ignoring input and background updates, until its next `shown` occasion; only then does the core create a fresh instance, which receives that one `shown` event.
   A cut-off server module is re-instantiated by its next `invoke` or `background` tick.
+  A cut-off root layout falls back to the built-in column with the reason visible, as in build and load step 5, and is re-instantiated on the next popover open or change to the widget list.
 
 Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.
 Because calls are serialized and HTTP and process exec are synchronous, a server instance has at most one request or process in flight at a time.

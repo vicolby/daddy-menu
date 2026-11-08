@@ -2,6 +2,7 @@ package codecgen
 
 import (
 	"bytes"
+	_ "embed"
 	"strconv"
 	"text/template"
 )
@@ -85,148 +86,7 @@ func odinModelFrom(s Schema) odinModel {
 	return model
 }
 
+//go:embed odin.tmpl
+var odinSrc string
+
 var odinTmpl = template.Must(template.New("odin").Parse(odinSrc))
-
-const odinSrc = `// Code generated, do not edit.
-
-package {{.Package}}
-
-import "core:encoding/endian"
-import "core:io"
-
-// BYTE_ORDER is the wire byte order.
-@(private)
-BYTE_ORDER :: endian.Byte_Order.{{.Order}}
-
-// MAX_FRAME_BYTES is the largest legal frame length.
-// It counts the kind and the payload.
-// A longer length is a protocol error and is not allocated.
-MAX_FRAME_BYTES :: u32({{.Max}})
-{{range .Messages}}{{.KindConst}} :: u16({{.Kind}})
-{{end}}{{range .Consts}}{{.Name}} :: {{.Type}}({{.Value}})
-{{end}}
-{{range .Messages}}{{.Name}} :: struct {
-{{range .Fields}}	{{.Name}}: {{.Type}},
-{{end}}}
-{{end}}
-// Message is one typed frame payload.
-Message :: union {
-{{range .Messages}}	{{.Name}},
-{{end}}}
-
-// Error_Kind is the outcome of reading or writing one frame.
-// .Closed means a short read or write: the connection closed.
-// .Protocol means the frame is oversized or malformed.
-// .Unknown_Kind is a protocol error that carries the kind.
-Error_Kind :: enum {
-	None,
-	Closed,
-	Protocol,
-	Unknown_Kind,
-}
-
-// Error is the result of reading or writing one frame.
-// On .Unknown_Kind, unknown_kind is the kind from the frame.
-Error :: struct {
-	kind: Error_Kind,
-	unknown_kind: u16,
-}
-
-// read reads one typed message.
-// Callers do not see frame lengths.
-read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
-	hdr: [4]byte
-	err.kind = read_exact(r, hdr[:])
-	if err.kind != .None {
-		return
-	}
-	frame_len, _ := endian.get_u32(hdr[:], BYTE_ORDER)
-	if frame_len < 2 {
-		err.kind = .Protocol
-		return
-	}
-	if frame_len > MAX_FRAME_BYTES {
-		err.kind = .Protocol
-		return
-	}
-	body := make([]byte, int(frame_len))
-	defer delete(body)
-	err.kind = read_exact(r, body)
-	if err.kind != .None {
-		return
-	}
-	msg_kind, _ := endian.get_u16(body[:2], BYTE_ORDER)
-	payload := body[2:]
-	switch msg_kind {
-{{range .Messages}}	case {{.KindConst}}:
-		msg, err = decode_{{.Snake}}(payload)
-{{end}}	case:
-		err.kind = .Unknown_Kind
-		err.unknown_kind = msg_kind
-	}
-	return
-}
-
-// write writes one typed message.
-// Callers do not see frame lengths.
-write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
-	switch m in msg {
-{{range .Messages}}	case {{.Name}}:
-		return write_{{.Snake}}(w, m)
-{{end}}	case:
-		err.kind = .Protocol
-		return
-	}
-}
-{{range .Messages}}
-@(private)
-decode_{{.Snake}} :: proc(payload: []byte) -> (msg: Message, err: Error) {
-	if len(payload) != {{.Size}} {
-		err.kind = .Protocol
-		return
-	}
-{{$name := .Name}}{{range .Fields}}{{if .U8}}	{{.Name}} := payload[{{.Offset}}]
-{{else}}	{{.Name}}, _ := endian.get_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER)
-{{end}}{{end}}	msg = {{$name}}{
-{{range .Fields}}		{{.Name}} = {{.Name}},
-{{end}}	}
-	return
-}
-
-@(private)
-write_{{.Snake}} :: proc(w: io.Writer, m: {{.Name}}) -> (err: Error) {
-	payload: [{{.Size}}]byte
-{{range .Fields}}{{if .U8}}	payload[{{.Offset}}] = m.{{.Name}}
-{{else}}	endian.put_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER, m.{{.Name}})
-{{end}}{{end}}	return write_frame(w, {{.KindConst}}, payload[:])
-}
-{{end}}
-@(private)
-write_frame :: proc(w: io.Writer, kind: u16, payload: []byte) -> (err: Error) {
-	frame := make([]byte, 4 + len(payload) + 2)
-	defer delete(frame)
-	endian.put_u32(frame[0:4], BYTE_ORDER, u32(len(payload) + 2))
-	endian.put_u16(frame[4:6], BYTE_ORDER, kind)
-	copy(frame[6:], payload)
-	err.kind = write_exact(w, frame)
-	return
-}
-
-@(private)
-read_exact :: proc(r: io.Reader, buf: []byte) -> Error_Kind {
-	_, io_err := io.read_full(r, buf)
-	if io_err == nil {
-		return .None
-	}
-	return .Closed
-}
-
-@(private)
-write_exact :: proc(w: io.Writer, buf: []byte) -> Error_Kind {
-	_, io_err := io.write_full(w, buf)
-	if io_err == nil {
-		return .None
-	}
-	return .Closed
-}
-`

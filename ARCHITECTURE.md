@@ -87,7 +87,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 2. It runs the pinned TinyGo, together with the Go toolchain TinyGo requires (see open questions), against the changed module with `-no-debug`, writing output content-addressed by source hash under `~/.daddy-menu/cache/modules/`.
 3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
 4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash and the old instance was not cut off (otherwise the new one starts with fresh state and says so), then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
-5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized compiler error to that widget's card; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
+5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized build, instantiate, or deadline error to that widget's card; when there is no instance to keep serving, as at launch or for a newly added widget, the core sends a host-generated error card carrying that error as the widget's tree, and a pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
 
 Change sessions, Keep/Undo, seeding of managed defaults, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
 
@@ -121,7 +121,7 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **Launch.**
   At every core start, including a restart, the core instantiates the root layout and every widget in it and calls each one's `render` once, with the popover still closed, so the shell holds a tree for every widget before the first click.
   It then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
-  The shell only stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
+  The shell only stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show; a widget whose view fails to build or instantiate gets the host-generated error card of build and load step 5 as its tree instead.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
   It then reports visibility, and the core delivers `shown` to each visible widget; a view that wants fresh data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place.
@@ -160,7 +160,7 @@ The core runs each call, including instantiation, with a context deadline and wa
 | --- | --- | --- | --- |
 | `render` (widget and root layout), `render_settings` | 2 ms | 50 ms | They produce the trees the shell paints; 2 ms leaves most of the 16 ms input budget to the socket, diff, and paint, and 50 ms is three missed frames, the point where a user sees a widget hang |
 | `on_event`, `on_message` | 2 ms | 50 ms | Each is followed by a `render` on the input and data paths, so they share its budget |
-| Instantiation (runtime init, package initializers, `init()`) | none | 50 ms | Start-up code only initializes state, so it takes microseconds; 50 ms keeps a hung `init()` from holding launch past its 300 ms budget, and a cut-off there is an instantiate failure, handled as in build and load step 5 |
+| Instantiation (runtime init, package initializers, `init()`) | none | 50 ms | Start-up code only initializes state, so it takes microseconds; 50 ms keeps a hung `init()` from holding launch past its 300 ms budget, and a cut-off there is an instantiate failure, handled as in build and load step 5, including when there is no old instance |
 | `snapshot`, `restore` | none | 50 ms each | State is small plain data, so serializing it takes microseconds; a cut-off swap proceeds with fresh state, as for a schema mismatch, and says so on the widget |
 | Named server action | none | 20 s wall clock | Two full HTTP timeouts, enough for one retry against a slow provider, and short enough that a hung provider shows as unavailable instead of an unexplained wait |
 | `background` | none | 30 s wall clock | Half the 60-second minimum tick, so a tick always finishes or is cut off before the next grid tick and ticks never pile up |
@@ -174,7 +174,7 @@ The core runs each call, including instantiation, with a context deadline and wa
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
   A server result whose issuing view instance was closed is discarded.
   A cut-off view stays in that state, ignoring input and background updates, until its next `shown` occasion; only then does the core create a fresh instance, which receives that one `shown` event.
-  A cut-off server module is re-instantiated by its next `invoke` or `background` tick.
+  A cut-off server module is re-instantiated by its next `invoke` or `background` tick; if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.
   A cut-off root layout falls back to the built-in column with the reason visible, as in build and load step 5, and is re-instantiated on the next popover open or change to the widget list.
 
 Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.

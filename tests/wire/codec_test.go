@@ -50,10 +50,7 @@ func TestSchema(t *testing.T) {
 	if wire.MaxFrameBytes != 16<<20 {
 		t.Fatalf("frame max %d", wire.MaxFrameBytes)
 	}
-	s, err := wire.Schema()
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := wire.Schema()
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
@@ -128,9 +125,9 @@ func TestOversizedFrame(t *testing.T) {
 		t.Fatalf("fixture %x", oversizedGolden)
 	}
 	_, err := wire.Read(bytes.NewReader(oversizedGolden))
-	requireProtocol(t, err, wire.ProtocolOversized)
+	requireProtocol(t, err)
 	_, err = wire.Read(&pastReader{b: oversizedGolden})
-	requireProtocol(t, err, wire.ProtocolOversized)
+	requireProtocol(t, err)
 }
 
 func TestUnknownKind(t *testing.T) {
@@ -147,10 +144,6 @@ func TestUnknownKind(t *testing.T) {
 	if !errors.Is(err, wire.ErrProtocol) {
 		t.Fatal("unknown kind is not a protocol error")
 	}
-	var plain *wire.ProtocolError
-	if errors.As(err, &plain) {
-		t.Fatal("unknown kind lost its kind")
-	}
 }
 
 func TestMalformedFrame(t *testing.T) {
@@ -158,10 +151,10 @@ func TestMalformedFrame(t *testing.T) {
 		t.Fatalf("fixture %x", malformedGolden)
 	}
 	_, err := wire.Read(bytes.NewReader(malformedGolden))
-	requireProtocol(t, err, wire.ProtocolMalformed)
+	requireProtocol(t, err)
 
 	_, err = wire.Read(bytes.NewReader([]byte{1, 0, 0, 0}))
-	requireProtocol(t, err, wire.ProtocolMalformed)
+	requireProtocol(t, err)
 }
 
 func TestBadPayloadSize(t *testing.T) {
@@ -170,10 +163,10 @@ func TestBadPayloadSize(t *testing.T) {
 		t.Fatalf("fixture %x want %x", badHelloGolden, want)
 	}
 	_, err := wire.Read(bytes.NewReader(badHelloGolden))
-	requireProtocol(t, err, wire.ProtocolMalformed)
+	requireProtocol(t, err)
 
 	_, err = wire.Read(bytes.NewReader(frame(wire.KindHello, []byte{1, 0, 0, 0, 1, 2})))
-	requireProtocol(t, err, wire.ProtocolMalformed)
+	requireProtocol(t, err)
 }
 
 func TestZeroByteClose(t *testing.T) {
@@ -186,23 +179,19 @@ func TestZeroByteClose(t *testing.T) {
 func TestFrameBoundary(t *testing.T) {
 	maxLength := []byte{0, 0, 0, 1}
 	_, err := wire.Read(bytes.NewReader(maxLength))
-	if !errors.Is(err, wire.ErrClosed) {
+	if !errors.Is(err, wire.ErrClosed) || errors.Is(err, wire.ErrProtocol) {
 		t.Fatalf("max length: %v", err)
-	}
-	var pe *wire.ProtocolError
-	if errors.As(err, &pe) {
-		t.Fatal("the maximum itself is not oversized")
 	}
 
 	_, err = wire.Read(bytes.NewReader([]byte{0xff, 0xff, 0xff, 0xff}))
-	requireProtocol(t, err, wire.ProtocolOversized)
+	requireProtocol(t, err)
 }
 
 func TestReadContinuesAfterConsumedFrame(t *testing.T) {
 	stream := append(append([]byte{}, malformedGolden...), helloGolden...)
 	r := bytes.NewReader(stream)
 	_, err := wire.Read(r)
-	requireProtocol(t, err, wire.ProtocolMalformed)
+	requireProtocol(t, err)
 	msg, err := wire.Read(r)
 	if err != nil {
 		t.Fatal(err)
@@ -278,10 +267,10 @@ func TestWriteRejectsNonMessage(t *testing.T) {
 	}
 }
 
-func requireProtocol(t *testing.T, err error, reason wire.ProtocolReason) {
+func requireProtocol(t *testing.T, err error) {
 	t.Helper()
-	var pe *wire.ProtocolError
-	if !errors.As(err, &pe) || pe.Reason != reason || !errors.Is(err, wire.ErrProtocol) {
+	var unk *wire.UnknownKindError
+	if !errors.Is(err, wire.ErrProtocol) || errors.As(err, &unk) {
 		t.Fatalf("got %v", err)
 	}
 	if errors.Is(err, wire.ErrClosed) || errors.Is(err, io.EOF) {

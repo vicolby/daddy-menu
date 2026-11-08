@@ -41,18 +41,10 @@ Error_Kind :: enum {
 	Unknown_Kind,
 }
 
-// Protocol_Reason distinguishes oversized and malformed frames.
-Protocol_Reason :: enum {
-	None,
-	Oversized,
-	Malformed,
-}
-
 // Error is the result of reading or writing one frame.
 // On .Unknown_Kind, unknown_kind is the kind from the frame.
 Error :: struct {
 	kind: Error_Kind,
-	reason: Protocol_Reason,
 	unknown_kind: u16,
 }
 
@@ -67,12 +59,10 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	frame_len, ok := endian.get_u32(hdr[:], BYTE_ORDER)
 	if !ok || frame_len < 2 {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	if frame_len > MAX_FRAME_BYTES {
 		err.kind = .Protocol
-		err.reason = .Oversized
 		return
 	}
 	body := make([]byte, int(frame_len))
@@ -84,7 +74,6 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	msg_kind, kind_ok := endian.get_u16(body[:2], BYTE_ORDER)
 	if !kind_ok {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	payload := body[2:]
@@ -106,7 +95,6 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_hello(w, m)
 	case:
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 }
@@ -115,19 +103,16 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 decode_hello :: proc(payload: []byte) -> (msg: Message, err: Error) {
 	if len(payload) != 5 {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	protocol_major, ok_0 := endian.get_u16(payload[0:2], BYTE_ORDER)
 	if !ok_0 {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	protocol_minor, ok_1 := endian.get_u16(payload[2:4], BYTE_ORDER)
 	if !ok_1 {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	role := payload[4]
@@ -144,12 +129,10 @@ write_hello :: proc(w: io.Writer, m: Hello) -> (err: Error) {
 	payload: [5]byte
 	if !endian.put_u16(payload[0:2], BYTE_ORDER, m.protocol_major) {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	if !endian.put_u16(payload[2:4], BYTE_ORDER, m.protocol_minor) {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	payload[4] = m.role
@@ -158,22 +141,14 @@ write_hello :: proc(w: io.Writer, m: Hello) -> (err: Error) {
 
 @(private)
 write_frame :: proc(w: io.Writer, kind: u16, payload: []byte) -> (err: Error) {
-	n := u64(len(payload)) + 2
-	if n > u64(MAX_FRAME_BYTES) {
-		err.kind = .Protocol
-		err.reason = .Oversized
-		return
-	}
 	frame := make([]byte, 4 + len(payload) + 2)
 	defer delete(frame)
-	if !endian.put_u32(frame[0:4], BYTE_ORDER, u32(n)) {
+	if !endian.put_u32(frame[0:4], BYTE_ORDER, u32(len(payload) + 2)) {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	if !endian.put_u16(frame[4:6], BYTE_ORDER, kind) {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	copy(frame[6:], payload)
@@ -192,9 +167,6 @@ read_exact :: proc(r: io.Reader, buf: []byte) -> Error_Kind {
 
 @(private)
 write_exact :: proc(w: io.Writer, buf: []byte) -> Error_Kind {
-	if len(buf) == 0 {
-		return .None
-	}
 	_, io_err := io.write_full(w, buf)
 	if io_err == nil {
 		return .None

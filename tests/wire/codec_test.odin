@@ -85,25 +85,21 @@ round_trip :: proc(t: ^testing.T) {
 truncated_frame :: proc(t: ^testing.T) {
 	_, err := read_bytes(truncated_golden)
 	testing.expect(t, err.kind == .Closed)
-	testing.expect(t, err.reason == .None)
 }
 
 @(test)
 oversized_length :: proc(t: ^testing.T) {
 	_, err := read_bytes(oversized_golden)
 	testing.expect(t, err.kind == .Protocol)
-	testing.expect(t, err.reason == .Oversized)
 
 	max_plus_one := [4]byte{1, 0, 0, 1}
 	testing.expect(t, bytes.equal(max_plus_one[:], oversized_golden))
 	_, err = read_bytes(max_plus_one[:])
 	testing.expect(t, err.kind == .Protocol)
-	testing.expect(t, err.reason == .Oversized)
 
 	all_ones := [4]byte{0xff, 0xff, 0xff, 0xff}
 	_, err = read_bytes(all_ones[:])
 	testing.expect(t, err.kind == .Protocol)
-	testing.expect(t, err.reason == .Oversized)
 }
 
 @(test)
@@ -111,33 +107,28 @@ unknown_kind :: proc(t: ^testing.T) {
 	_, err := read_bytes(unknown_kind_golden)
 	testing.expect(t, err.kind == .Unknown_Kind)
 	testing.expect(t, err.unknown_kind == 99)
-	testing.expect(t, err.reason == .None)
 }
 
 @(test)
 malformed_frame :: proc(t: ^testing.T) {
 	_, err := read_bytes(malformed_golden)
 	testing.expect(t, err.kind == .Protocol)
-	testing.expect(t, err.reason == .Malformed)
 
 	short_length := [4]byte{1, 0, 0, 0}
 	_, err = read_bytes(short_length[:])
 	testing.expect(t, err.kind == .Protocol)
-	testing.expect(t, err.reason == .Malformed)
 }
 
 @(test)
 bad_payload_size :: proc(t: ^testing.T) {
 	_, err := read_bytes(bad_hello_golden)
 	testing.expect(t, err.kind == .Protocol)
-	testing.expect(t, err.reason == .Malformed)
 }
 
 @(test)
 zero_byte_close :: proc(t: ^testing.T) {
 	_, err := read_bytes(nil)
 	testing.expect(t, err.kind == .Closed)
-	testing.expect(t, err.reason == .None)
 }
 
 @(test)
@@ -145,7 +136,6 @@ frame_boundary :: proc(t: ^testing.T) {
 	max_length := [4]byte{0, 0, 0, 1}
 	_, err := read_bytes(max_length[:])
 	testing.expect(t, err.kind == .Closed)
-	testing.expect(t, err.reason == .None)
 }
 
 @(test)
@@ -157,7 +147,7 @@ read_continues_after_consumed_frame :: proc(t: ^testing.T) {
 	r: bytes.Reader
 	s := bytes.reader_init(&r, stream)
 	_, err := wire.read(s)
-	testing.expect(t, err.kind == .Protocol && err.reason == .Malformed)
+	testing.expect(t, err.kind == .Protocol)
 	msg, err2 := wire.read(s)
 	testing.expect(t, err2.kind == .None)
 	value, ok := msg.(wire.Hello)
@@ -222,5 +212,4 @@ nil_message :: proc(t: ^testing.T) {
 	msg: wire.Message
 	_, err := write_bytes(msg)
 	testing.expect(t, err.kind == .Protocol)
-	testing.expect(t, err.reason == .Malformed)
 }

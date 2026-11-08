@@ -14,25 +14,6 @@ var ErrClosed = errors.New("wire: connection closed")
 // ErrProtocol is an oversized frame, a malformed frame, or an unknown kind.
 var ErrProtocol = errors.New("wire: protocol error")
 
-// ProtocolReason distinguishes oversized and malformed frames.
-type ProtocolReason string
-
-const (
-	ProtocolOversized ProtocolReason = "oversized"
-	ProtocolMalformed ProtocolReason = "malformed"
-)
-
-// ProtocolError is an oversized or malformed frame.
-type ProtocolError struct {
-	Reason ProtocolReason
-}
-
-func (e *ProtocolError) Error() string {
-	return "wire: protocol error: " + string(e.Reason)
-}
-
-func (e *ProtocolError) Unwrap() error { return ErrProtocol }
-
 // UnknownKindError is a protocol error that carries the frame kind.
 type UnknownKindError struct {
 	Kind uint16
@@ -52,11 +33,8 @@ type Prepared struct {
 	byType map[reflect.Type]Message
 }
 
-// Prepare indexes a schema. It rejects an invalid schema.
-func Prepare(s Schema) (*Prepared, error) {
-	if err := s.Normalize(); err != nil {
-		return nil, err
-	}
+// Prepare indexes a schema.
+func Prepare(s Schema) *Prepared {
 	p := &Prepared{
 		schema: s,
 		order:  s.Order.binary,
@@ -67,12 +45,12 @@ func Prepare(s Schema) (*Prepared, error) {
 		p.byKind[m.Kind] = m
 		p.byType[m.goType] = m
 	}
-	return p, nil
+	return p
 }
 
 // Read reads one typed message.
 // A short read, including a close before the next frame, returns ErrClosed.
-// An oversized or malformed frame returns *ProtocolError.
+// An oversized or malformed frame returns ErrProtocol.
 // An unknown kind returns *UnknownKindError.
 func Read(r io.Reader, p *Prepared) (any, error) {
 	var hdr [4]byte
@@ -81,10 +59,10 @@ func Read(r io.Reader, p *Prepared) (any, error) {
 	}
 	n := p.order.Uint32(hdr[:])
 	if n < 2 {
-		return nil, &ProtocolError{Reason: ProtocolMalformed}
+		return nil, ErrProtocol
 	}
 	if n > p.schema.MaxFrameBytes {
-		return nil, &ProtocolError{Reason: ProtocolOversized}
+		return nil, ErrProtocol
 	}
 	body := make([]byte, n)
 	if err := readFull(r, body); err != nil {
@@ -97,7 +75,7 @@ func Read(r io.Reader, p *Prepared) (any, error) {
 		return nil, &UnknownKindError{Kind: kind}
 	}
 	if len(payload) != msg.size() {
-		return nil, &ProtocolError{Reason: ProtocolMalformed}
+		return nil, ErrProtocol
 	}
 	return decode(p.order, msg, payload)
 }
@@ -113,11 +91,8 @@ func Write(w io.Writer, p *Prepared, msg any) error {
 		return fmt.Errorf("wire: unknown message %s", t)
 	}
 	payload := encode(p.order, m, reflect.ValueOf(msg))
-	n := uint64(len(payload)) + 2
-	if n > uint64(p.schema.MaxFrameBytes) {
-		return &ProtocolError{Reason: ProtocolOversized}
-	}
-	frame := make([]byte, 4+int(n))
+	n := len(payload) + 2
+	frame := make([]byte, 4+n)
 	p.order.PutUint32(frame[:4], uint32(n))
 	p.order.PutUint16(frame[4:6], m.Kind)
 	copy(frame[6:], payload)

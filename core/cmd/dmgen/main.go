@@ -19,12 +19,7 @@ func main() {
 	}
 	// The wire schema is the only source registered.
 	// sdk/abi joins it when that package defines messages.
-	schema, err := wire.Schema()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dmgen: %v\n", err)
-		os.Exit(1)
-	}
-	buf, err := codecgen.EmitOdin(schema)
+	buf, err := codecgen.EmitOdin(wire.Schema())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "dmgen: %v\n", err)
 		os.Exit(1)

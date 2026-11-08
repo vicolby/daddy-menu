@@ -8,9 +8,6 @@ import (
 
 // EmitOdin renders the shell codec for s.
 func EmitOdin(s Schema) ([]byte, error) {
-	if err := s.Normalize(); err != nil {
-		return nil, err
-	}
 	model := odinModelFrom(s)
 	var buf bytes.Buffer
 	if err := odinTmpl.Execute(&buf, model); err != nil {
@@ -37,6 +34,7 @@ type odinMsg struct {
 	Name      string
 	Snake     string
 	KindConst string
+	Kind      uint16
 	Size      int
 	Fields    []odinField
 }
@@ -66,7 +64,8 @@ func odinModelFrom(s Schema) odinModel {
 		msg := odinMsg{
 			Name:      m.Name,
 			Snake:     snake(m.Name),
-			KindConst: constName(m.kindName),
+			KindConst: constName("Kind" + m.Name),
+			Kind:      m.Kind,
 			Size:      m.size(),
 		}
 		off := 0
@@ -103,7 +102,8 @@ BYTE_ORDER :: endian.Byte_Order.{{.Order}}
 // It counts the kind and the payload.
 // A longer length is a protocol error and is not allocated.
 MAX_FRAME_BYTES :: u32({{.Max}})
-{{range .Consts}}{{.Name}} :: {{.Type}}({{.Value}})
+{{range .Messages}}{{.KindConst}} :: u16({{.Kind}})
+{{end}}{{range .Consts}}{{.Name}} :: {{.Type}}({{.Value}})
 {{end}}
 {{range .Messages}}{{.Name}} :: struct {
 {{range .Fields}}	{{.Name}}: {{.Type}},
@@ -125,18 +125,10 @@ Error_Kind :: enum {
 	Unknown_Kind,
 }
 
-// Protocol_Reason distinguishes oversized and malformed frames.
-Protocol_Reason :: enum {
-	None,
-	Oversized,
-	Malformed,
-}
-
 // Error is the result of reading or writing one frame.
 // On .Unknown_Kind, unknown_kind is the kind from the frame.
 Error :: struct {
 	kind: Error_Kind,
-	reason: Protocol_Reason,
 	unknown_kind: u16,
 }
 
@@ -151,12 +143,10 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	frame_len, ok := endian.get_u32(hdr[:], BYTE_ORDER)
 	if !ok || frame_len < 2 {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	if frame_len > MAX_FRAME_BYTES {
 		err.kind = .Protocol
-		err.reason = .Oversized
 		return
 	}
 	body := make([]byte, int(frame_len))
@@ -168,7 +158,6 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	msg_kind, kind_ok := endian.get_u16(body[:2], BYTE_ORDER)
 	if !kind_ok {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	payload := body[2:]
@@ -190,7 +179,6 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_{{.Snake}}(w, m)
 {{end}}	case:
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 }
@@ -199,14 +187,12 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 decode_{{.Snake}} :: proc(payload: []byte) -> (msg: Message, err: Error) {
 	if len(payload) != {{.Size}} {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 {{$name := .Name}}{{range $i, $f := .Fields}}{{if .U8}}	{{.Name}} := payload[{{.Offset}}]
 {{else}}	{{.Name}}, ok_{{$i}} := endian.get_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER)
 	if !ok_{{$i}} {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 {{end}}{{end}}	msg = {{$name}}{
@@ -221,7 +207,6 @@ write_{{.Snake}} :: proc(w: io.Writer, m: {{.Name}}) -> (err: Error) {
 {{range .Fields}}{{if .U8}}	payload[{{.Offset}}] = m.{{.Name}}
 {{else}}	if !endian.put_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER, m.{{.Name}}) {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 {{end}}{{end}}	return write_frame(w, {{.KindConst}}, payload[:])
@@ -229,22 +214,14 @@ write_{{.Snake}} :: proc(w: io.Writer, m: {{.Name}}) -> (err: Error) {
 {{end}}
 @(private)
 write_frame :: proc(w: io.Writer, kind: u16, payload: []byte) -> (err: Error) {
-	n := u64(len(payload)) + 2
-	if n > u64(MAX_FRAME_BYTES) {
-		err.kind = .Protocol
-		err.reason = .Oversized
-		return
-	}
 	frame := make([]byte, 4 + len(payload) + 2)
 	defer delete(frame)
-	if !endian.put_u32(frame[0:4], BYTE_ORDER, u32(n)) {
+	if !endian.put_u32(frame[0:4], BYTE_ORDER, u32(len(payload) + 2)) {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	if !endian.put_u16(frame[4:6], BYTE_ORDER, kind) {
 		err.kind = .Protocol
-		err.reason = .Malformed
 		return
 	}
 	copy(frame[6:], payload)
@@ -263,9 +240,6 @@ read_exact :: proc(r: io.Reader, buf: []byte) -> Error_Kind {
 
 @(private)
 write_exact :: proc(w: io.Writer, buf: []byte) -> Error_Kind {
-	if len(buf) == 0 {
-		return .None
-	}
 	_, io_err := io.write_full(w, buf)
 	if io_err == nil {
 		return .None

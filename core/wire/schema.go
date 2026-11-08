@@ -36,27 +36,18 @@ type Hello struct {
 func (Hello) Kind() uint16 { return KindHello }
 
 // Schema is the wire contract the generator and the Go codec share.
-func Schema() (codecgen.Schema, error) {
-	msgs, err := codecgen.Describe(Hello{})
-	if err != nil {
-		return codecgen.Schema{}, err
-	}
-	s := codecgen.Schema{
+func Schema() codecgen.Schema {
+	return codecgen.Schema{
 		Package: "wire",
 		// Little is the only statement of the wire byte order.
 		Order:         codecgen.Little,
 		MaxFrameBytes: MaxFrameBytes,
 		Consts: []codecgen.Const{
-			{Name: "KindHello", Type: codecgen.U16, Value: uint64(KindHello)},
 			{Name: "ProtocolMajor", Type: codecgen.U16, Value: uint64(ProtocolMajor)},
 			{Name: "ProtocolMinor", Type: codecgen.U16, Value: uint64(ProtocolMinor)},
 			{Name: "RoleShell", Type: codecgen.U8, Value: uint64(RoleShell)},
 			{Name: "RoleCore", Type: codecgen.U8, Value: uint64(RoleCore)},
 		},
-		Messages: msgs,
+		Messages: codecgen.Describe(Hello{}),
 	}
-	if err := s.Normalize(); err != nil {
-		return codecgen.Schema{}, err
-	}
-	return s, nil
 }

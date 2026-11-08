@@ -1,6 +1,7 @@
 package abi_test
 
 import "core:fmt"
+import "core:mem"
 import "core:strings"
 import "core:testing"
 import abi "../../shell/abi"
@@ -146,6 +147,94 @@ props_are_per_node :: proc(t: ^testing.T) {
 	text, ok := props[0].value.(string)
 	testing.expect(t, ok)
 	testing.expect(t, text == "Usage")
+}
+
+// no_props is a root without props.
+no_props := []byte {
+	1, 0, 0, 0, 1, 0, 0, 0,
+	1, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+}
+
+// sparse_props has fewer props than nodes, so the prop array ends up smaller than it started.
+sparse_props := []byte {
+	1, 0, 0, 0, 2, 0, 0, 0,
+	1, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+	1, 0, 3, 1, 0, 0, 0, 'a',
+	2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+}
+
+// Size_Checked records each live block, so a free or resize naming the wrong size is caught.
+Size_Checked :: struct {
+	backing:     mem.Allocator,
+	live:        map[rawptr]int,
+	wrong_sizes: int,
+	fail_resize: bool,
+}
+
+size_checked_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	c := (^Size_Checked)(data)
+	resize := mode == .Resize || mode == .Resize_Non_Zeroed
+	if c.fail_resize && resize {
+		return nil, .Out_Of_Memory
+	}
+	if (resize || mode == .Free) && old_memory != nil {
+		if c.live[old_memory] != old_size {
+			c.wrong_sizes += 1
+		}
+		delete_key(&c.live, old_memory)
+	}
+	out, err := c.backing.procedure(c.backing.data, mode, size, alignment, old_memory, old_size, loc)
+	if err == nil && (resize || mode == .Alloc || mode == .Alloc_Non_Zeroed) {
+		c.live[raw_data(out)] = size
+	}
+	return out, err
+}
+
+size_checked_make :: proc() -> Size_Checked {
+	return Size_Checked{backing = context.allocator, live = make(map[rawptr]int)}
+}
+
+size_checked_allocator :: proc(c: ^Size_Checked) -> mem.Allocator {
+	return mem.Allocator{procedure = size_checked_proc, data = c}
+}
+
+@(test)
+frees_name_the_allocated_size :: proc(t: ^testing.T) {
+	checked := size_checked_make()
+	defer delete(checked.live)
+	allocator := size_checked_allocator(&checked)
+
+	check :: proc(t: ^testing.T, checked: ^Size_Checked, allocator: mem.Allocator, name: string, data: []byte) {
+		tree, _ := abi.decode(data, allocator)
+		abi.destroy(tree, allocator)
+		testing.expectf(t, checked.wrong_sizes == 0, "%s: %d frees named the wrong size", name, checked.wrong_sizes)
+		testing.expectf(t, len(checked.live) == 0, "%s: %d blocks leaked", name, len(checked.live))
+		checked.wrong_sizes = 0
+		clear(&checked.live)
+	}
+	check(t, &checked, allocator, "no_props", no_props)
+	check(t, &checked, allocator, "sparse_props", sparse_props)
+	for fixture in valid_fixtures {
+		check(t, &checked, allocator, fixture.name, fixture.data)
+	}
+	for fixture in malformed_fixtures {
+		check(t, &checked, allocator, fixture.name, fixture.data)
+	}
+}
+
+@(test)
+failed_shrink_is_out_of_memory :: proc(t: ^testing.T) {
+	checked := size_checked_make()
+	defer delete(checked.live)
+	checked.fail_resize = true
+	allocator := size_checked_allocator(&checked)
+
+	tree, err := abi.decode(sparse_props, allocator)
+	testing.expect(t, err.kind == .Out_Of_Memory)
+	testing.expect(t, len(tree.nodes) == 0)
+	testing.expect(t, len(tree.props) == 0)
+	testing.expect(t, checked.wrong_sizes == 0)
+	testing.expect(t, len(checked.live) == 0)
 }
 
 // mutations matches TestMutations in view_tree_test.go.

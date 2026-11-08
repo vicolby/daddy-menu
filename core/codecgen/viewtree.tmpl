@@ -195,6 +195,11 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 	if err.kind != .None {
 		return
 	}
+	// The slice in tree loses the capacity, so destroy can only free an exact fit.
+	if _, shrink_err := shrink(&props); shrink_err != nil {
+		err.kind = .Out_Of_Memory
+		return
+	}
 
 	tree = Tree {
 		major = abi_major,

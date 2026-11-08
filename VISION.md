@@ -14,7 +14,7 @@ The Odin shell, the Go core, and the wire between them stay boring infrastructur
 Everything an extension can reach arrives through the stable versioned host ABI and the generated daddy-menu SDK.
 Per-widget host functions and per-capability wire messages are refused.
 Widgets may reach past the SDK and the host component kit by compiling libraries into their own module, but never by lengthening a hardcoded list of host functions, so that capability has to arrive as its own explicit mechanism.
-Privileged work - filesystem, shell, network, credentials, tokens - lives in extension server modules in the Go core, and only normalized non-secret data crosses into a view module or the Odin shell.
+Privileged work - filesystem, process, network, credentials, tokens - lives in extension server modules in the Go core, and only normalized non-secret data crosses into a view module or the Odin shell.
 
 ## The user can always undo
 

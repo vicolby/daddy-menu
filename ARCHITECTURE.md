@@ -171,7 +171,8 @@ The core runs each call with a context deadline and wazero's close-on-context-do
   When a call hits a hard limit, the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
   A server result whose issuing view instance was closed is discarded.
-  The next trigger (an input, a background update, a popover open) instantiates a fresh instance, which fetches on its next `shown` occasion rather than on instantiation.
+  A cut-off view stays in that state, ignoring input and background updates, until its next `shown` occasion; only then does the core create a fresh instance, which receives that one `shown` event.
+  A cut-off server module is re-instantiated by its next `invoke` or `background` tick.
 
 Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.
 Because calls are serialized and HTTP and process exec are synchronous, a server instance has at most one request or process in flight at a time.

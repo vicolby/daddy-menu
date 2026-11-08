@@ -106,7 +106,7 @@ One entry in the host ABI that the core implements for extensions to call, added
 _Avoid_: host import, bridge method, preload method, IPC channel
 
 **SDK**:
-The generated library shipped into the extension workspace that extensions are written against, carrying the host ABI's types.
+The Go library shipped into the extension workspace that extensions are written against, carrying the host ABI's types.
 _Avoid_: contracts, env types
 
 **Build swap**:

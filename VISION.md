@@ -11,7 +11,7 @@ Widgets, root layouts, settings sections, server actions, and background tasks a
 Extensions are WebAssembly modules that the host builds from the workspace source and runs; the host itself is a native Odin shell and a Go core.
 The host stays immutable at runtime, because that immutability is what keeps baseline behavior stable and the security posture enforced.
 The Odin shell, the Go core, and the wire between them stay boring infrastructure, and growing them to serve one widget is the wrong shape.
-Everything an extension can reach arrives through the stable versioned host ABI and the generated daddy-menu SDK.
+Everything an extension can reach arrives through the stable versioned host ABI and the daddy-menu SDK.
 Per-widget host functions and per-capability wire messages are refused.
 Widgets may reach past the SDK and the host component kit by compiling libraries into their own module, but never by lengthening a hardcoded list of host functions, so that capability has to arrive as its own explicit mechanism.
 Privileged work - filesystem, process, network, credentials, tokens - lives in extension server modules in the Go core, and only normalized non-secret data crosses into a view module or the Odin shell.

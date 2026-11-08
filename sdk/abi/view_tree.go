@@ -17,7 +17,9 @@ package abi
 // The shell compares hashes without recomputing them.
 //
 // The host ABI is versioned from day one: a tree from an unknown major is refused.
-// Props with an id this version does not know are skipped, so a later minor can add them.
+// Props with an id this version does not know are skipped when their value type is
+// known, so a later minor can add them. Unknown value types are refused because
+// their lengths cannot be determined.
 
 // ABIMajor and ABIMinor are the view tree version this package speaks.
 const (

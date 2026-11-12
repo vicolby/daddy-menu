@@ -66,7 +66,7 @@ func seedWorkspace(stderr io.Writer) {
 		return
 	}
 	home, _ := os.UserHomeDir()
-	dir, err := statedir.Dir(exe, os.Getenv, home)
+	dir, err := statedir.Dir(exe, home)
 	if err != nil {
 		logErr(err)
 		return

@@ -8,19 +8,13 @@ import (
 	"strings"
 )
 
-// EnvHome names a runtime state directory that overrides the one the core would choose.
-const EnvHome = "DADDY_MENU_HOME"
-
 // Dir returns the runtime state directory for a core whose executable is exe.
 // A packaged core keeps its state in home's .daddy-menu, never in the app bundle.
 // A core built in a source checkout keeps it in the checkout's gitignored .daddy-menu dev copy.
-func Dir(exe string, getenv func(string) string, home string) (string, error) {
-	if dir := getenv(EnvHome); dir != "" {
-		return filepath.Abs(dir)
-	}
+func Dir(exe string, home string) (string, error) {
 	if strings.Contains(filepath.ToSlash(exe), ".app/Contents/MacOS/") {
 		if home == "" {
-			return "", fmt.Errorf("packaged core at %s has no home directory; set %s", exe, EnvHome)
+			return "", fmt.Errorf("packaged core at %s has no home directory", exe)
 		}
 		return filepath.Join(home, ".daddy-menu"), nil
 	}
@@ -30,7 +24,7 @@ func Dir(exe string, getenv func(string) string, home string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("core at %s is neither in an app bundle nor in a source checkout; set %s", exe, EnvHome)
+			return "", fmt.Errorf("core at %s is neither in an app bundle nor in a source checkout", exe)
 		}
 		dir = parent
 	}

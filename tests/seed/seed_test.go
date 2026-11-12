@@ -3,9 +3,6 @@ package seed_test
 import (
 	"bytes"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"maps"
 	"os"
@@ -13,7 +10,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -354,51 +350,24 @@ func TestDefaultSDKIsTheCoreSDK(t *testing.T) {
 	if _, err := seed.Seed(ws, set); err != nil {
 		t.Fatal(err)
 	}
-	major, minor := seededABIVersion(t, filepath.Join(ws, "sdk", "abi"))
-	if major != abi.ABIMajor || minor != abi.ABIMinor {
-		t.Fatalf("seeded SDK speaks %d.%d, core speaks %d.%d", major, minor, abi.ABIMajor, abi.ABIMinor)
-	}
-}
-
-// seededABIVersion reads ABIMajor and ABIMinor from the seeded source rather than from the compiled package.
-func seededABIVersion(t *testing.T, dir string) (major, minor uint16) {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	probe, err := filepath.Abs(filepath.Join("testdata", "abi-version", "main.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := map[string]uint16{}
-	for _, path := range paths {
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			spec, ok := n.(*ast.ValueSpec)
-			if !ok {
-				return true
-			}
-			for i, name := range spec.Names {
-				if name.Name != "ABIMajor" && name.Name != "ABIMinor" || i >= len(spec.Values) {
-					continue
-				}
-				lit, ok := spec.Values[i].(*ast.BasicLit)
-				if !ok {
-					t.Fatalf("%s is not a literal", name.Name)
-				}
-				v, err := strconv.ParseUint(lit.Value, 0, 16)
-				if err != nil {
-					t.Fatal(err)
-				}
-				found[name.Name] = uint16(v)
-			}
-			return true
-		})
+	run := exec.Command("go", "run", probe)
+	run.Dir = filepath.Join(ws, "sdk")
+	run.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	data, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("seeded SDK probe: %v\n%s", err, data)
 	}
-	if len(found) != 2 {
-		t.Fatalf("seeded SDK version constants %v", found)
+	tree, err := abi.Decode(data)
+	if err != nil {
+		t.Fatalf("seeded SDK emitted an incompatible tree: %v", err)
 	}
-	return found["ABIMajor"], found["ABIMinor"]
+	if tree.Major != abi.ABIMajor || tree.Minor != abi.ABIMinor {
+		t.Fatalf("seeded SDK speaks %d.%d, core speaks %d.%d", tree.Major, tree.Minor, abi.ABIMajor, abi.ABIMinor)
+	}
 }
 
 func TestStarterWidgetBuildsAndRendersACard(t *testing.T) {

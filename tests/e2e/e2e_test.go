@@ -39,13 +39,17 @@ func binaries(t *testing.T) string {
 		if buildErr != nil {
 			return
 		}
-		goBuild := exec.Command("go", "build", "-o", filepath.Join(buildDir, "core"), "./cmd/core")
+		binDir := filepath.Join(buildDir, "DaddyMenu.app", "Contents", "MacOS")
+		if buildErr = os.MkdirAll(binDir, 0o755); buildErr != nil {
+			return
+		}
+		goBuild := exec.Command("go", "build", "-o", filepath.Join(binDir, "core"), "./cmd/core")
 		goBuild.Dir = filepath.Join("..", "..", "core")
 		if out, err := goBuild.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("build core: %w\n%s", err, out)
 			return
 		}
-		odinBuild := exec.Command("odin", "build", filepath.Join("..", "..", "shell"), "-out:"+filepath.Join(buildDir, "shell"))
+		odinBuild := exec.Command("odin", "build", filepath.Join("..", "..", "shell"), "-out:"+filepath.Join(binDir, "shell"))
 		if out, err := odinBuild.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("build shell: %w\n%s", err, out)
 		}
@@ -53,7 +57,7 @@ func binaries(t *testing.T) string {
 	if buildErr != nil {
 		t.Fatal(buildErr)
 	}
-	return buildDir
+	return filepath.Join(buildDir, "DaddyMenu.app", "Contents", "MacOS")
 }
 
 func TestMain(m *testing.M) {
@@ -145,7 +149,7 @@ func startCore(t *testing.T) (*exec.Cmd, *logs, string) {
 	t.Helper()
 	path := filepath.Join(shortTemp(t), "s")
 	cmd := exec.Command(filepath.Join(binaries(t), "core"), "--socket", path)
-	cmd.Env = append(os.Environ(), statedir.EnvHome+"="+shortTemp(t))
+	cmd.Env = append(os.Environ(), "HOME="+shortTemp(t))
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -156,11 +160,11 @@ func startCore(t *testing.T) (*exec.Cmd, *logs, string) {
 	return cmd, l, path
 }
 
-// startShell runs the shell in dir with a private runtime state directory, unless env names another.
+// startShell runs the shell in dir with a private home directory, unless env names another.
 func startShell(t *testing.T, dir string, env ...string) (*exec.Cmd, *logs) {
 	t.Helper()
 	cmd := exec.Command(filepath.Join(dir, "shell"))
-	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), statedir.EnvHome+"="+shortTemp(t))
+	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
 	cmd.Env = append(cmd.Env, env...)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
@@ -260,7 +264,10 @@ func TestShellStartsTheCoreAndTheCoreExitsWhenTheShellIsKilled(t *testing.T) {
 }
 
 func TestCoreExitsWhenTheShellIsKilledBeforeConnecting(t *testing.T) {
-	dir := shortTemp(t)
+	dir := filepath.Join(shortTemp(t), "DaddyMenu.app", "Contents", "MacOS")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"shell", "core"} {
 		data, err := os.ReadFile(filepath.Join(binaries(t), name))
 		if err != nil {
@@ -305,6 +312,7 @@ func TestCoreExitsWhenTheLifetimePipeCloses(t *testing.T) {
 			defer r.Close()
 			defer w.Close()
 			cmd := exec.Command(filepath.Join(binaries(t), "core"), "--socket", path, "--shell-lifetime-stdin")
+			cmd.Env = append(os.Environ(), "HOME="+shortTemp(t))
 			cmd.Stdin = r
 			l, closeWrite := capture(t, cmd)
 			if err := cmd.Start(); err != nil {
@@ -361,7 +369,10 @@ func TestShellRestartsAKilledCoreAndReportsIt(t *testing.T) {
 }
 
 func TestShellRefusesAMismatchedCore(t *testing.T) {
-	dir := shortTemp(t)
+	dir := filepath.Join(shortTemp(t), "DaddyMenu.app", "Contents", "MacOS")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	shellBin, err := os.ReadFile(filepath.Join(binaries(t), "shell"))
 	if err != nil {
 		t.Fatal(err)
@@ -387,12 +398,12 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 
 func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
 	home := shortTemp(t)
-	ws := statedir.Workspace(home)
+	ws := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
 	set, err := seed.Defaults()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, l := startShell(t, binaries(t), statedir.EnvHome+"="+home)
+	_, l := startShell(t, binaries(t), "HOME="+home)
 	m := l.waitFor(`shell: connected to core pid=(\d+)`)
 	if !containsLine(l.seen, `core: seeded workspace .*extensions: wrote \d+, removed 0`) {
 		t.Fatalf("no seed report, saw:\n%s", strings.Join(l.seen, "\n"))
@@ -431,13 +442,14 @@ func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
 }
 
 func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
-	home := filepath.Join(shortTemp(t), "home")
-	if err := os.WriteFile(home, nil, 0o644); err != nil {
+	home := shortTemp(t)
+	state := filepath.Join(home, ".daddy-menu")
+	if err := os.WriteFile(state, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, l := startShell(t, binaries(t), statedir.EnvHome+"="+home)
+	_, l := startShell(t, binaries(t), "HOME="+home)
 	l.waitFor(`shell: connected to core`)
-	if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(home))) {
+	if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
 		t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
 	}
 }

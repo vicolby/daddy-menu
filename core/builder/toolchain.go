@@ -168,6 +168,7 @@ func buildEnv(paths toolchainPaths) []string {
 	drop := map[string]bool{
 		"GOOS": true, "GOARCH": true, "GOFLAGS": true, "GOWORK": true, "GOTOOLCHAIN": true,
 		"GOROOT": true, "GOEXPERIMENT": true, "CGO_ENABLED": true, "TINYGOROOT": true, "WASMOPT": true, "PATH": true,
+		"GOENV": true, "CGO_CPPFLAGS": true, "CGO_CFLAGS": true, "CGO_CXXFLAGS": true, "CGO_LDFLAGS": true,
 	}
 	var env []string
 	for _, kv := range os.Environ() {
@@ -175,7 +176,7 @@ func buildEnv(paths toolchainPaths) []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "GOTOOLCHAIN=local", "GOWORK=off", "WASMOPT="+paths.wasmOpt.path, "PATH="+paths.pathEnv)
+	return append(env, "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "WASMOPT="+paths.wasmOpt.path, "PATH="+paths.pathEnv)
 }
 
 // limitedBuffer keeps the first max bytes written and discards the rest.

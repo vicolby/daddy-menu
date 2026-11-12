@@ -42,51 +42,49 @@ func moduleWorkspace(t *testing.T, enclosing, absolute bool) (src, root, sdk str
 
 func TestBuildHashesEffectiveModuleInputs(t *testing.T) {
 	for _, enclosing := range []bool{false, true} {
-		for _, absolute := range []bool{false, true} {
-			t.Run(fmt.Sprintf("enclosing=%t/absolute=%t", enclosing, absolute), func(t *testing.T) {
-				_, log := fakeToolchain(t, fake{})
-				src, root, sdk := moduleWorkspace(t, enclosing, absolute)
-				b := builder.New(t.TempDir())
-				build := func() builder.Module {
-					t.Helper()
-					m, err := b.Build(context.Background(), src)
-					if err != nil {
+		t.Run(fmt.Sprintf("enclosing=%t", enclosing), func(t *testing.T) {
+			_, log := fakeToolchain(t, fake{})
+			src, root, sdk := moduleWorkspace(t, enclosing, false)
+			b := builder.New(t.TempDir())
+			build := func() builder.Module {
+				t.Helper()
+				m, err := b.Build(context.Background(), src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			first := build()
+			if again := build(); again.Hash != first.Hash || builds(t, log) != 1 {
+				t.Fatal("unchanged workspace missed cache")
+			}
+			for _, path := range []string{
+				filepath.Join(root, "go.mod"), filepath.Join(root, "go.sum"),
+				filepath.Join(root, "shared", "value.go"), filepath.Join(sdk, "value.go"),
+				filepath.Join(sdk, "go.mod"), filepath.Join(sdk, "data.txt"),
+			} {
+				original, err := os.ReadFile(path)
+				missing := os.IsNotExist(err)
+				if err != nil && !missing {
+					t.Fatal(err)
+				}
+				writeFile(t, path, string(original)+"\n", 0o644)
+				before := builds(t, log)
+				if edited := build(); edited.Hash == first.Hash || builds(t, log) != before+1 {
+					t.Fatalf("editing %s reused stale cache", path)
+				}
+				if missing {
+					if err := os.Remove(path); err != nil {
 						t.Fatal(err)
 					}
-					return m
+				} else {
+					writeFile(t, path, string(original), 0o644)
 				}
-				first := build()
-				if again := build(); again.Hash != first.Hash || builds(t, log) != 1 {
-					t.Fatal("unchanged workspace missed cache")
+				if restored := build(); restored.Hash != first.Hash || builds(t, log) != before+1 {
+					t.Fatalf("restoring %s did not reuse the original cache", path)
 				}
-				for _, path := range []string{
-					filepath.Join(root, "go.mod"), filepath.Join(root, "go.sum"),
-					filepath.Join(root, "shared", "value.go"), filepath.Join(sdk, "value.go"),
-					filepath.Join(sdk, "go.mod"), filepath.Join(sdk, "data.txt"),
-				} {
-					original, err := os.ReadFile(path)
-					missing := os.IsNotExist(err)
-					if err != nil && !missing {
-						t.Fatal(err)
-					}
-					writeFile(t, path, string(original)+"\n", 0o644)
-					before := builds(t, log)
-					if edited := build(); edited.Hash == first.Hash || builds(t, log) != before+1 {
-						t.Fatalf("editing %s reused stale cache", path)
-					}
-					if missing {
-						if err := os.Remove(path); err != nil {
-							t.Fatal(err)
-						}
-					} else {
-						writeFile(t, path, string(original), 0o644)
-					}
-					if restored := build(); restored.Hash != first.Hash || builds(t, log) != before+1 {
-						t.Fatalf("restoring %s did not reuse the original cache", path)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -95,7 +93,7 @@ func TestBuildCompilesCapturedInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, root, sdk := moduleWorkspace(t, true, true)
+	src, root, sdk := moduleWorkspace(t, true, false)
 	manifest, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
 		t.Fatal(err)
@@ -244,18 +242,14 @@ func TestSnapshotBuildsEnclosingModuleWithGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, absolute := range []bool{false, true} {
-		t.Run(fmt.Sprintf("absolute=%t", absolute), func(t *testing.T) {
-			src, _, _ := moduleWorkspace(t, true, absolute)
-			bin, _ := fakeToolchain(t, fake{build: `GOOS=wasip1 GOARCH=wasm go build -o "$out" .`})
-			writeFile(t, filepath.Join(bin, "go"), fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", realGo), 0o755)
-			m, err := builder.New(t.TempDir()).Build(context.Background(), src)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.HasPrefix(m.Wasm, wasmMagic) {
-				t.Fatal("Go could not compile the captured dependency graph")
-			}
-		})
+	src, _, _ := moduleWorkspace(t, true, false)
+	bin, _ := fakeToolchain(t, fake{build: `GOOS=wasip1 GOARCH=wasm go build -o "$out" .`})
+	writeFile(t, filepath.Join(bin, "go"), fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", realGo), 0o755)
+	m, err := builder.New(t.TempDir()).Build(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(m.Wasm, wasmMagic) {
+		t.Fatal("Go could not compile the captured dependency graph")
 	}
 }

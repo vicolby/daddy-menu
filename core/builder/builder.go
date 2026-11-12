@@ -19,7 +19,7 @@ import (
 )
 
 // hashFormat changes whenever the hash inputs or their encoding change, so old cache entries stop matching.
-const hashFormat = "daddy-menu module inputs v2"
+const hashFormat = "daddy-menu module inputs v3"
 
 var wasmMagic = []byte{0x00, 'a', 's', 'm'}
 
@@ -167,7 +167,6 @@ func inputHash(inputs *inputSnapshot, tc *toolchain) (string, error) {
 	field([]byte(hashFormat))
 	field(fmt.Appendf(nil, "sdk abi %d.%d", abi.ABIMajor, abi.ABIMinor))
 	field([]byte(tc.identity))
-	field(inputs.manifest)
 	target, err := filepath.Rel(inputs.root, inputs.dir)
 	if err != nil {
 		return "", err

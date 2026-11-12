@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/vicolby/daddy-menu/core/changesession"
 )
@@ -88,11 +90,14 @@ func readTree(root string, mode treeMode) (tree, map[string]fs.FileInfo, error) 
 			case info.Mode().IsRegular():
 				t[p] = entry{typ: typeFile, mode: modeOf(info), size: info.Size()}
 			case info.Mode()&fs.ModeSymlink != 0:
-				target, err := os.Readlink(full)
-				if err != nil {
-					return err
+				var target string
+				if mode != restoreTree {
+					target, err = os.Readlink(full)
+					if err != nil {
+						return err
+					}
 				}
-				t[p] = entry{typ: typeSymlink, target: target}
+				t[p] = entry{typ: typeSymlink, mode: modeOf(info), target: target}
 			default:
 				if mode == snapshotTree {
 					return changesession.Refuse(changesession.ReasonUnsupportedEntry,
@@ -169,7 +174,7 @@ func isEOF(err error) bool {
 	return err == io.EOF || err == io.ErrUnexpectedEOF
 }
 
-// copyTree copies every entry of t from src into the existing directory dst, then applies directory modes.
+// copyTree copies every entry of t from src into the existing directory dst, then applies directory and symlink modes.
 func copyTree(t tree, src, dst string) error {
 	for _, p := range sortedPaths(t) {
 		e := t[p]
@@ -188,15 +193,24 @@ func copyTree(t tree, src, dst string) error {
 			return err
 		}
 	}
-	return applyDirModes(t, dst, 0o700)
+	return applyModes(t, dst, 0o700)
 }
 
-// applyDirModes sets every directory in t under root to its recorded mode, children before parents, and root to rootMode.
-func applyDirModes(t tree, root string, rootMode fs.FileMode) error {
+// applyModes sets directory and symlink modes under root, children before parents, and root to rootMode.
+func applyModes(t tree, root string, rootMode fs.FileMode) error {
 	paths := sortedPaths(t)
 	for _, p := range slices.Backward(paths) {
-		if e := t[p]; e.typ == typeDir && p != "" {
+		e := t[p]
+		if e.typ == typeDir && p != "" {
 			if err := os.Chmod(filepath.Join(root, filepath.FromSlash(p)), e.mode); err != nil {
+				return err
+			}
+		} else if e.typ == typeSymlink {
+			link, err := os.OpenFile(filepath.Join(root, filepath.FromSlash(p)), os.O_RDONLY|syscall.O_SYMLINK, 0)
+			if err != nil {
+				return err
+			}
+			if err := errors.Join(link.Chmod(e.mode), link.Close()); err != nil {
 				return err
 			}
 		}

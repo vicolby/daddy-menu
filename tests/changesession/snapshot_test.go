@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"syscall"
@@ -141,6 +142,75 @@ func TestSnapshotDetectsEveryKindOfEdit(t *testing.T) {
 				t.Fatalf("got %v", got)
 			}
 		})
+	}
+}
+
+func TestSnapshotPreservesSymlinkModes(t *testing.T) {
+	for _, target := range []string{"server/main.go", "missing", "server", "latest", "external"} {
+		for _, edit := range []string{"mode", "unreadable", "remove", "retarget", "replace with file", "remove parent", "unrelated file"} {
+			for _, mode := range []fs.FileMode{0o400, 0o755} {
+				t.Run(fmt.Sprintf("%s/%s/%o", target, edit, mode), func(t *testing.T) {
+					ws := t.TempDir()
+					workspaceFixture(t, ws)
+					outside := t.TempDir()
+					write(t, outside, "file", "outside target", 0o640)
+					outsideBefore := manifest(t, outside)
+					linkTarget := target
+					if target == "external" {
+						linkTarget = filepath.Join(outside, "file")
+					}
+					symlink(t, ws, "weather/link", linkTarget)
+					setMode := func(mode fs.FileMode) {
+						t.Helper()
+						output, err := exec.Command("chmod", "-h", fmt.Sprintf("%o", mode), filepath.Join(ws, "weather/link")).CombinedOutput()
+						if err != nil {
+							t.Fatalf("chmod symlink: %v: %s", err, output)
+						}
+					}
+					setMode(mode)
+					before := manifest(t, ws)
+					s := begin(t, ws)
+					if got := changes(t, s); len(got) != 0 {
+						t.Fatalf("unchanged workspace: %v", got)
+					}
+					switch edit {
+					case "mode":
+						setMode(0o700)
+					case "unreadable":
+						setMode(0o000)
+					case "remove":
+						removeAll(t, ws, "weather/link")
+					case "retarget":
+						removeAll(t, ws, "weather/link")
+						symlink(t, ws, "weather/link", "changed-target")
+						setMode(0o700)
+					case "replace with file":
+						write(t, ws, "weather/link", "regular file", 0o600)
+					case "remove parent":
+						removeAll(t, ws, "weather")
+					case "unrelated file":
+						write(t, ws, "weather/view/main.go", "turn edit", 0o644)
+					}
+					wantChange := cs.Change{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}
+					if edit == "remove parent" {
+						wantChange.Kind = cs.KindRemoved
+					}
+					got, err := s.Changes()
+					if edit == "unreadable" && os.Geteuid() != 0 {
+						if !errors.Is(err, fs.ErrPermission) {
+							t.Fatalf("unreadable symlink changes: %v", err)
+						}
+					} else if err != nil || !slices.Equal(got, []cs.Change{wantChange}) {
+						t.Fatalf("got %v, err %v, want %v", got, err, wantChange)
+					}
+					if err := s.Undo(); err != nil {
+						t.Fatal(err)
+					}
+					assertManifest(t, ws, before)
+					assertManifest(t, outside, outsideBefore)
+				})
+			}
+		}
 	}
 }
 
@@ -895,7 +965,7 @@ func manifest(t *testing.T, root string) map[string]string {
 			if err != nil {
 				return err
 			}
-			m[rel] = "symlink " + target
+			m[rel] = fmt.Sprintf("symlink %v %s", info.Mode(), target)
 		case d.IsDir():
 			m[rel] = fmt.Sprintf("dir %v", info.Mode())
 		default:

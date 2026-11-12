@@ -213,12 +213,12 @@ func (s *session) restore() error {
 		}
 	}
 
-	// Remove what the turn created, and entries whose type or link target changed so they can be recreated.
+	// Remove what the turn created, symlinks, and entries whose type changed so they can be recreated.
 	removed := map[string]bool{}
 	for _, p := range sortedPaths(after) {
 		a := after[p]
 		b, ok := before[p]
-		if p == "" || ok && b.typ == a.typ && b.target == a.target {
+		if p == "" || ok && b.typ == a.typ && a.typ != typeSymlink {
 			continue
 		}
 		if err := removeTree(filepath.Join(s.workspace, p)); err != nil {
@@ -260,15 +260,13 @@ func (s *session) restore() error {
 				return err
 			}
 		case typeSymlink:
-			if !present {
-				if err := os.Symlink(b.target, dst); err != nil {
-					return err
-				}
+			if err := os.Symlink(b.target, dst); err != nil {
+				return err
 			}
 		}
 	}
 
-	return applyDirModes(before, s.workspace, s.rootMode)
+	return applyModes(before, s.workspace, s.rootMode)
 }
 
 func (s *session) readWorkspace(mode treeMode) (tree, map[string]fs.FileInfo, error) {

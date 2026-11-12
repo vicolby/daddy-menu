@@ -275,6 +275,140 @@ func TestSnapshotLeavesUserGitAlone(t *testing.T) {
 	}
 }
 
+func TestSnapshotRefusesMovedUserGit(t *testing.T) {
+	entries := map[string]func(*testing.T, string){
+		"directory": func(t *testing.T, ws string) {
+			mkdir(t, ws, "weather/server/.git/objects", 0o750)
+			write(t, ws, "weather/server/.git/objects/ab", "user object", 0o444)
+		},
+		"file": func(t *testing.T, ws string) {
+			write(t, ws, "weather/server/.git", "gitdir: user-repository\n", 0o644)
+		},
+		"symlink": func(t *testing.T, ws string) {
+			symlink(t, ws, "weather/server/.git", "user-repository")
+		},
+	}
+	moves := []struct {
+		name, from, to string
+		replacement    bool
+	}{
+		{name: "extension renamed", from: "weather", to: "forecast"},
+		{name: "nested parent moved", from: "weather/server", to: "clock/archive"},
+		{name: "git moved", from: "weather/server/.git", to: "clock/.git"},
+		{name: "git renamed", from: "weather/server/.git", to: "weather/server/repository"},
+		{name: "original path replaced", from: "weather/server/.git", to: "clock/.git", replacement: true},
+		{name: "workspace moved", from: "", to: "../moved"},
+	}
+	for kind, create := range entries {
+		for _, move := range moves {
+			t.Run(kind+"/"+move.name, func(t *testing.T) {
+				parent := t.TempDir()
+				writableOnCleanup(t, parent)
+				mkdir(t, parent, "workspace", 0o755)
+				ws := filepath.Join(parent, "workspace")
+				workspaceFixture(t, ws)
+				create(t, ws)
+				baseline := manifest(t, ws)
+				s := begin(t, ws)
+				write(t, ws, "AGENTS.md", "turn edit", 0o644)
+				from, to := filepath.Join(ws, move.from), filepath.Join(ws, move.to)
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+				if move.replacement {
+					create(t, ws)
+				}
+				after := manifest(t, parent)
+				if err := changes2(s); !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+					t.Fatalf("changes with moved user git: %v", err)
+				}
+				if err := s.Undo(); !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+					t.Fatalf("undo with moved user git: %v", err)
+				}
+				assertManifest(t, parent, after)
+				if move.replacement {
+					removeAll(t, ws, "weather/server/.git")
+				}
+				if err := os.Rename(to, from); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Undo(); err != nil {
+					t.Fatal(err)
+				}
+				assertManifest(t, ws, baseline)
+			})
+		}
+	}
+}
+
+func TestSnapshotCleanupFailureCompletesSession(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny cleanup")
+	}
+	for name, complete := range map[string]func(cs.Session) error{"keep": cs.Session.Keep, "undo": cs.Session.Undo} {
+		t.Run(name, func(t *testing.T) {
+			ws := t.TempDir()
+			workspaceFixture(t, ws)
+			want := manifest(t, ws)
+			store := t.TempDir()
+			writableOnCleanup(t, store)
+			s, err := (snapshot.Adapter{Store: store}).Begin(ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, ws, "weather/view/main.go", "turn edit", 0o644)
+			if name == "keep" {
+				want = manifest(t, ws)
+			}
+			chmod(t, store, "", 0o500)
+			if err := complete(s); !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("cleanup error: %v", err)
+			}
+			assertManifest(t, ws, want)
+			if entries, err := os.ReadDir(store); err != nil || len(entries) != 1 {
+				t.Fatalf("snapshot after cleanup failure: %v, err %v", entries, err)
+			}
+			chmod(t, store, "", 0o700)
+			for _, op := range []func(cs.Session) error{cs.Session.Keep, cs.Session.Undo, changes2} {
+				if err := op(s); !isRefusal(err, cs.ReasonCompleted) {
+					t.Fatalf("call after cleanup failure: %v", err)
+				}
+			}
+			assertManifest(t, ws, want)
+		})
+	}
+}
+
+func TestSnapshotUndoFailureBeforeRestoreRemainsRetryable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny snapshot access")
+	}
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	want := manifest(t, ws)
+	store := t.TempDir()
+	writableOnCleanup(t, store)
+	s, err := (snapshot.Adapter{Store: store}).Begin(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, ws, "weather/view/main.go", "turn edit", 0o644)
+	after := manifest(t, ws)
+	chmod(t, store, "", 0o000)
+	if err := s.Undo(); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("restore error: %v", err)
+	}
+	assertManifest(t, ws, after)
+	chmod(t, store, "", 0o700)
+	if got := changes(t, s); len(got) == 0 {
+		t.Fatal("session lost changes after restore failure")
+	}
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, ws, want)
+}
+
 func TestSnapshotKeep(t *testing.T) {
 	ws := t.TempDir()
 	workspaceFixture(t, ws)

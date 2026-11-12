@@ -75,7 +75,7 @@ type session struct {
 	workspace string
 	snapshot  string
 	rootMode  fs.FileMode
-	gits      map[string]bool
+	gits      map[string]fs.FileInfo
 	completed bool
 }
 
@@ -168,7 +168,7 @@ func (s *session) diff() ([]changesession.PathChange, error) {
 		}
 	}
 	for _, g := range s.createdGits(gits) {
-		paths = append(paths, changesession.PathChange{Path: g, Kind: changesession.KindCreated, Dir: gits[g]})
+		paths = append(paths, changesession.PathChange{Path: g, Kind: changesession.KindCreated, Dir: gits[g].IsDir()})
 	}
 	return paths, nil
 }
@@ -179,12 +179,12 @@ func (s *session) restore() error {
 	if err != nil {
 		return fmt.Errorf("read snapshot: %w", err)
 	}
-	if err := os.MkdirAll(s.workspace, 0o700); err != nil {
-		return fmt.Errorf("recreate workspace: %w", err)
-	}
 	after, gits, err := s.readWorkspace()
 	if err != nil {
 		return err
+	}
+	if err := os.MkdirAll(s.workspace, 0o700); err != nil {
+		return fmt.Errorf("recreate workspace: %w", err)
 	}
 
 	// The turn may have left directories read-only; open them up so their contents can change.
@@ -260,19 +260,25 @@ func (s *session) restore() error {
 	return applyDirModes(before, s.workspace, s.rootMode)
 }
 
-func (s *session) readWorkspace() (tree, map[string]bool, error) {
+func (s *session) readWorkspace() (tree, map[string]fs.FileInfo, error) {
 	t, gits, err := readTree(s.workspace)
 	if errors.Is(err, fs.ErrNotExist) {
-		return tree{}, map[string]bool{}, nil
+		t, gits, err = tree{}, map[string]fs.FileInfo{}, nil
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read workspace: %w", err)
+	}
+	for p, before := range s.gits {
+		if after, ok := gits[p]; !ok || !os.SameFile(before, after) {
+			return nil, nil, changesession.Refuse(changesession.ReasonWorkspaceUnusable,
+				fmt.Sprintf("user .git entry %s was moved, removed, or replaced", p))
+		}
 	}
 	return t, gits, nil
 }
 
 // createdGits lists the .git entries in gits that did not exist at Begin.
-func (s *session) createdGits(gits map[string]bool) []string {
+func (s *session) createdGits(gits map[string]fs.FileInfo) []string {
 	var created []string
 	for g := range gits {
 		if _, ok := s.gits[g]; !ok {

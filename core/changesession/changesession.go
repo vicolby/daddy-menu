@@ -14,7 +14,9 @@ type Adapter interface {
 }
 
 // Session is the record of the workspace around one accepted turn.
-// Once Keep or Undo succeeds the session is completed, and every later call returns a *RefusedError with ReasonCompleted.
+// Accepting the changes with Keep or completing restoration with Undo completes the session.
+// A subsequent cleanup failure is returned as an error but leaves the session completed.
+// Every later call returns a *RefusedError with ReasonCompleted.
 type Session interface {
 	// Changes reports what the turn changed, computed from disk and never from what the agent said.
 	// A turn that changed nothing reports an empty slice.
@@ -22,7 +24,8 @@ type Session interface {
 	// Keep retains the turn's changes and discards the record.
 	Keep() error
 	// Undo returns the workspace in place to its state at Begin.
-	// A failed Undo leaves the session open, so Undo can be retried.
+	// A failure before restoration completes leaves the session open, so Undo can be retried.
+	// A cleanup failure after restoration completes is returned but does not make Undo retryable.
 	Undo() error
 }
 
@@ -30,7 +33,7 @@ type Session interface {
 type Reason uint8
 
 const (
-	// ReasonWorkspaceUnusable is a workspace that is missing, not a directory, or overlaps the session's own storage.
+	// ReasonWorkspaceUnusable is a workspace that cannot safely be recorded or restored.
 	ReasonWorkspaceUnusable Reason = iota + 1
 	// ReasonUnsupportedEntry is a workspace entry the session cannot record and restore, such as a socket or a device.
 	ReasonUnsupportedEntry

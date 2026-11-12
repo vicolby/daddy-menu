@@ -34,9 +34,9 @@ type entry struct {
 type tree map[string]entry
 
 // readTree walks root without following symlinks.
-// It skips every .git entry and returns their paths, each mapped to whether it is a directory.
+// It skips every .git entry and returns their paths and file metadata.
 // An entry that is not a directory, regular file, or symlink is refused.
-func readTree(root string) (tree, map[string]bool, error) {
+func readTree(root string) (tree, map[string]fs.FileInfo, error) {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return nil, nil, err
@@ -45,7 +45,7 @@ func readTree(root string) (tree, map[string]bool, error) {
 		return nil, nil, fmt.Errorf("%s is not a directory", root)
 	}
 	t := tree{"": {typ: typeDir, mode: modeOf(info)}}
-	gits := map[string]bool{}
+	gits := map[string]fs.FileInfo{}
 	var walk func(rel string) error
 	walk = func(rel string) error {
 		dirents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
@@ -54,15 +54,15 @@ func readTree(root string) (tree, map[string]bool, error) {
 		}
 		for _, d := range dirents {
 			p := path.Join(rel, d.Name())
-			if d.Name() == gitName {
-				gits[p] = d.IsDir()
-				continue
-			}
-			full := filepath.Join(root, filepath.FromSlash(p))
 			info, err := d.Info()
 			if err != nil {
 				return err
 			}
+			if d.Name() == gitName {
+				gits[p] = info
+				continue
+			}
+			full := filepath.Join(root, filepath.FromSlash(p))
 			switch {
 			case info.Mode().IsDir():
 				t[p] = entry{typ: typeDir, mode: modeOf(info)}

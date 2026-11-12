@@ -75,7 +75,8 @@ func Seed(workspace string, set Set) (Report, error) {
 }
 
 // prune removes from the owned directory dir every entry the set does not list, and the directories that leaves empty.
-// It never follows a symlink: a link where dir or a listed file belongs is itself removed.
+// It never follows a symlink: a link at dir or an unlisted path is itself removed.
+// A link at a listed file is left for place to replace atomically.
 func prune(root, dir string, files map[string][]byte) ([]string, error) {
 	top := filepath.Join(root, dir)
 	info, err := os.Lstat(top)

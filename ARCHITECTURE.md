@@ -53,7 +53,12 @@ Extensions never reach the filesystem, network, or a process except through host
 
 ## Extensions
 
-An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/extensions` packaged, a gitignored dev copy in source mode), holding Go source against the SDK that the host ships into the workspace.
+An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/extensions` packaged, `<checkout>/.daddy-menu/extensions` in source mode, gitignored), holding Go source against the SDK that the host ships into the workspace.
+
+At each core start, the [seeder](core/seed/seed.go) restores the [managed set](core/seed/defaults.go) before accepting the shell connection.
+It creates a missing workspace and writes through an existing workspace symlink without replacing it.
+Changed or missing managed files are restored atomically; extra files in host-owned directories are removed, while user extensions outside those directories remain untouched.
+Seeding failures are logged with the affected path and do not stop launch.
 
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
@@ -92,7 +97,7 @@ An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/exte
 4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash and the old instance was not cut off (otherwise the new one starts with fresh state and says so), then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
 5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized build, instantiate, or deadline error to that widget's card; when there is no instance to keep serving, as at launch or for a newly added widget, the core sends a host-generated error card carrying that error as the widget's tree, and a pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
 
-Change sessions, Keep/Undo, seeding of managed defaults, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
+Change sessions, Keep/Undo, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
 
 ## Rendering
 
@@ -205,7 +210,7 @@ An HTTP or process result over its output cap fails the host call with an explic
 | Path | What lives here |
 | --- | --- |
 | `shell/` | Odin shell: platform layer (AppKit through Objective-C interop), renderer, layout, component kit, generated wire codec and ABI decoder |
-| `core/` | Go core: agent runtime and adapters, change sessions, builder, wazero host, store, scheduler, socket server |
+| `core/` | Go core: workspace seeder, agent runtime and adapters, change sessions, builder, wazero host, store, scheduler, socket server |
 | `sdk/` | Go SDK shipped into each workspace |
 | `extensions/` | Shipped managed defaults (starter widget), recipes, and the workspace `AGENTS.md` |
 | `tests/` | Unit, end-to-end, and packaged-app budget tests |

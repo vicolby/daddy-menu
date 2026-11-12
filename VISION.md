@@ -82,7 +82,7 @@ It is not a general app platform, not an agent harness, not a chat client, and n
 It is not a provider quota suite, and no shipped default makes it one.
 What it offers is not tied to one operating system, so more hosts are welcome for the reach they give it, and each one earns the same class of proof before it ships.
 The expected way to use it is the popover, so a terminal or scripted entrypoint is not the product.
-User extensions, agent sessions, caches, and preferences live under `~/.daddy-menu`, never inside the app bundle.
+In the packaged app, user extensions, agent sessions, caches, and preferences live under `~/.daddy-menu`, never inside the app bundle.
 
 A change aligns when it makes the ask-and-it-appears loop safer, more honest, more reversible, lighter, or faster, when it lands in the extension workspace or in the guidance that shapes it, and when it is proven against the real surface it claims to fix.
 A change should be resisted when it lets the agent edit the host, adds a host function a server module could have handled, puts a widget in front of a user who never asked for it, shows a value the system did not verify, takes away the user's ability to undo, adds idle work or a resident runtime the loop does not need, or puts extension code on the frame path.

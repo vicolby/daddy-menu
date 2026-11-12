@@ -11,7 +11,7 @@ import (
 
 const maxDiagnostics = 30
 
-var diagnosticLine = regexp.MustCompile(`^\S+\.go:\d+(:\d+)?: `)
+var diagnosticLine = regexp.MustCompile(`^(\S.*?)(:\d+(?::\d+)?: )`)
 
 // diagnostics reduces TinyGo's output to the compiler's file:line messages.
 // Package headers, blank lines, and wrapper lines go; indented continuation lines of a kept message stay.

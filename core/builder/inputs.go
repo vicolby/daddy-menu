@@ -3,6 +3,7 @@ package builder
 import (
 	"context"
 	"fmt"
+	"go/version"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,6 +79,28 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnaps
 	if err != nil {
 		return nil, err
 	}
+	vendorMode := false
+	if mod.Go != nil && version.Compare("go"+mod.Go.Version, "go1.14") >= 0 {
+		info, err := os.Stat(filepath.Join(mainTree.copy, "vendor"))
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		vendorMode = err == nil && info.IsDir()
+		if vendorMode {
+			metadata, err := os.ReadFile(filepath.Join(mainTree.copy, "vendor", "modules.txt"))
+			if err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
+			header, _, _ := strings.Cut(string(metadata), "\n")
+			if annotations, ok := strings.CutPrefix(header, "## "); ok {
+				for annotation := range strings.SplitSeq(annotations, ";") {
+					if strings.TrimSpace(annotation) == "workspace" {
+						vendorMode = false
+					}
+				}
+			}
+		}
+	}
 	ancestor := moduleDir
 	sources := []string{moduleDir}
 	for _, replacement := range mod.Replace {
@@ -86,6 +109,9 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnaps
 		}
 		if filepath.IsAbs(replacement.New.Path) {
 			return nil, fmt.Errorf("local replacement %s must use a relative path for snapshot builds", replacement.Old.Path)
+		}
+		if vendorMode {
+			continue
 		}
 		source := filepath.Join(moduleDir, replacement.New.Path)
 		resolved, err := filepath.EvalSymlinks(source)
@@ -191,7 +217,33 @@ func copyInputTree(ctx context.Context, tree inputTree, cacheDir, dir string, ca
 }
 
 func (s *inputSnapshot) originalPaths(message string) string {
-	for _, path := range withResolved(s.root) {
+	roots := withResolved(s.root)
+	dir := s.dir
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	lines := strings.Split(message, "\n")
+	for i, line := range lines {
+		match := diagnosticLine.FindStringSubmatchIndex(line)
+		if match == nil {
+			continue
+		}
+		filename := line[match[2]:match[3]]
+		if filepath.IsAbs(filename) {
+			continue
+		}
+		mapped := filepath.Join(dir, filename)
+		for _, root := range roots {
+			rel, err := filepath.Rel(root, mapped)
+			if err == nil && filepath.IsLocal(rel) {
+				mapped = filepath.Clean(filename)
+				break
+			}
+		}
+		lines[i] = mapped + line[match[3]:]
+	}
+	message = strings.Join(lines, "\n")
+	for _, path := range roots {
 		message = strings.ReplaceAll(message, path+string(filepath.Separator), strings.TrimSuffix(s.sourceRoot, string(filepath.Separator))+string(filepath.Separator))
 	}
 	return message

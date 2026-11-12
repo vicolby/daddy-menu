@@ -46,6 +46,7 @@ type odinField struct {
 	Offset int
 	End    int
 	U8     bool
+	Bool   bool
 }
 
 func odinModelFrom(s Schema) odinModel {
@@ -78,6 +79,7 @@ func odinModelFrom(s Schema) odinModel {
 				Offset: off,
 				End:    off + sz,
 				U8:     f.Type == U8,
+				Bool:   f.Type == Bool,
 			})
 			off += sz
 		}

@@ -101,7 +101,9 @@ func decode(order binary.ByteOrder, m Message, payload []byte) (any, error) {
 	off := 0
 	for _, f := range m.Fields {
 		sz := f.Type.size()
-		setScalar(order, v.Field(f.index), f.Type, payload[off:off+sz])
+		if err := setScalar(order, v.Field(f.index), f.Type, payload[off:off+sz]); err != nil {
+			return nil, err
+		}
 		off += sz
 	}
 	return v.Interface(), nil
@@ -124,18 +126,26 @@ func putScalar(order binary.ByteOrder, dst []byte, v reflect.Value, sc Scalar) {
 		dst[0] = byte(v.Uint())
 	case U16:
 		order.PutUint16(dst, uint16(v.Uint()))
+	case Bool:
+		if v.Bool() {
+			dst[0] = 1
+		}
 	}
 }
 
-func setScalar(order binary.ByteOrder, dst reflect.Value, sc Scalar, src []byte) {
-	var n uint64
+func setScalar(order binary.ByteOrder, dst reflect.Value, sc Scalar, src []byte) error {
 	switch sc {
 	case U8:
-		n = uint64(src[0])
+		dst.SetUint(uint64(src[0]))
 	case U16:
-		n = uint64(order.Uint16(src))
+		dst.SetUint(uint64(order.Uint16(src)))
+	case Bool:
+		if src[0] > 1 {
+			return ErrProtocol
+		}
+		dst.SetBool(src[0] == 1)
 	}
-	dst.SetUint(n)
+	return nil
 }
 
 func readFull(r io.Reader, buf []byte) error {

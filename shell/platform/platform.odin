@@ -1,0 +1,289 @@
+// Package platform is the shell's only door to macOS: every AppKit and Objective-C call lives here.
+// The rest of the shell receives tray clicks and visibility changes, queries window size and scale, and requests show, hide, or a frame.
+// It never sees Objective-C messaging, the run loop, or window flags.
+package platform
+
+import "base:intrinsics"
+import "base:runtime"
+import NSF "core:sys/darwin/Foundation"
+import ObjC "core:sys/darwin/ObjectiveC"
+import NS "vendor:darwin/AppKit"
+
+// Events is what the platform layer reports, always on the main thread.
+// visibility_changed reports every change, whether the shell asked for it or the user closed the window with Escape or an outside click.
+Events :: struct {
+	data:               rawptr,
+	tray_clicked:       proc(data: rawptr),
+	visibility_changed: proc(data: rawptr, visible: bool),
+}
+
+// POPOVER_SIZE is the popover's size in points.
+POPOVER_SIZE :: NS.Size{360, 480}
+// MENU_BAR_GAP is the space between the menu bar and the popover, in points.
+MENU_BAR_GAP :: 4
+// SCREEN_MARGIN keeps the popover off the screen edge, in points.
+SCREEN_MARGIN :: 8
+CORNER_RADIUS :: 10
+TRAY_SYMBOL :: "square.grid.2x2"
+
+@(private = "file")
+KEY_ESCAPE :: 53
+
+@(private = "file")
+msg_send :: intrinsics.objc_send
+
+@(private = "file")
+State :: struct {
+	ctx:             runtime.Context,
+	events:          Events,
+	button:          ^NS.Object,
+	panel:           ^NS.Window,
+	monitor:         ^NS.Object,
+	monitor_handler: ^NSF.Block,
+	visible:         bool,
+}
+
+@(private = "file")
+state: State
+
+@(objc_class = "NSStatusBar")
+@(private = "file")
+Status_Bar :: struct {
+	using _: NS.Object,
+}
+
+@(objc_class = "NSImage")
+@(private = "file")
+Image :: struct {
+	using _: NS.Object,
+}
+
+@(objc_class = "NSVisualEffectView")
+@(private = "file")
+Visual_Effect_View :: struct {
+	using _: NS.View,
+}
+
+@(objc_class = "NSEvent")
+@(private = "file")
+Event :: struct {
+	using _: NS.Object,
+}
+
+@(objc_class = "NSColor")
+@(private = "file")
+Color :: struct {
+	using _: NS.Object,
+}
+
+// NSStatusItem, NSWindow, NSVisualEffectView, and NSEvent constants, from the AppKit headers.
+@(private = "file")
+SQUARE_STATUS_ITEM_LENGTH :: NS.Float(-2)
+@(private = "file")
+STYLE_BORDERLESS_NONACTIVATING :: NS.UInteger(1 << 7)
+@(private = "file")
+BACKING_BUFFERED :: NS.UInteger(2)
+@(private = "file")
+POP_UP_MENU_WINDOW_LEVEL :: NS.Integer(101)
+// Move to the active space, stay out of window cycling and Exposé, and show over full-screen apps.
+@(private = "file")
+COLLECTION_BEHAVIOR :: NS.UInteger(1 << 1 | 1 << 3 | 1 << 6 | 1 << 8)
+@(private = "file")
+MATERIAL_POPOVER :: NS.Integer(6)
+@(private = "file")
+BLENDING_BEHIND_WINDOW :: NS.Integer(0)
+@(private = "file")
+EFFECT_STATE_ACTIVE :: NS.Integer(1)
+@(private = "file")
+MASK_LEFT_MOUSE_DOWN :: NS.UInteger(1 << 1)
+@(private = "file")
+MASK_MOUSE_DOWN :: NS.UInteger(1 << 1 | 1 << 3 | 1 << 25)
+
+// run puts the tray icon in the menu bar and sleeps on the main run loop for the rest of the process.
+// It must be called on the main thread.
+run :: proc(events: Events) -> ! {
+	state.ctx = context
+	state.events = events
+
+	app := NS.Application.sharedApplication()
+	app->setActivationPolicy(.Accessory)
+
+	target := msg_send(^NS.Object, (^NS.Object)(ObjC.class_createInstance(target_class(), 0)), "init")
+
+	item := msg_send(^NS.Object, msg_send(^NS.Object, Status_Bar, "systemStatusBar"), "statusItemWithLength:", SQUARE_STATUS_ITEM_LENGTH)
+	msg_send(^NS.Object, item, "retain")
+	state.button = msg_send(^NS.Object, item, "button")
+	image := msg_send(^NS.Object, Image, "imageWithSystemSymbolName:accessibilityDescription:", NS.AT(TRAY_SYMBOL), NS.AT("daddy-menu"))
+	// A template image is drawn by the menu bar in its own color, crisp in light and dark.
+	msg_send(nil, image, "setTemplate:", NS.BOOL(true))
+	msg_send(nil, state.button, "setImage:", image)
+	msg_send(nil, state.button, "setTarget:", target)
+	msg_send(nil, state.button, "setAction:", ObjC.sel_registerName("trayClicked:"))
+	msg_send(NS.Integer, state.button, "sendActionOn:", MASK_LEFT_MOUSE_DOWN)
+
+	state.panel = make_panel()
+	state.monitor_handler = NSF.Block_createGlobalWithParam(nil, proc "c" (_: rawptr, event: ^Event) {
+		context = state.ctx
+		if !tray_mouse_down(event) {
+			hide()
+		}
+	})
+
+	app->run()
+	unreachable()
+}
+
+// show opens the popover under the tray icon and reports it visible. It must be called on the main thread.
+show :: proc() {
+	if state.visible {
+		return
+	}
+	msg_send(nil, state.panel, "setFrame:display:", popover_frame(), NS.BOOL(false))
+	msg_send(nil, state.panel, "makeKeyAndOrderFront:", rawptr(nil))
+	msg_send(nil, state.button, "highlight:", NS.BOOL(true))
+	// Clicks in other apps reach this process only while the popover is open, so a closed popover costs nothing.
+	state.monitor = msg_send(^NS.Object, Event, "addGlobalMonitorForEventsMatchingMask:handler:", MASK_MOUSE_DOWN, state.monitor_handler)
+	msg_send(^NS.Object, state.monitor, "retain")
+	state.visible = true
+	state.events.visibility_changed(state.events.data, true)
+}
+
+// hide closes the popover and reports it hidden. It must be called on the main thread.
+hide :: proc() {
+	if !state.visible {
+		return
+	}
+	state.visible = false
+	msg_send(nil, state.panel, "orderOut:", rawptr(nil))
+	msg_send(nil, state.button, "highlight:", NS.BOOL(false))
+	msg_send(nil, Event, "removeMonitor:", state.monitor)
+	msg_send(nil, state.monitor, "release")
+	state.monitor = nil
+	state.events.visibility_changed(state.events.data, false)
+}
+
+// window_size returns content dimensions in points and backing pixels per point, including while hidden.
+// Call on the main thread after run has initialized the window.
+window_size :: proc() -> (width, height, scale: f64) {
+	view := msg_send(^NS.View, state.panel, "contentView")
+	bounds := msg_send(NS.Rect, view, "bounds")
+	return f64(bounds.size.width), f64(bounds.size.height), f64(msg_send(NS.Float, state.panel, "backingScaleFactor"))
+}
+
+// request_frame invalidates the visible content for an on-demand AppKit draw; hidden requests do nothing.
+// Call on the main thread after run has initialized the window. No timer or continuous display link is started.
+request_frame :: proc() {
+	if !state.visible {
+		return
+	}
+	view := msg_send(^NS.View, state.panel, "contentView")
+	msg_send(nil, view, "setNeedsDisplay:", NS.BOOL(true))
+}
+
+// popover_frame centers the popover under the tray icon and keeps it on the icon's screen.
+@(private = "file")
+popover_frame :: proc() -> NS.Rect {
+	icon_window := msg_send(^NS.Object, state.button, "window")
+	icon := msg_send(NS.Rect, icon_window, "frame")
+	screen := msg_send(NS.Rect, msg_send(^NS.Object, icon_window, "screen"), "visibleFrame")
+	x := icon.origin.x + icon.size.width / 2 - POPOVER_SIZE.width / 2
+	x = clamp(x, screen.origin.x + SCREEN_MARGIN, screen.origin.x + screen.size.width - SCREEN_MARGIN - POPOVER_SIZE.width)
+	y := icon.origin.y - MENU_BAR_GAP - POPOVER_SIZE.height
+	return NS.Rect{origin = {x, y}, size = POPOVER_SIZE}
+}
+
+@(private = "file")
+make_panel :: proc() -> ^NS.Window {
+	frame := NS.Rect{size = POPOVER_SIZE}
+	panel := msg_send(
+		^NS.Window,
+		(^NS.Window)(ObjC.class_createInstance(panel_class(), 0)),
+		"initWithContentRect:styleMask:backing:defer:",
+		frame,
+		STYLE_BORDERLESS_NONACTIVATING,
+		BACKING_BUFFERED,
+		NS.BOOL(false),
+	)
+	msg_send(nil, panel, "setReleasedWhenClosed:", NS.BOOL(false))
+	// Only show and hide change visibility, so the reported state is always the real one.
+	msg_send(nil, panel, "setHidesOnDeactivate:", NS.BOOL(false))
+	msg_send(nil, panel, "setLevel:", POP_UP_MENU_WINDOW_LEVEL)
+	msg_send(nil, panel, "setCollectionBehavior:", COLLECTION_BEHAVIOR)
+	msg_send(nil, panel, "setOpaque:", NS.BOOL(false))
+	msg_send(nil, panel, "setBackgroundColor:", msg_send(^Color, Color, "clearColor"))
+	msg_send(nil, panel, "setHasShadow:", NS.BOOL(true))
+
+	background := msg_send(^NS.View, msg_send(^NS.Object, Visual_Effect_View, "alloc"), "initWithFrame:", frame)
+	msg_send(nil, background, "setMaterial:", MATERIAL_POPOVER)
+	msg_send(nil, background, "setBlendingMode:", BLENDING_BEHIND_WINDOW)
+	msg_send(nil, background, "setState:", EFFECT_STATE_ACTIVE)
+	msg_send(nil, background, "setWantsLayer:", NS.BOOL(true))
+	layer := msg_send(^NS.Object, background, "layer")
+	msg_send(nil, layer, "setCornerRadius:", NS.Float(CORNER_RADIUS))
+	msg_send(nil, layer, "setMasksToBounds:", NS.BOOL(true))
+	msg_send(nil, panel, "setContentView:", background)
+	return panel
+}
+
+// target_class is the tray button's target.
+@(private = "file")
+target_class :: proc() -> ObjC.Class {
+	cls := ObjC.objc_allocateClassPair(ObjC.objc_lookUpClass("NSObject"), "DMPlatformTarget", 0)
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("trayClicked:"), auto_cast tray_clicked, "v@:@")
+	ObjC.objc_registerClassPair(cls)
+	return cls
+}
+
+// panel_class is a borderless panel that can take key status, so Escape reaches it.
+@(private = "file")
+panel_class :: proc() -> ObjC.Class {
+	cls := ObjC.objc_allocateClassPair(ObjC.objc_lookUpClass("NSPanel"), "DMPlatformPanel", 0)
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("canBecomeKeyWindow"), auto_cast can_become_key_window, "B@:")
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("keyDown:"), auto_cast key_down, "v@:@")
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("cancelOperation:"), auto_cast cancel_operation, "v@:@")
+	ObjC.objc_registerClassPair(cls)
+	return cls
+}
+
+@(private = "file")
+tray_clicked :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
+	context = state.ctx
+	state.events.tray_clicked(state.events.data)
+}
+
+@(private = "file")
+tray_mouse_down :: proc(event: ^Event) -> bool {
+	if msg_send(NS.UInteger, event, "type") != 1 {
+		return false
+	}
+	icon_window := msg_send(^NS.Object, state.button, "window")
+	icon_bounds := msg_send(NS.Rect, state.button, "bounds")
+	icon_in_window := msg_send(NS.Rect, state.button, "convertRect:toView:", icon_bounds, rawptr(nil))
+	icon := msg_send(NS.Rect, icon_window, "convertRectToScreen:", icon_in_window)
+	mouse := msg_send(NS.Point, event, "locationInWindow")
+	if event_window := msg_send(^NS.Object, event, "window"); event_window != nil {
+		mouse = msg_send(NS.Point, event_window, "convertPointToScreen:", mouse)
+	}
+	return mouse.x >= icon.origin.x && mouse.x < icon.origin.x + icon.size.width &&
+	       mouse.y >= icon.origin.y && mouse.y < icon.origin.y + icon.size.height
+}
+
+@(private = "file")
+can_become_key_window :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> NS.BOOL {
+	return true
+}
+
+// key_down handles Escape. The popover has no other keyboard input yet.
+@(private = "file")
+key_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
+	context = state.ctx
+	if msg_send(u16, event, "keyCode") == KEY_ESCAPE {
+		hide()
+	}
+}
+
+@(private = "file")
+cancel_operation :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
+	context = state.ctx
+	hide()
+}

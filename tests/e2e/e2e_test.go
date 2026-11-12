@@ -2,8 +2,10 @@ package e2e_test
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +32,7 @@ var (
 	buildErr  error
 )
 
-// binaries builds the real shell and core once for the whole run.
+// binaries assembles the dev app bundle once for the whole run and returns the directory holding its shell and core.
 // A missing toolchain fails the test.
 func binaries(t *testing.T) string {
 	t.Helper()
@@ -39,25 +41,15 @@ func binaries(t *testing.T) string {
 		if buildErr != nil {
 			return
 		}
-		binDir := filepath.Join(buildDir, "DaddyMenu.app", "Contents", "MacOS")
-		if buildErr = os.MkdirAll(binDir, 0o755); buildErr != nil {
-			return
-		}
-		goBuild := exec.Command("go", "build", "-o", filepath.Join(binDir, "core"), "./cmd/core")
-		goBuild.Dir = filepath.Join("..", "..", "core")
-		if out, err := goBuild.CombinedOutput(); err != nil {
-			buildErr = fmt.Errorf("build core: %w\n%s", err, out)
-			return
-		}
-		odinBuild := exec.Command("odin", "build", filepath.Join("..", "..", "shell"), "-out:"+filepath.Join(binDir, "shell"))
-		if out, err := odinBuild.CombinedOutput(); err != nil {
-			buildErr = fmt.Errorf("build shell: %w\n%s", err, out)
+		bundle := exec.Command("make", "-C", filepath.Join("..", ".."), "bundle", "BUNDLE="+filepath.Join(buildDir, "DaddyMenuDev.app"))
+		if out, err := bundle.CombinedOutput(); err != nil {
+			buildErr = fmt.Errorf("make bundle: %w\n%s", err, out)
 		}
 	})
 	if buildErr != nil {
 		t.Fatal(buildErr)
 	}
-	return filepath.Join(buildDir, "DaddyMenu.app", "Contents", "MacOS")
+	return filepath.Join(buildDir, "DaddyMenuDev.app", "Contents", "MacOS")
 }
 
 func TestMain(m *testing.M) {
@@ -198,6 +190,24 @@ func TestCoreExitsWhenTheClientCloses(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("socket left behind: %v", err)
+	}
+}
+
+func TestCoreLogsEachVisibilityChange(t *testing.T) {
+	_, l, path := startCore(t)
+	client, err := wireclient.Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Handshake(wireclient.Current()); err != nil {
+		t.Fatal(err)
+	}
+	for _, visible := range []bool{true, false} {
+		if err := client.Send(wire.Visibility{Visible: visible}); err != nil {
+			t.Fatal(err)
+		}
+		l.waitFor(fmt.Sprintf(`^core: popover visible=%t$`, visible))
 	}
 }
 
@@ -464,6 +474,180 @@ func assertSeeded(t *testing.T, ws string, set seed.Set) {
 		if string(got) != string(want) {
 			t.Fatalf("%s differs from the managed copy", path)
 		}
+	}
+}
+
+// driver is a dev bundle's shell run with its test driver, which stands in for the tray and the window server.
+type driver struct {
+	t       *testing.T
+	stdin   io.WriteCloser
+	replies *bufio.Scanner
+}
+
+func startDriver(t *testing.T) (*exec.Cmd, *logs, *driver) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(binaries(t), "shell"), "--test-driver")
+	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, closeWrite := capture(t, cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	closeWrite()
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	return cmd, l, &driver{t: t, stdin: stdin, replies: bufio.NewScanner(stdout)}
+}
+
+// do sends one command and returns its reply.
+func (d *driver) do(command string) string {
+	d.t.Helper()
+	if _, err := io.WriteString(d.stdin, command+"\n"); err != nil {
+		d.t.Fatal(err)
+	}
+	reply := make(chan string, 1)
+	go func() {
+		if d.replies.Scan() {
+			reply <- d.replies.Text()
+		}
+		close(reply)
+	}()
+	select {
+	case line, ok := <-reply:
+		if !ok {
+			d.t.Fatalf("no reply to %q: %v", command, d.replies.Err())
+		}
+		return line
+	case <-time.After(hangGuard):
+		d.t.Fatalf("no reply to %q", command)
+	}
+	return ""
+}
+
+func TestTheBundleTellsTheCoreEachTimeThePopoverOpensAndCloses(t *testing.T) {
+	_, l, d := startDriver(t)
+	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
+	l.waitFor(`^core: popover visible=false$`)
+	for _, step := range []struct {
+		command string
+		visible bool
+	}{{"open-popover", true}, {"close-popover", false}, {"open-popover", true}, {"close-popover", false}} {
+		if reply := d.do(step.command); reply != "ok" {
+			t.Fatalf("%s: reply %q", step.command, reply)
+		}
+		l.waitFor(fmt.Sprintf(`^core: popover visible=%t$`, step.visible))
+	}
+}
+
+func TestTheBundleSendsNothingWhenThePopoverIsAlreadyInPlace(t *testing.T) {
+	_, l, d := startDriver(t)
+	l.waitFor(`^core: popover visible=false$`)
+	for _, command := range []string{"close-popover", "open-popover", "open-popover", "close-popover"} {
+		if reply := d.do(command); reply != "ok" {
+			t.Fatalf("%s: reply %q", command, reply)
+		}
+	}
+	l.waitFor(`^core: popover visible=false$`)
+	d.stdin.Close()
+	l.waitEnd(hangGuard)
+	var changes []string
+	for _, line := range l.seen {
+		if strings.HasPrefix(line, "core: popover visible=") {
+			changes = append(changes, line)
+		}
+	}
+	want := []string{"core: popover visible=false", "core: popover visible=true", "core: popover visible=false"}
+	if strings.Join(changes, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("visibility messages %q, want %q", changes, want)
+	}
+}
+
+func TestTheTestDriverRejectsAnUnknownCommand(t *testing.T) {
+	_, l, d := startDriver(t)
+	l.waitFor(`shell: connected to core`)
+	if reply := d.do("explode"); reply != `error: unknown command "explode"` {
+		t.Fatalf("reply %q", reply)
+	}
+	if reply := d.do("open-popover"); reply != "ok" {
+		t.Fatalf("reply %q after an unknown command", reply)
+	}
+}
+
+func TestTheTestDriverEndsTheShellAndTheCoreWhenStdinCloses(t *testing.T) {
+	cmd, l, d := startDriver(t)
+	l.waitFor(`shell: connected to core`)
+	d.stdin.Close()
+	l.waitEnd(hangGuard)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("shell exit: %v", err)
+	}
+	if !containsLine(l.seen, `core: shell gone, exiting`) {
+		t.Fatalf("core did not exit, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+}
+
+func TestTheReleaseShellHasNoTestDriver(t *testing.T) {
+	out := filepath.Join(shortTemp(t), "shell")
+	build := exec.Command("odin", "build", filepath.Join("..", "..", "shell"), "-out:"+out)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build shell: %v\n%s", err, output)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "open-popover") {
+		t.Fatal("a build without DM_TEST_DRIVER contains the test driver")
+	}
+}
+
+func TestPlatformWindowLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "odin", "run", "./testdata/platform", "-vet", "-strict-style", "-out:"+filepath.Join(t.TempDir(), "platform"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("platform lifecycle: %v\n%s", err, out)
+	}
+}
+
+// This test clicks the real menu bar and requires an unlocked desktop plus
+// Accessibility and event-posting access. Run with DM_NATIVE_UI_TEST=1.
+func TestNativeTrayClickClosesPopover(t *testing.T) {
+	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
+		t.Skip("set DM_NATIVE_UI_TEST=1 to drive real menu-bar clicks")
+	}
+	cmd, l := startShell(t, binaries(t))
+	l.waitFor(`^core: popover visible=false$`)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	drive := exec.CommandContext(ctx, "swift", "./testdata/tray-click.swift", strconv.Itoa(cmd.Process.Pid))
+	out, driveErr := drive.CombinedOutput()
+	cmd.Process.Kill()
+	l.waitEnd(hangGuard)
+	if driveErr != nil {
+		t.Fatalf("native tray clicks: %v\n%s\n%s", driveErr, out, strings.Join(l.seen, "\n"))
+	}
+	var changes []string
+	for _, line := range l.seen {
+		if strings.HasPrefix(line, "core: popover visible=") {
+			changes = append(changes, line)
+		}
+	}
+	want := []string{
+		"core: popover visible=false",
+		"core: popover visible=true", "core: popover visible=false", // Tray click.
+		"core: popover visible=true", "core: popover visible=false", // Queued tray click.
+		"core: popover visible=true", "core: popover visible=false", // Outside click.
+		"core: popover visible=true", "core: popover visible=false", // Escape.
+	}
+	if strings.Join(changes, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("visibility messages %q, want %q", changes, want)
 	}
 }
 

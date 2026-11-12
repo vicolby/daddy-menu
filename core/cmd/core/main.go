@@ -13,6 +13,7 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
+	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/core/wireserver"
 )
 
@@ -118,7 +119,12 @@ func serve(ctx context.Context, socket string, stderr io.Writer) error {
 	fmt.Fprintf(stderr, "core: negotiated protocol %s\n", srv.Version())
 
 	for msg := range srv.Messages() {
-		fmt.Fprintf(stderr, "core: ignoring unexpected %T\n", msg)
+		switch m := msg.(type) {
+		case wire.Visibility:
+			fmt.Fprintf(stderr, "core: popover visible=%t\n", m.Visible)
+		default:
+			fmt.Fprintf(stderr, "core: ignoring unexpected %T\n", msg)
+		}
 	}
 	if err := srv.Err(); err != nil {
 		return err

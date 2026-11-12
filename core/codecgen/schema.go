@@ -23,6 +23,8 @@ type Scalar int
 const (
 	U8 Scalar = iota
 	U16
+	// Bool is one byte, 0 or 1. Any other byte is a protocol error.
+	Bool
 )
 
 // Const is an integer constant the shell codec must see.
@@ -58,7 +60,7 @@ type Schema struct {
 	Messages      []Message
 }
 
-// Describe reads exported uint8 and uint16 fields in source order.
+// Describe reads exported uint8, uint16, and bool fields in source order.
 func Describe(values ...interface{ Kind() uint16 }) []Message {
 	out := make([]Message, 0, len(values))
 	for _, val := range values {
@@ -87,21 +89,26 @@ func scalarOf(t reflect.Type) Scalar {
 		return U8
 	case reflect.Uint16:
 		return U16
+	case reflect.Bool:
+		return Bool
 	default:
 		panic("codecgen: unsupported field type " + t.String())
 	}
 }
 
 func (s Scalar) size() int {
-	if s == U8 {
-		return 1
+	if s == U16 {
+		return 2
 	}
-	return 2
+	return 1
 }
 
 func (s Scalar) odin() string {
-	if s == U8 {
+	switch s {
+	case U8:
 		return "u8"
+	case Bool:
+		return "bool"
 	}
 	return "u16"
 }

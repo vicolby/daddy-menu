@@ -92,10 +92,14 @@ Seeding failures are logged with the affected path and do not stop launch.
 ## Build and load
 
 1. The core watches the workspace (FSEvents through the Go watcher), debounces, and maps changed files to the affected modules.
-2. It runs the pinned TinyGo, together with the Go toolchain TinyGo requires (see open questions), against the changed module with `-target=wasip1 -no-debug`, writing output content-addressed by a hash of the module's files, the SDK version, and the toolchain versions under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); an unchanged module is served from the cache without running TinyGo.
+2. The builder compiles the changed module with `-target=wasip1 -no-debug`, using the [v1 toolchain policy](docs/adr/0002-extensions-are-tinygo-wasm-modules.md). Output is content-addressed by a hash of the captured input paths, file contents and directory entries, the target package path, the SDK ABI version, the toolchain identity, and the build flags under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); a cache hit skips compilation.
 3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
 4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash and the old instance was not cut off (otherwise the new one starts with fresh state and says so), then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
 5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized build, instantiate, or deadline error to that widget's card; when there is no instance to keep serving, as at launch or for a newly added widget, the core sends a host-generated error card carrying that error as the widget's tree, and a pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
+
+The builder hashes and compiles the same captured inputs: the enclosing Go module, including manifests, shared packages and embedded assets, plus existing relative local replacement trees outside vendor mode. In automatic vendor mode, it uses the vendored tree without requiring external replacement directories. Manifests and vendor metadata stay byte-identical; `.git` entries and the builder's module cache are excluded. Symlinks in captured trees are rejected, and absolute local replacement targets are unsupported in v1; use relative paths. Unavailable relative replacements are left for the compiler to diagnose if needed. Go workspace mode and user Go configuration are disabled for builds so they cannot redirect compiler inputs.
+
+Cache entries are written to a temporary file and renamed atomically, so an interrupted write cannot publish a partial entry. The builder sanitizes its own errors before returning them: source diagnostics identify the original files, paths under the module source directory become relative, and the home directory becomes `~`; compiler file:line messages and their continuation lines survive removal of toolchain wrappers.
 
 Change sessions, Keep/Undo, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
 
@@ -204,7 +208,7 @@ An HTTP or process result over its output cap fails the host call with an explic
 - View modules have no privileged imports; their only route outward is `invoke`, answered with server-action results.
 - Server modules hold secrets in their own linear memory and the core; failure text crossing to the shell is sanitized by the core first.
 - Packaged runtime state lives under `~/.daddy-menu`: extensions, the SQLite store, module and compilation caches, preferences, logs, snapshots, and agent sessions.
-  None of it is written into the app bundle, which holds only the shell and the core, plus the pinned TinyGo toolchain (TinyGo with its LLVM-based compiler and its wasi-libc) and a Go toolchain if the open question below resolves to bundling them.
+  None of it is written into the app bundle, which holds only the shell and the core; build toolchain provisioning follows [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
 
 ## Repository layout
 
@@ -236,9 +240,8 @@ An HTTP or process result over its output cap fails the host call with an explic
 
 ## Open questions
 
-- **Bundling Go or requiring the user's Go.**
-  TinyGo cannot build without a Go toolchain, and each TinyGo release supports only a range of Go versions.
-  v1 requires the developer's pinned TinyGo, a supported Go, and wasm-opt on `PATH`, and reports a missing or unsupported one with the required versions ([ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md)); bundling is decided past v1.
+- **Bundling build toolchains after v1.**
+  The current provisioning policy is in [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
   Bundling a pinned Go makes the app self-contained and builds reproducible, at the cost of roughly doubling the toolchain's share of the bundle size.
   Requiring the user's Go keeps the bundle smaller, at the cost of an install requirement and of builds that depend on whichever Go version the user has installed.
 - **TinyGo coverage for real recipes.**

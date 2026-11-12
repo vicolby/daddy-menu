@@ -1,13 +1,16 @@
 module github.com/vicolby/daddy-menu/tests
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/vicolby/daddy-menu/core v0.0.0
 	github.com/vicolby/daddy-menu/sdk v0.0.0
 )
 
-require github.com/vicolby/daddy-menu/extensions v0.0.0 // indirect
+require (
+	github.com/vicolby/daddy-menu/extensions v0.0.0 // indirect
+	golang.org/x/mod v0.43.0 // indirect
+)
 
 replace (
 	github.com/vicolby/daddy-menu/core => ../core

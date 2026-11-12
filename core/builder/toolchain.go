@@ -34,6 +34,7 @@ const (
 // toolchainPaths identifies the toolchain binaries on disk, so a reinstall is noticed without rerunning them.
 type toolchainPaths struct {
 	tinygo, goCmd, wasmOpt stamp
+	pathEnv                string
 }
 
 type stamp struct {
@@ -49,6 +50,14 @@ type toolchain struct {
 }
 
 func locateToolchain() (toolchainPaths, error) {
+	entries := filepath.SplitList(os.Getenv("PATH"))
+	for i, entry := range entries {
+		absolute, err := filepath.Abs(entry)
+		if err != nil {
+			return toolchainPaths{}, err
+		}
+		entries[i] = absolute
+	}
 	tinygo, err := locate("tinygo", "TinyGo")
 	if err != nil {
 		return toolchainPaths{}, err
@@ -61,13 +70,17 @@ func locateToolchain() (toolchainPaths, error) {
 	if err != nil {
 		return toolchainPaths{}, err
 	}
-	return toolchainPaths{tinygo, goCmd, wasmOpt}, nil
+	return toolchainPaths{tinygo: tinygo, goCmd: goCmd, wasmOpt: wasmOpt, pathEnv: strings.Join(entries, string(os.PathListSeparator))}, nil
 }
 
 func locate(name, what string) (stamp, error) {
 	path, err := exec.LookPath(name)
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrDot) {
 		return stamp{}, toolchainError("%s was not found on PATH.", what)
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return stamp{}, toolchainError("%s at %s cannot be resolved: %v.", what, path, err)
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -154,7 +167,7 @@ func run(ctx context.Context, dir string, paths toolchainPaths, name string, arg
 func buildEnv(paths toolchainPaths) []string {
 	drop := map[string]bool{
 		"GOOS": true, "GOARCH": true, "GOFLAGS": true, "GOWORK": true, "GOTOOLCHAIN": true,
-		"GOROOT": true, "GOEXPERIMENT": true, "CGO_ENABLED": true, "TINYGOROOT": true, "WASMOPT": true,
+		"GOROOT": true, "GOEXPERIMENT": true, "CGO_ENABLED": true, "TINYGOROOT": true, "WASMOPT": true, "PATH": true,
 	}
 	var env []string
 	for _, kv := range os.Environ() {
@@ -162,7 +175,7 @@ func buildEnv(paths toolchainPaths) []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "GOTOOLCHAIN=local", "GOWORK=off", "WASMOPT="+paths.wasmOpt.path)
+	return append(env, "GOTOOLCHAIN=local", "GOWORK=off", "WASMOPT="+paths.wasmOpt.path, "PATH="+paths.pathEnv)
 }
 
 // limitedBuffer keeps the first max bytes written and discards the rest.

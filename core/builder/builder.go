@@ -11,17 +11,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
 // hashFormat changes whenever the hash inputs or their encoding change, so old cache entries stop matching.
-const hashFormat = "daddy-menu module inputs v1"
+const hashFormat = "daddy-menu module inputs v2"
 
 var wasmMagic = []byte{0x00, 'a', 's', 'm'}
 
@@ -55,6 +53,7 @@ func (e *Error) Error() string { return e.Message }
 // It is safe for concurrent use.
 type Builder struct {
 	cacheDir string
+	initErr  error
 
 	mu        sync.Mutex
 	toolchain *toolchain
@@ -63,7 +62,8 @@ type Builder struct {
 // New returns a builder whose cache lives in stateDir/cache/modules.
 // stateDir is the runtime state directory: ~/.daddy-menu packaged, a dev-local equivalent in source mode.
 func New(stateDir string) *Builder {
-	return &Builder{cacheDir: filepath.Join(stateDir, "cache", "modules")}
+	stateDir, err := filepath.Abs(stateDir)
+	return &Builder{cacheDir: filepath.Join(stateDir, "cache", "modules"), initErr: err}
 }
 
 // Build returns the Wasm module for the module source in dir, building it only when no module
@@ -85,6 +85,9 @@ func (b *Builder) Build(ctx context.Context, dir string) (Module, error) {
 }
 
 func (b *Builder) build(ctx context.Context, dir string) (Module, error) {
+	if b.initErr != nil {
+		return Module{}, b.initErr
+	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return Module{}, err
@@ -93,15 +96,6 @@ func (b *Builder) build(ctx context.Context, dir string) (Module, error) {
 	if err != nil {
 		return Module{}, err
 	}
-	hash, err := inputHash(dir, tc)
-	if err != nil {
-		return Module{}, err
-	}
-	path := filepath.Join(b.cacheDir, hash+".wasm")
-	if wasm, err := os.ReadFile(path); err == nil && bytes.HasPrefix(wasm, wasmMagic) {
-		return Module{Wasm: wasm, Hash: hash}, nil
-	}
-
 	if err := os.MkdirAll(b.cacheDir, 0o755); err != nil {
 		return Module{}, fmt.Errorf("create module cache: %w", err)
 	}
@@ -110,9 +104,25 @@ func (b *Builder) build(ctx context.Context, dir string) (Module, error) {
 		return Module{}, fmt.Errorf("create build directory: %w", err)
 	}
 	defer os.RemoveAll(work)
-	out := filepath.Join(work, "module.wasm")
-	if err := tc.compile(ctx, dir, out); err != nil {
+	inputs, err := snapshotInputs(ctx, dir, filepath.Join(work, "inputs"), b.cacheDir)
+	if err != nil {
 		return Module{}, err
+	}
+	hash, err := inputHash(inputs, tc)
+	if err != nil {
+		return Module{}, err
+	}
+	path := filepath.Join(b.cacheDir, hash+".wasm")
+	if wasm, err := os.ReadFile(path); err == nil && bytes.HasPrefix(wasm, wasmMagic) {
+		return Module{Wasm: wasm, Hash: hash}, nil
+	}
+	out := filepath.Join(work, "module.wasm")
+	if err := tc.compile(ctx, inputs.dir, out); err != nil {
+		var be *Error
+		if errors.As(err, &be) {
+			return Module{}, &Error{Kind: be.Kind, Message: inputs.originalPaths(be.Message)}
+		}
+		return Module{}, errors.New(inputs.originalPaths(err.Error()))
 	}
 	wasm, err := os.ReadFile(out)
 	if err != nil {
@@ -146,45 +156,7 @@ func (b *Builder) resolveToolchain(ctx context.Context) (*toolchain, error) {
 	return tc, nil
 }
 
-// inputHash hashes every file under dir, the SDK version, and the toolchain identity.
-func inputHash(dir string, tc *toolchain) (string, error) {
-	type file struct {
-		rel  string
-		path string
-	}
-	var files []file
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return fmt.Errorf("module source %s: symlinked directories are not supported", path)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("module source %s: not a regular file", path)
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		files = append(files, file{filepath.ToSlash(rel), path})
-		return nil
-	})
-	if err != nil {
-		return "", fmt.Errorf("read module source: %w", err)
-	}
-	if len(files) == 0 {
-		return "", fmt.Errorf("module source %s has no files", dir)
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
-
+func inputHash(inputs *inputSnapshot, tc *toolchain) (string, error) {
 	h := sha256.New()
 	field := func(b []byte) {
 		var n [8]byte
@@ -195,13 +167,30 @@ func inputHash(dir string, tc *toolchain) (string, error) {
 	field([]byte(hashFormat))
 	field(fmt.Appendf(nil, "sdk abi %d.%d", abi.ABIMajor, abi.ABIMinor))
 	field([]byte(tc.identity))
-	for _, f := range files {
-		content, err := os.ReadFile(f.path)
-		if err != nil {
-			return "", fmt.Errorf("read module source: %w", err)
+	field(inputs.manifest)
+	target, err := filepath.Rel(inputs.root, inputs.dir)
+	if err != nil {
+		return "", err
+	}
+	field([]byte(filepath.ToSlash(target)))
+	err = filepath.WalkDir(inputs.root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
 		}
-		field([]byte(f.rel))
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(inputs.root, path)
+		if err != nil {
+			return err
+		}
+		field([]byte(filepath.ToSlash(rel)))
 		field(content)
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("hash module inputs: %w", err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

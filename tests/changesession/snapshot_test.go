@@ -1,0 +1,473 @@
+package changesession_test
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"testing"
+
+	cs "github.com/vicolby/daddy-menu/core/changesession"
+	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
+)
+
+// workspaceFixture writes a workspace with two extensions, a layout, the SDK, instructions, and recipes.
+func workspaceFixture(t *testing.T, root string) {
+	t.Helper()
+	writableOnCleanup(t, root)
+	mkdir(t, root, "weather/view", 0o755)
+	write(t, root, "weather/view/main.go", "package main\n", 0o644)
+	mkdir(t, root, "weather/server", 0o750)
+	write(t, root, "weather/server/main.go", "package main // server\n", 0o600)
+	write(t, root, "weather/server/blob.bin", string([]byte{0, 1, 2, 0xff, 0xfe, 0}), 0o644)
+	write(t, root, "weather/run.sh", "#!/bin/sh\n", 0o755)
+	symlink(t, root, "weather/latest", "server/main.go")
+	symlink(t, root, "weather/dangling", "../nowhere")
+	mkdir(t, root, "clock/view", 0o755)
+	write(t, root, "clock/view/main.go", "package main // clock\n", 0o644)
+	mkdir(t, root, "layout", 0o755)
+	write(t, root, "layout/main.go", "package main // layout\n", 0o644)
+	mkdir(t, root, "sdk/view", 0o755)
+	write(t, root, "sdk/view/view.go", "package view\n", 0o444)
+	chmod(t, root, "sdk/view", 0o555)
+	write(t, root, "AGENTS.md", "# workspace\n", 0o644)
+	mkdir(t, root, "recipes", 0o755)
+	write(t, root, "recipes/quota.md", "# quota\n", 0o644)
+	mkdir(t, root, "empty", 0o700)
+}
+
+func begin(t *testing.T, workspace string) cs.Session {
+	t.Helper()
+	store := t.TempDir()
+	writableOnCleanup(t, store)
+	s, err := snapshot.Adapter{Store: filepath.Join(store, "snapshots")}.Begin(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func changes(t *testing.T, s cs.Session) []cs.Change {
+	t.Helper()
+	got, err := s.Changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestSnapshotNoChange(t *testing.T) {
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	s := begin(t, ws)
+	if got := changes(t, s); len(got) != 0 {
+		t.Fatalf("changes %v", got)
+	}
+}
+
+func TestSnapshotEmptyWorkspace(t *testing.T) {
+	ws := t.TempDir()
+	s := begin(t, ws)
+	if got := changes(t, s); len(got) != 0 {
+		t.Fatalf("changes %v", got)
+	}
+	write(t, ws, "AGENTS.md", "x", 0o644)
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(ws); err != nil || len(entries) != 0 {
+		t.Fatalf("entries %v, err %v", entries, err)
+	}
+}
+
+func TestSnapshotClassifiesChanges(t *testing.T) {
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	s := begin(t, ws)
+
+	mkdir(t, ws, "quota/view", 0o755)
+	write(t, ws, "quota/view/main.go", "package main // quota\n", 0o644)
+	write(t, ws, "weather/view/main.go", "package main // edited\n", 0o644)
+	removeAll(t, ws, "clock")
+	write(t, ws, "layout/main.go", "package main // new layout\n", 0o644)
+	write(t, ws, "recipes/quota.md", "# quota v2\n", 0o644)
+	write(t, ws, "AGENTS.md", "# workspace v2\n", 0o644)
+
+	want := []cs.Change{
+		{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindRemoved},
+		{Surface: cs.SurfaceExtension, Name: "quota", Kind: cs.KindCreated},
+		{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated},
+		{Surface: cs.SurfaceLayout, Name: "layout", Kind: cs.KindUpdated},
+		{Surface: cs.SurfaceInstructions, Name: "AGENTS.md", Kind: cs.KindUpdated},
+		{Surface: cs.SurfaceRecipes, Name: "recipes", Kind: cs.KindUpdated},
+	}
+	if got := changes(t, s); !slices.Equal(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+}
+
+func TestSnapshotDetectsEveryKindOfEdit(t *testing.T) {
+	edits := map[string]func(t *testing.T, ws string){
+		"same size contents": func(t *testing.T, ws string) { write(t, ws, "weather/view/main.go", "package mian\n", 0o644) },
+		"file mode":          func(t *testing.T, ws string) { chmod(t, ws, "weather/view/main.go", 0o755) },
+		"directory mode":     func(t *testing.T, ws string) { chmod(t, ws, "weather/server", 0o755) },
+		"symlink target": func(t *testing.T, ws string) {
+			removeAll(t, ws, "weather/latest")
+			symlink(t, ws, "weather/latest", "run.sh")
+		},
+		"symlink to file": func(t *testing.T, ws string) {
+			removeAll(t, ws, "weather/latest")
+			write(t, ws, "weather/latest", "package main // server\n", 0o644)
+		},
+		"empty directory added": func(t *testing.T, ws string) { mkdir(t, ws, "weather/assets", 0o755) },
+		"binary byte": func(t *testing.T, ws string) {
+			write(t, ws, "weather/server/blob.bin", string([]byte{0, 1, 2, 0xff, 0xfe, 1}), 0o644)
+		},
+	}
+	for name, edit := range edits {
+		t.Run(name, func(t *testing.T) {
+			ws := t.TempDir()
+			workspaceFixture(t, ws)
+			s := begin(t, ws)
+			edit(t, ws)
+			want := []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}}
+			if got := changes(t, s); !slices.Equal(got, want) {
+				t.Fatalf("got %v", got)
+			}
+		})
+	}
+}
+
+// turn makes every kind of edit a turn can make to the fixture workspace.
+func turn(t *testing.T, ws string) {
+	t.Helper()
+	mkdir(t, ws, "quota/view", 0o755)
+	write(t, ws, "quota/view/main.go", "package main // quota\n", 0o644)
+	write(t, ws, "weather/view/main.go", "package main // edited\n", 0o644)
+	write(t, ws, "weather/server/blob.bin", string([]byte{9, 9, 9}), 0o644)
+	chmod(t, ws, "weather/run.sh", 0o644)
+	chmod(t, ws, "weather/server", 0o700)
+	removeAll(t, ws, "weather/latest")
+	symlink(t, ws, "weather/latest", "run.sh")
+	removeAll(t, ws, "weather/dangling")
+	removeAll(t, ws, "clock")
+	write(t, ws, "clock", "now a file\n", 0o644)
+	removeAll(t, ws, "layout/main.go")
+	mkdir(t, ws, "layout/main.go", 0o755)
+	write(t, ws, "layout/main.go/inner.go", "package inner\n", 0o644)
+	removeAll(t, ws, "empty")
+	symlink(t, ws, "empty", "weather")
+	chmod(t, ws, "sdk/view", 0o755)
+	write(t, ws, "sdk/view/extra.go", "package view\n", 0o644)
+	chmod(t, ws, "sdk/view", 0o555)
+	removeAll(t, ws, "recipes")
+	mkdir(t, ws, "locked/deep", 0o755)
+	write(t, ws, "locked/deep/file", "x", 0o444)
+	chmod(t, ws, "locked/deep", 0o555)
+	chmod(t, ws, "locked", 0o500)
+	write(t, ws, "AGENTS.md", "", 0o600)
+}
+
+func TestSnapshotUndoRestoresWorkspace(t *testing.T) {
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	want := manifest(t, ws)
+	s := begin(t, ws)
+	turn(t, ws)
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, ws, want)
+	if got := changes2(s); !isRefusal(got, cs.ReasonCompleted) {
+		t.Fatalf("changes after undo: %v", got)
+	}
+}
+
+func TestSnapshotUndoRecreatesDeletedWorkspace(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "extensions")
+	mkdir(t, filepath.Dir(ws), "extensions", 0o750)
+	workspaceFixture(t, ws)
+	want := manifest(t, ws)
+	s := begin(t, ws)
+	makeWritable(t, ws)
+	removeAll(t, ws, "")
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, ws, want)
+}
+
+func TestSnapshotUndoKeepsSymlinkedWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "extensions")
+	mkdir(t, dir, "dotfiles/extensions", 0o755)
+	workspaceFixture(t, real)
+	ws := filepath.Join(dir, "workspace")
+	symlink(t, dir, "workspace", "dotfiles/extensions")
+	want := manifest(t, real)
+
+	s := begin(t, ws)
+	turn(t, ws)
+	if got := changes(t, s); len(got) == 0 {
+		t.Fatal("no changes through the symlink")
+	}
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("workspace is %v, want a symlink", info.Mode())
+	}
+	if target, err := os.Readlink(ws); err != nil || target != "dotfiles/extensions" {
+		t.Fatalf("target %q, err %v", target, err)
+	}
+	assertManifest(t, real, want)
+}
+
+func TestSnapshotLeavesUserGitAlone(t *testing.T) {
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	mkdir(t, ws, ".git/objects", 0o755)
+	write(t, ws, ".git/HEAD", "ref: refs/heads/main\n", 0o644)
+	write(t, ws, ".git/objects/ab", "object", 0o444)
+	write(t, ws, "clock/.git", "gitdir: ../.git/worktrees/clock\n", 0o644)
+	s := begin(t, ws)
+
+	// The user's own git work during the turn is not the turn's change.
+	write(t, ws, ".git/HEAD", "ref: refs/heads/other\n", 0o644)
+	write(t, ws, ".git/index", "index", 0o644)
+	if got := changes(t, s); len(got) != 0 {
+		t.Fatalf("changes %v", got)
+	}
+	gitBefore := manifest(t, filepath.Join(ws, ".git"))
+
+	// A .git the turn creates is the turn's change.
+	mkdir(t, ws, "weather/.git/refs", 0o755)
+	write(t, ws, "weather/.git/HEAD", "ref: refs/heads/main\n", 0o644)
+	mkdir(t, ws, "quota/.git", 0o755)
+	want := []cs.Change{
+		{Surface: cs.SurfaceExtension, Name: "quota", Kind: cs.KindCreated},
+		{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated},
+	}
+	if got := changes(t, s); !slices.Equal(got, want) {
+		t.Fatalf("got %v", got)
+	}
+
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, filepath.Join(ws, ".git"), gitBefore)
+	if got, err := os.ReadFile(filepath.Join(ws, "clock/.git")); err != nil || string(got) != "gitdir: ../.git/worktrees/clock\n" {
+		t.Fatalf("clock/.git %q, err %v", got, err)
+	}
+	for _, p := range []string{"weather/.git", "quota"} {
+		if _, err := os.Lstat(filepath.Join(ws, p)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s still exists: %v", p, err)
+		}
+	}
+}
+
+func TestSnapshotKeep(t *testing.T) {
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	store := filepath.Join(t.TempDir(), "snapshots")
+	s, err := snapshot.Adapter{Store: store}.Begin(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn(t, ws)
+	want := manifest(t, ws)
+	if err := s.Keep(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, ws, want)
+	if entries, err := os.ReadDir(store); err != nil || len(entries) != 0 {
+		t.Fatalf("store holds %v, err %v", entries, err)
+	}
+}
+
+func TestSnapshotRefusesAfterCompletion(t *testing.T) {
+	ops := map[string]func(cs.Session) error{
+		"keep": cs.Session.Keep,
+		"undo": cs.Session.Undo,
+	}
+	for first, complete := range ops {
+		for second, op := range ops {
+			t.Run(first+" then "+second, func(t *testing.T) {
+				ws := t.TempDir()
+				workspaceFixture(t, ws)
+				s := begin(t, ws)
+				write(t, ws, "weather/view/main.go", "edited", 0o644)
+				if err := complete(s); err != nil {
+					t.Fatal(err)
+				}
+				after := manifest(t, ws)
+				if err := op(s); !isRefusal(err, cs.ReasonCompleted) {
+					t.Fatalf("err %v", err)
+				}
+				if err := changes2(s); !isRefusal(err, cs.ReasonCompleted) {
+					t.Fatalf("changes err %v", err)
+				}
+				assertManifest(t, ws, after)
+			})
+		}
+	}
+}
+
+func TestSnapshotBeginRefusals(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "file", "x", 0o644)
+	mkdir(t, dir, "ws", 0o755)
+	mkdir(t, dir, "fifo", 0o755)
+	mkdir(t, dir, "fifo/ext", 0o755)
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo/ext/pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, workspace, store string
+		reason                 cs.Reason
+	}{
+		{name: "missing", workspace: filepath.Join(dir, "missing"), store: filepath.Join(dir, "s1"), reason: cs.ReasonWorkspaceUnusable},
+		{name: "not a directory", workspace: filepath.Join(dir, "file"), store: filepath.Join(dir, "s2"), reason: cs.ReasonWorkspaceUnusable},
+		{name: "store inside workspace", workspace: filepath.Join(dir, "ws"), store: filepath.Join(dir, "ws", ".snapshots"), reason: cs.ReasonWorkspaceUnusable},
+		{name: "workspace inside store", workspace: filepath.Join(dir, "ws"), store: dir, reason: cs.ReasonWorkspaceUnusable},
+		{name: "unsupported entry", workspace: filepath.Join(dir, "fifo"), store: filepath.Join(dir, "s3"), reason: cs.ReasonUnsupportedEntry},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := snapshot.Adapter{Store: tt.store}.Begin(tt.workspace)
+			if !isRefusal(err, tt.reason) {
+				t.Fatalf("session %v, err %v", s, err)
+			}
+		})
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, "s3")); err != nil || len(entries) != 0 {
+		t.Fatalf("refused begin left %v, err %v", entries, err)
+	}
+}
+
+func changes2(s cs.Session) error {
+	_, err := s.Changes()
+	return err
+}
+
+func isRefusal(err error, reason cs.Reason) bool {
+	var refused *cs.RefusedError
+	return errors.As(err, &refused) && refused.Reason == reason
+}
+
+// manifest describes every entry under root, including .git, by type, mode, and contents or link target.
+func manifest(t *testing.T, root string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			m[rel] = "symlink " + target
+		case d.IsDir():
+			m[rel] = fmt.Sprintf("dir %v", info.Mode())
+		default:
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			m[rel] = fmt.Sprintf("file %v %x", info.Mode(), sha256.Sum256(data))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func assertManifest(t *testing.T, root string, want map[string]string) {
+	t.Helper()
+	got := manifest(t, root)
+	for _, p := range slices.Sorted(maps.Keys(want)) {
+		if got[p] != want[p] {
+			t.Errorf("%s: got %q, want %q", p, got[p], want[p])
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(got)) {
+		if _, ok := want[p]; !ok {
+			t.Errorf("%s: unexpected %q", p, got[p])
+		}
+	}
+}
+
+// writableOnCleanup opens up read-only directories under root before t.TempDir removes it.
+func writableOnCleanup(t *testing.T, root string) {
+	t.Helper()
+	t.Cleanup(func() { makeWritable(t, root) })
+}
+
+func makeWritable(t *testing.T, root string) {
+	t.Helper()
+	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			os.Chmod(path, 0o755)
+		}
+		return nil
+	})
+}
+
+func mkdir(t *testing.T, root, rel string, mode fs.FileMode) {
+	t.Helper()
+	p := filepath.Join(root, rel)
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, root, rel, mode)
+}
+
+func write(t *testing.T, root, rel, data string, mode fs.FileMode) {
+	t.Helper()
+	p := filepath.Join(root, rel)
+	os.Remove(p)
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, root, rel, mode)
+}
+
+func chmod(t *testing.T, root, rel string, mode fs.FileMode) {
+	t.Helper()
+	if err := os.Chmod(filepath.Join(root, rel), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func symlink(t *testing.T, root, rel, target string) {
+	t.Helper()
+	if err := os.Symlink(target, filepath.Join(root, rel)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeAll(t *testing.T, root, rel string) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(root, rel)); err != nil {
+		t.Fatal(err)
+	}
+}

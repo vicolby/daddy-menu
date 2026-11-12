@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/vicolby/daddy-menu/core/builder"
@@ -71,23 +70,39 @@ func TestVendoredBuildIgnoresExternalReplacements(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = b.Build(context.Background(), src)
-	buildError(t, err, builder.Failed)
-	if builds(t, log) != 2 {
-		t.Fatal("a missing active replacement reached the compiler")
+	buildError(t, err, builder.CompileFailed)
+	if builds(t, log) != 3 {
+		t.Fatal("the compiler did not report the missing active replacement")
 	}
 }
 
 func TestVendorDirectoryBeforeGo114DoesNotHideReplacements(t *testing.T) {
-	_, log := fakeToolchain(t, fake{})
-	src, root, _ := moduleWorkspace(t, true, false)
-	writeFile(t, filepath.Join(root, "go.mod"), "module fixture\ngo 1.13\nreplace example.com/sdk => ../missing\n", 0o644)
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, log := fakeToolchain(t, fake{build: `sdk=$(go list -f '{{.Dir}}' example.com/sdk) || exit 1
+printf '\000asm' > "$out"
+/bin/cat "$sdk/value.go" >> "$out"`})
+	writeFile(t, filepath.Join(bin, "go"), fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", realGo), 0o755)
+	src, root, sdk := moduleWorkspace(t, true, false)
+	writeFile(t, filepath.Join(root, "go.mod"), "module fixture\ngo 1.13\nrequire example.com/sdk v0.0.0\nreplace example.com/sdk => ../sdk\n", 0o644)
+	writeFile(t, filepath.Join(sdk, "go.mod"), "module example.com/sdk\ngo 1.13\n", 0o644)
 	if err := os.Mkdir(filepath.Join(root, "vendor"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := builder.New(t.TempDir()).Build(context.Background(), src)
-	be := buildError(t, err, builder.Failed)
-	if !strings.Contains(be.Message, "missing") || builds(t, log) != 0 {
-		t.Fatalf("inactive vendor directory hid a required replacement: %v", err)
+	b := builder.New(t.TempDir())
+	first, err := b.Build(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(sdk, "value.go"), "package sdk\nconst Value = 2\n", 0o644)
+	edited, err := b.Build(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Hash == edited.Hash || bytes.Equal(first.Wasm, edited.Wasm) || builds(t, log) != 2 {
+		t.Fatal("inactive vendor directory hid a required replacement")
 	}
 }
 

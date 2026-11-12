@@ -187,13 +187,18 @@ exit 1`})
 	assertNoHome(t, be.Message)
 }
 
-func TestBuildRejectsUnavailableReplacement(t *testing.T) {
-	_, log := fakeToolchain(t, fake{})
+func TestBuildReportsUnavailableRequiredReplacement(t *testing.T) {
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, log := fakeToolchain(t, fake{build: "go list -deps . >/dev/null || exit 1\n" + fakeBuildOK})
+	writeFile(t, filepath.Join(bin, "go"), fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", realGo), 0o755)
 	src, root, _ := moduleWorkspace(t, true, false)
-	writeFile(t, filepath.Join(root, "go.mod"), "module fixture\ngo 1.25\nreplace example.com/sdk => ../missing\n", 0o644)
-	_, err := builder.New(t.TempDir()).Build(context.Background(), src)
-	be := buildError(t, err, builder.Failed)
-	if !strings.Contains(be.Message, "missing") || builds(t, log) != 0 {
+	writeFile(t, filepath.Join(root, "go.mod"), "module fixture\ngo 1.25\nrequire example.com/sdk v0.0.0\nreplace example.com/sdk => ../missing\n", 0o644)
+	_, err = builder.New(t.TempDir()).Build(context.Background(), src)
+	be := buildError(t, err, builder.CompileFailed)
+	if !strings.Contains(be.Message, "missing") || builds(t, log) != 1 {
 		t.Fatalf("missing replacement: %v, builds %d", err, builds(t, log))
 	}
 }

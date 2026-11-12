@@ -114,18 +114,16 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnaps
 			continue
 		}
 		source := filepath.Join(moduleDir, replacement.New.Path)
-		resolved, err := filepath.EvalSymlinks(source)
-		if err != nil {
-			return nil, fmt.Errorf("read local replacement %s: %w", replacement.Old.Path, err)
-		}
-		if resolved != source {
-			rel, err := filepath.Rel(dir, source)
-			if err != nil {
-				return nil, err
+		if resolved, err := filepath.EvalSymlinks(source); err == nil {
+			if resolved != source {
+				rel, err := filepath.Rel(dir, source)
+				if err != nil {
+					return nil, err
+				}
+				return nil, fmt.Errorf("module source %s: symlinks are not supported", rel)
 			}
-			return nil, fmt.Errorf("module source %s: symlinks are not supported", rel)
+			sources = append(sources, source)
 		}
-		sources = append(sources, source)
 		for {
 			rel, err := filepath.Rel(ancestor, source)
 			if err != nil {

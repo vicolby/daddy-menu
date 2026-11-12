@@ -616,6 +616,40 @@ func TestPlatformWindowLifecycle(t *testing.T) {
 	}
 }
 
+// This test clicks the real menu bar and requires an unlocked desktop plus
+// Accessibility and event-posting access. Run with DM_NATIVE_UI_TEST=1.
+func TestNativeTrayClickClosesPopover(t *testing.T) {
+	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
+		t.Skip("set DM_NATIVE_UI_TEST=1 to drive real menu-bar clicks")
+	}
+	cmd, l := startShell(t, binaries(t))
+	l.waitFor(`^core: popover visible=false$`)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	drive := exec.CommandContext(ctx, "swift", "./testdata/tray-click.swift", strconv.Itoa(cmd.Process.Pid))
+	out, driveErr := drive.CombinedOutput()
+	cmd.Process.Kill()
+	l.waitEnd(hangGuard)
+	if driveErr != nil {
+		t.Fatalf("native tray clicks: %v\n%s\n%s", driveErr, out, strings.Join(l.seen, "\n"))
+	}
+	var changes []string
+	for _, line := range l.seen {
+		if strings.HasPrefix(line, "core: popover visible=") {
+			changes = append(changes, line)
+		}
+	}
+	want := []string{
+		"core: popover visible=false",
+		"core: popover visible=true", "core: popover visible=false", // Tray click.
+		"core: popover visible=true", "core: popover visible=false", // Outside click.
+		"core: popover visible=true", "core: popover visible=false", // Escape.
+	}
+	if strings.Join(changes, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("visibility messages %q, want %q", changes, want)
+	}
+}
+
 func containsLine(lines []string, pattern string) bool {
 	re := regexp.MustCompile(pattern)
 	for _, line := range lines {

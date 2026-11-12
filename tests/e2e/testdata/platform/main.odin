@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:mem"
 import "core:os"
 import NSF "core:sys/darwin/Foundation"
+import ObjC "core:sys/darwin/ObjectiveC"
 import NS "vendor:darwin/AppKit"
 import "../../../../shell/platform"
 
@@ -18,6 +19,18 @@ Notification_Center :: struct {
 saved_context: runtime.Context
 tracking: mem.Tracking_Allocator
 shown, hidden: int
+frame_requests: int
+original_set_needs_display: proc "c" (ObjC.id, ObjC.SEL, NS.BOOL)
+
+// Observe explicit invalidation requests. AppKit can keep a hidden view dirty even
+// after setNeedsDisplay(false), so needsDisplay is not a hidden-frame counter.
+set_needs_display :: proc "c" (view: ObjC.id, selector: ObjC.SEL, dirty: NS.BOOL) {
+	context = saved_context
+	if dirty {
+		frame_requests += 1
+	}
+	original_set_needs_display(view, selector, dirty)
+}
 
 main :: proc() {
 	mem.tracking_allocator_init(&tracking, context.allocator)
@@ -51,13 +64,22 @@ exercise_window :: proc() {
 	panel := msg_send(^NS.Object, app, "keyWindow")
 	assert(panel != nil)
 	view := msg_send(^NS.Object, panel, "contentView")
+	view_class := ObjC.object_getClass(auto_cast view)
+	selector := ObjC.sel_registerName("setNeedsDisplay:")
+	original_set_needs_display = auto_cast ObjC.class_getMethodImplementation(view_class, selector)
+	observed_class := ObjC.objc_allocateClassPair(view_class, "DMObservedBackground", 0)
+	assert(ObjC.class_addMethod(observed_class, selector, auto_cast set_needs_display, "v@:B"))
+	ObjC.objc_registerClassPair(observed_class)
+	ObjC.object_setClass(auto_cast view, observed_class)
 	width, height, scale := platform.window_size()
 	bounds := msg_send(NS.Rect, view, "bounds")
 	assert(width == f64(bounds.size.width) && height == f64(bounds.size.height))
 	assert(width == 360 && height == 480)
 	assert(scale == f64(msg_send(NS.Float, panel, "backingScaleFactor")) && scale > 0)
 	msg_send(nil, view, "setNeedsDisplay:", NS.BOOL(false))
+	before_visible_request := frame_requests
 	platform.request_frame()
+	assert(frame_requests == before_visible_request + 1)
 	assert(bool(msg_send(NS.BOOL, view, "needsDisplay")))
 	platform.show()
 	assert(shown == 1)
@@ -69,8 +91,9 @@ exercise_window :: proc() {
 	platform.hide()
 	assert(hidden == 1)
 	msg_send(nil, view, "setNeedsDisplay:", NS.BOOL(false))
+	before_hidden_request := frame_requests
 	platform.request_frame()
-	assert(!bool(msg_send(NS.BOOL, view, "needsDisplay")))
+	assert(frame_requests == before_hidden_request)
 	allocations := tracking.total_allocation_count
 	for _ in 0 ..< 20 {
 		platform.show()

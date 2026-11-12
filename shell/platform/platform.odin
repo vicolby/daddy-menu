@@ -124,7 +124,9 @@ run :: proc(events: Events) -> ! {
 	state.panel = make_panel(target)
 	state.monitor_handler = NSF.Block_createGlobalWithParam(nil, proc "c" (_: rawptr, _: ^Event) {
 		context = state.ctx
-		hide()
+		if !tray_mouse_down() {
+			hide()
+		}
 	})
 
 	app->run()
@@ -247,11 +249,26 @@ tray_clicked :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
 	state.events.tray_clicked(state.events.data)
 }
 
-// window_did_resign_key closes the popover when another app or window takes the keyboard.
+// The status item can deliver the same click through the global monitor and key
+// resignation before its action. Let the tray action alone toggle visibility.
+@(private = "file")
+tray_mouse_down :: proc() -> bool {
+	if msg_send(NS.UInteger, Event, "pressedMouseButtons") & 1 == 0 {
+		return false
+	}
+	icon_window := msg_send(^NS.Object, state.button, "window")
+	icon := msg_send(NS.Rect, icon_window, "frame")
+	mouse := msg_send(NS.Point, Event, "mouseLocation")
+	return mouse.x >= icon.origin.x && mouse.x < icon.origin.x + icon.size.width &&
+	       mouse.y >= icon.origin.y && mouse.y < icon.origin.y + icon.size.height
+}
+
 @(private = "file")
 window_did_resign_key :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
 	context = state.ctx
-	hide()
+	if !tray_mouse_down() {
+		hide()
+	}
 }
 
 @(private = "file")

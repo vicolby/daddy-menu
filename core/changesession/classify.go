@@ -72,11 +72,12 @@ type Change struct {
 }
 
 // PathChange is one changed path, relative to the workspace root with slash separators.
-// Dir reports that the path was or is a directory.
+// BeforeDir and AfterDir report whether the path is a directory on each side.
 type PathChange struct {
-	Path string
-	Kind Kind
-	Dir  bool
+	Path      string
+	Kind      Kind
+	BeforeDir bool
+	AfterDir  bool
 }
 
 // Top-level names that are workspace surfaces rather than extensions.
@@ -88,7 +89,8 @@ const (
 )
 
 // Classify groups path changes by the workspace surface they landed in, one Change per surface.
-// A surface's kind is the kind of its top-level entry when that entry itself changed, and KindUpdated otherwise.
+// A surface's kind follows its top-level entry, or KindUpdated when only nested entries changed.
+// Extension creation and removal follow directory presence before and after the turn.
 // An extension is a top-level directory whose name starts with no dot and is not a reserved surface name.
 // The result is sorted by surface, then name.
 func Classify(paths []PathChange) []Change {
@@ -109,7 +111,13 @@ func Classify(paths []PathChange) []Change {
 			continue
 		}
 		g.kind = p.Kind
-		g.dir = g.dir || p.Dir
+		g.dir = g.dir || p.BeforeDir || p.AfterDir
+		if surfaceOf(top, p.BeforeDir || p.AfterDir) == SurfaceExtension && p.BeforeDir != p.AfterDir {
+			g.kind = KindRemoved
+			if p.AfterDir {
+				g.kind = KindCreated
+			}
+		}
 	}
 
 	changes := make([]Change, 0, len(groups))

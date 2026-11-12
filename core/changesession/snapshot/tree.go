@@ -21,6 +21,7 @@ const (
 	typeDir entryType = iota + 1
 	typeFile
 	typeSymlink
+	typeOther
 )
 
 type entry struct {
@@ -33,21 +34,36 @@ type entry struct {
 // tree maps each path under a root, relative and slash-separated, to its entry; "" is the root.
 type tree map[string]entry
 
+type treeMode uint8
+
+const (
+	snapshotTree treeMode = iota
+	workspaceTree
+	restoreTree
+)
+
 // readTree walks root without following symlinks.
 // It skips every .git entry and returns their paths and file metadata.
-// An entry that is not a directory, regular file, or symlink is refused.
-func readTree(root string) (tree, map[string]fs.FileInfo, error) {
+func readTree(root string, mode treeMode) (tree, map[string]fs.FileInfo, error) {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !info.IsDir() {
-		return nil, nil, fmt.Errorf("%s is not a directory", root)
+		if mode == snapshotTree {
+			return nil, nil, fmt.Errorf("%s is not a directory", root)
+		}
+		return tree{"": {typ: typeOther}}, map[string]fs.FileInfo{}, nil
 	}
 	t := tree{"": {typ: typeDir, mode: modeOf(info)}}
 	gits := map[string]fs.FileInfo{}
 	var walk func(rel string) error
 	walk = func(rel string) error {
+		if e := t[rel]; mode == restoreTree && e.mode&0o500 != 0o500 {
+			if err := os.Chmod(filepath.Join(root, filepath.FromSlash(rel)), e.mode|0o500); err != nil {
+				return err
+			}
+		}
 		dirents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return err
@@ -78,8 +94,11 @@ func readTree(root string) (tree, map[string]fs.FileInfo, error) {
 				}
 				t[p] = entry{typ: typeSymlink, target: target}
 			default:
-				return changesession.Refuse(changesession.ReasonUnsupportedEntry,
-					fmt.Sprintf("%s is a %s, which a change session cannot record", full, info.Mode().Type()))
+				if mode == snapshotTree {
+					return changesession.Refuse(changesession.ReasonUnsupportedEntry,
+						fmt.Sprintf("%s is a %s, which a change session cannot record", full, info.Mode().Type()))
+				}
+				t[p] = entry{typ: typeOther}
 			}
 		}
 		return nil

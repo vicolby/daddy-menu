@@ -53,7 +53,7 @@ func (r Reason) String() string {
 	return fmt.Sprintf("reason %d", uint8(r))
 }
 
-// RefusedError is an operation a change session refused before touching the workspace.
+// RefusedError is an operation a change session refused before destructive workspace changes.
 type RefusedError struct {
 	Reason Reason
 	detail string

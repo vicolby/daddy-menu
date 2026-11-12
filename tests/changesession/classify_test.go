@@ -18,8 +18,8 @@ func TestClassify(t *testing.T) {
 		{
 			name: "created extension",
 			paths: []cs.PathChange{
-				{Path: "weather", Kind: created, Dir: true},
-				{Path: "weather/view", Kind: created, Dir: true},
+				{Path: "weather", Kind: created, AfterDir: true},
+				{Path: "weather/view", Kind: created, AfterDir: true},
 				{Path: "weather/view/main.go", Kind: created},
 			},
 			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: created}},
@@ -38,19 +38,19 @@ func TestClassify(t *testing.T) {
 			name: "removed extension",
 			paths: []cs.PathChange{
 				{Path: "weather/view/main.go", Kind: removed},
-				{Path: "weather", Kind: removed, Dir: true},
+				{Path: "weather", Kind: removed, BeforeDir: true},
 			},
 			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: removed}},
 		},
 		{
 			name:  "empty extension directory",
-			paths: []cs.PathChange{{Path: "weather", Kind: created, Dir: true}},
+			paths: []cs.PathChange{{Path: "weather", Kind: created, AfterDir: true}},
 			want:  []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: created}},
 		},
 		{
 			name: "layout",
 			paths: []cs.PathChange{
-				{Path: "layout", Kind: created, Dir: true},
+				{Path: "layout", Kind: created, AfterDir: true},
 				{Path: "layout/main.go", Kind: created},
 			},
 			want: []cs.Change{{Surface: cs.SurfaceLayout, Name: "layout", Kind: created}},
@@ -60,7 +60,7 @@ func TestClassify(t *testing.T) {
 			paths: []cs.PathChange{
 				{Path: "sdk/view/view.go", Kind: updated},
 				{Path: "AGENTS.md", Kind: updated},
-				{Path: "recipes", Kind: removed, Dir: true},
+				{Path: "recipes", Kind: removed, BeforeDir: true},
 				{Path: "recipes/quota.md", Kind: removed},
 			},
 			want: []cs.Change{
@@ -74,7 +74,7 @@ func TestClassify(t *testing.T) {
 			paths: []cs.PathChange{
 				{Path: "notes.txt", Kind: created},
 				{Path: ".cache/x", Kind: created},
-				{Path: ".git", Kind: created, Dir: true},
+				{Path: ".git", Kind: created, AfterDir: true},
 			},
 			want: []cs.Change{
 				{Surface: cs.SurfaceOther, Name: ".cache", Kind: updated},
@@ -104,5 +104,46 @@ func TestClassify(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestClassifyDirectoryTransitions(t *testing.T) {
+	for _, name := range []string{"weather", "layout", "sdk", "recipes", "AGENTS.md", ".cache"} {
+		for _, afterDir := range []bool{false, true} {
+			for _, nestedFirst := range []bool{false, true} {
+				paths := []cs.PathChange{
+					{Path: name, Kind: cs.KindUpdated, BeforeDir: !afterDir, AfterDir: afterDir},
+					{Path: name + "/view/main.go", Kind: cs.KindRemoved},
+				}
+				if afterDir {
+					paths[1].Kind = cs.KindCreated
+				}
+				if nestedFirst {
+					slices.Reverse(paths)
+				}
+				want := cs.Change{Name: name, Kind: cs.KindUpdated}
+				switch name {
+				case "weather":
+					want.Surface = cs.SurfaceExtension
+					want.Kind = cs.KindRemoved
+					if afterDir {
+						want.Kind = cs.KindCreated
+					}
+				case "layout":
+					want.Surface = cs.SurfaceLayout
+				case "sdk":
+					want.Surface = cs.SurfaceSDK
+				case "recipes":
+					want.Surface = cs.SurfaceRecipes
+				case "AGENTS.md":
+					want.Surface = cs.SurfaceInstructions
+				default:
+					want.Surface = cs.SurfaceOther
+				}
+				if got := cs.Classify(paths); !slices.Equal(got, []cs.Change{want}) {
+					t.Fatalf("%s afterDir=%t nestedFirst=%t: got %v, want %v", name, afterDir, nestedFirst, got, want)
+				}
+			}
+		}
 	}
 }

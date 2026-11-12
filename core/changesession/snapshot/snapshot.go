@@ -35,10 +35,7 @@ func (a Adapter) Begin(workspace string) (changesession.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(a.Store, 0o700); err != nil {
-		return nil, fmt.Errorf("create snapshot store: %w", err)
-	}
-	store, err := filepath.EvalSymlinks(a.Store)
+	store, err := resolveStore(a.Store)
 	if err != nil {
 		return nil, fmt.Errorf("resolve snapshot store: %w", err)
 	}
@@ -46,12 +43,15 @@ func (a Adapter) Begin(workspace string) (changesession.Session, error) {
 		return nil, changesession.Refuse(changesession.ReasonWorkspaceUnusable,
 			fmt.Sprintf("snapshot store %s overlaps workspace %s", store, root))
 	}
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		return nil, fmt.Errorf("create snapshot store: %w", err)
+	}
 
 	info, err := os.Lstat(root)
 	if err != nil {
 		return nil, fmt.Errorf("read workspace: %w", err)
 	}
-	t, gits, err := readTree(root)
+	t, gits, err := readTree(root, snapshotTree)
 	if err != nil {
 		return nil, fmt.Errorf("read workspace: %w", err)
 	}
@@ -135,11 +135,11 @@ func refuseCompleted(op string) error {
 // diff compares the snapshot with the workspace on disk.
 // The workspace root itself is not a change; a missing workspace reads as empty.
 func (s *session) diff() ([]changesession.PathChange, error) {
-	before, _, err := readTree(s.snapshot)
+	before, _, err := readTree(s.snapshot, snapshotTree)
 	if err != nil {
 		return nil, fmt.Errorf("read snapshot: %w", err)
 	}
-	after, gits, err := s.readWorkspace()
+	after, gits, err := s.readWorkspace(workspaceTree)
 	if err != nil {
 		return nil, err
 	}
@@ -151,37 +151,42 @@ func (s *session) diff() ([]changesession.PathChange, error) {
 		switch {
 		case p == "":
 		case !ok:
-			paths = append(paths, changesession.PathChange{Path: p, Kind: changesession.KindCreated, Dir: a.typ == typeDir})
+			paths = append(paths, changesession.PathChange{Path: p, Kind: changesession.KindCreated, AfterDir: a.typ == typeDir})
 		default:
 			same, err := sameEntry(b, filepath.Join(s.snapshot, p), a, filepath.Join(s.workspace, p))
 			if err != nil {
 				return nil, err
 			}
 			if !same {
-				paths = append(paths, changesession.PathChange{Path: p, Kind: changesession.KindUpdated, Dir: a.typ == typeDir || b.typ == typeDir})
+				paths = append(paths, changesession.PathChange{Path: p, Kind: changesession.KindUpdated, BeforeDir: b.typ == typeDir, AfterDir: a.typ == typeDir})
 			}
 		}
 	}
 	for _, p := range sortedPaths(before) {
 		if _, ok := after[p]; !ok && p != "" {
-			paths = append(paths, changesession.PathChange{Path: p, Kind: changesession.KindRemoved, Dir: before[p].typ == typeDir})
+			paths = append(paths, changesession.PathChange{Path: p, Kind: changesession.KindRemoved, BeforeDir: before[p].typ == typeDir})
 		}
 	}
 	for _, g := range s.createdGits(gits) {
-		paths = append(paths, changesession.PathChange{Path: g, Kind: changesession.KindCreated, Dir: gits[g].IsDir()})
+		paths = append(paths, changesession.PathChange{Path: g, Kind: changesession.KindCreated, AfterDir: gits[g].IsDir()})
 	}
 	return paths, nil
 }
 
 // restore rewrites the workspace in place to match the snapshot, without replacing the workspace directory itself.
 func (s *session) restore() error {
-	before, _, err := readTree(s.snapshot)
+	before, _, err := readTree(s.snapshot, snapshotTree)
 	if err != nil {
 		return fmt.Errorf("read snapshot: %w", err)
 	}
-	after, gits, err := s.readWorkspace()
+	after, gits, err := s.readWorkspace(restoreTree)
 	if err != nil {
 		return err
+	}
+	if root, ok := after[""]; ok && root.typ != typeDir {
+		if err := removeTree(s.workspace); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(s.workspace, 0o700); err != nil {
 		return fmt.Errorf("recreate workspace: %w", err)
@@ -260,8 +265,8 @@ func (s *session) restore() error {
 	return applyDirModes(before, s.workspace, s.rootMode)
 }
 
-func (s *session) readWorkspace() (tree, map[string]fs.FileInfo, error) {
-	t, gits, err := readTree(s.workspace)
+func (s *session) readWorkspace(mode treeMode) (tree, map[string]fs.FileInfo, error) {
+	t, gits, err := readTree(s.workspace, mode)
 	if errors.Is(err, fs.ErrNotExist) {
 		t, gits, err = tree{}, map[string]fs.FileInfo{}, nil
 	}
@@ -308,10 +313,39 @@ func resolveWorkspace(workspace string) (string, error) {
 	return root, nil
 }
 
+func resolveStore(store string) (string, error) {
+	if store == "" {
+		return "", fmt.Errorf("snapshot store is empty")
+	}
+	base, err := filepath.Abs(store)
+	if err != nil {
+		return "", err
+	}
+	suffix := ""
+	for {
+		_, err := os.Lstat(base)
+		if err == nil {
+			resolved, err := filepath.EvalSymlinks(base)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(resolved, suffix), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(base)
+		if parent == base {
+			return "", err
+		}
+		suffix = filepath.Join(filepath.Base(base), suffix)
+		base = parent
+	}
+}
+
 // within reports whether path is dir or inside it.
 func within(path, dir string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 
 func underAny(p string, dirs map[string]bool) bool {

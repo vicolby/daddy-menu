@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -139,6 +140,159 @@ func TestSnapshotDetectsEveryKindOfEdit(t *testing.T) {
 			if got := changes(t, s); !slices.Equal(got, want) {
 				t.Fatalf("got %v", got)
 			}
+		})
+	}
+}
+
+func TestSnapshotClassifiesExtensionTypeTransitions(t *testing.T) {
+	for _, kind := range []string{"file", "symlink"} {
+		for _, afterDir := range []bool{false, true} {
+			for _, empty := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/afterDir=%t/empty=%t", kind, afterDir, empty), func(t *testing.T) {
+					ws := t.TempDir()
+					create := func(dir bool) {
+						if dir {
+							mkdir(t, ws, "weather", 0o750)
+							if !empty {
+								write(t, ws, "weather/main.go", "extension", 0o644)
+							}
+						} else if kind == "file" {
+							write(t, ws, "weather", "file", 0o644)
+						} else {
+							symlink(t, ws, "weather", "elsewhere")
+						}
+					}
+					create(!afterDir)
+					before := manifest(t, ws)
+					s := begin(t, ws)
+					removeAll(t, ws, "weather")
+					create(afterDir)
+					want := cs.Change{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindRemoved}
+					if afterDir {
+						want.Kind = cs.KindCreated
+					}
+					if got := changes(t, s); !slices.Equal(got, []cs.Change{want}) {
+						t.Fatalf("got %v, want %v", got, want)
+					}
+					if err := s.Undo(); err != nil {
+						t.Fatal(err)
+					}
+					assertManifest(t, ws, before)
+				})
+			}
+		}
+	}
+}
+
+func TestSnapshotUndoOpensUnreadableDirectories(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny access")
+	}
+	for _, locked := range []string{"", "weather", "weather/server", "new/deep"} {
+		t.Run("locked="+locked, func(t *testing.T) {
+			ws := t.TempDir()
+			workspaceFixture(t, ws)
+			mkdir(t, ws, "weather/server/.git", 0o700)
+			write(t, ws, "weather/server/.git/HEAD", "user git", 0o600)
+			want := manifest(t, ws)
+			s := begin(t, ws)
+			write(t, ws, "weather/view/main.go", "turn edit", 0o644)
+			mkdir(t, ws, "new/deep", 0o755)
+			write(t, ws, "new/deep/file", "created", 0o644)
+			chmod(t, ws, locked, 0o000)
+			if err := s.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			assertManifest(t, ws, want)
+		})
+	}
+}
+
+func TestSnapshotUndoRemovesSpecialEntries(t *testing.T) {
+	for _, kind := range []string{"fifo", "socket"} {
+		for _, target := range []string{"new/deep/entry", "weather/entry", "weather/view/main.go", "weather", "weather/latest"} {
+			t.Run(kind+"/"+target, func(t *testing.T) {
+				ws := t.TempDir()
+				workspaceFixture(t, ws)
+				want := manifest(t, ws)
+				s := begin(t, ws)
+				if target == "new/deep/entry" {
+					mkdir(t, ws, "new/deep", 0o755)
+				}
+				removeAll(t, ws, target)
+				p := filepath.Join(ws, target)
+				if kind == "fifo" {
+					if err := syscall.Mkfifo(p, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					t.Chdir(ws)
+					listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: target, Net: "unix"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					listener.SetUnlinkOnClose(false)
+					if err := listener.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				wantChange := cs.Change{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}
+				if target == "new/deep/entry" {
+					wantChange.Name, wantChange.Kind = "new", cs.KindCreated
+				} else if target == "weather" {
+					wantChange.Kind = cs.KindRemoved
+				}
+				if got := changes(t, s); !slices.Equal(got, []cs.Change{wantChange}) {
+					t.Fatalf("got %v, want %v", got, wantChange)
+				}
+				if err := s.Undo(); err != nil {
+					t.Fatal(err)
+				}
+				assertManifest(t, ws, want)
+			})
+		}
+	}
+}
+
+func TestSnapshotUndoRestoresReplacedWorkspaceRoot(t *testing.T) {
+	for _, kind := range []string{"file", "symlink", "fifo", "socket"} {
+		t.Run(kind, func(t *testing.T) {
+			parent := t.TempDir()
+			mkdir(t, parent, "workspace", 0o750)
+			ws := filepath.Join(parent, "workspace")
+			workspaceFixture(t, ws)
+			want := manifest(t, ws)
+			s := begin(t, ws)
+			makeWritable(t, ws)
+			removeAll(t, parent, "workspace")
+			mkdir(t, parent, "outside", 0o755)
+			write(t, parent, "outside/file", "untouched", 0o644)
+			outside := manifest(t, filepath.Join(parent, "outside"))
+			switch kind {
+			case "file":
+				write(t, parent, "workspace", "replacement", 0o644)
+			case "symlink":
+				symlink(t, parent, "workspace", "outside")
+			case "fifo":
+				if err := syscall.Mkfifo(ws, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "socket":
+				t.Chdir(parent)
+				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: "workspace", Net: "unix"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				listener.SetUnlinkOnClose(false)
+				if err := listener.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			assertManifest(t, ws, want)
+			assertManifest(t, filepath.Join(parent, "outside"), outside)
 		})
 	}
 }
@@ -485,6 +639,105 @@ func TestSnapshotBeginRefusals(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(filepath.Join(dir, "s3")); err != nil || len(entries) != 0 {
 		t.Fatalf("refused begin left %v, err %v", entries, err)
+	}
+}
+
+func TestSnapshotStorePaths(t *testing.T) {
+	dir := t.TempDir()
+	writableOnCleanup(t, dir)
+	mkdir(t, dir, "workspace", 0o755)
+	ws := filepath.Join(dir, "workspace")
+	workspaceFixture(t, ws)
+	symlink(t, dir, "workspace-alias", "workspace")
+	symlink(t, dir, "parent-alias", dir)
+	t.Chdir(dir)
+	tests := []struct {
+		name, workspace, store string
+		refused                bool
+	}{
+		{name: "relative descendant", workspace: "workspace", store: "workspace/.snapshots", refused: true},
+		{name: "absolute descendant", workspace: ws, store: filepath.Join(ws, "new", "snapshots"), refused: true},
+		{name: "relative ancestor", workspace: "workspace", store: ".", refused: true},
+		{name: "absolute ancestor", workspace: ws, store: dir, refused: true},
+		{name: "filesystem root", workspace: ws, store: string(filepath.Separator), refused: true},
+		{name: "equal paths", workspace: ws, store: "workspace", refused: true},
+		{name: "symlinked workspace", workspace: "workspace-alias", store: "workspace/new/snapshots", refused: true},
+		{name: "symlinked store ancestor", workspace: ws, store: "workspace-alias/new/snapshots", refused: true},
+		{name: "symlinked equal paths", workspace: ws, store: "workspace-alias", refused: true},
+		{name: "symlinked parent", workspace: "parent-alias/workspace", store: "parent-alias/workspace/new/snapshots", refused: true},
+		{name: "symlinked ancestor", workspace: ws, store: "parent-alias", refused: true},
+		{name: "relative sibling with shared prefix", workspace: "workspace-alias", store: "workspace-store/nested"},
+		{name: "absolute sibling", workspace: ws, store: filepath.Join(dir, "snapshots", "nested")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := manifest(t, dir)
+			s, err := (snapshot.Adapter{Store: tt.store}).Begin(tt.workspace)
+			if tt.refused {
+				if s != nil || !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+					t.Fatalf("session %v, error %v", s, err)
+				}
+				assertManifest(t, dir, before)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			storePath, err := filepath.Abs(tt.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := manifest(t, ws)
+			t.Chdir(ws)
+			write(t, ws, "weather/view/main.go", "turn edit", 0o644)
+			if got := changes(t, s); !slices.Equal(got, []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}}) {
+				t.Fatalf("changes after changing directory: %v", got)
+			}
+			if err := s.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			assertManifest(t, ws, want)
+			if entries, err := os.ReadDir(storePath); err != nil || len(entries) != 0 {
+				t.Fatalf("store holds %v, err %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestSnapshotBeginRefusesSocket(t *testing.T) {
+	ws := t.TempDir()
+	t.Chdir(ws)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: "socket", Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	store := t.TempDir()
+	s, err := (snapshot.Adapter{Store: store}).Begin(ws)
+	if s != nil || !isRefusal(err, cs.ReasonUnsupportedEntry) {
+		t.Fatalf("session %v, error %v", s, err)
+	}
+	if entries, err := os.ReadDir(store); err != nil || len(entries) != 0 {
+		t.Fatalf("refused begin left %v, err %v", entries, err)
+	}
+}
+
+func TestSnapshotBeginRejectsInvalidStore(t *testing.T) {
+	dir := t.TempDir()
+	mkdir(t, dir, "workspace", 0o755)
+	write(t, dir, "file", "unchanged", 0o644)
+	symlink(t, dir, "dangling", "missing")
+	symlink(t, dir, "loop", "loop")
+	t.Chdir(dir)
+	for _, store := range []string{"", "file", "file/child", "dangling/child", "loop/child"} {
+		t.Run("store="+store, func(t *testing.T) {
+			before := manifest(t, dir)
+			s, err := (snapshot.Adapter{Store: store}).Begin("workspace")
+			if s != nil || err == nil {
+				t.Fatalf("session %v, error %v", s, err)
+			}
+			assertManifest(t, dir, before)
+		})
 	}
 }
 

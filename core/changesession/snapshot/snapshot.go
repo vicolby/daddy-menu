@@ -2,8 +2,11 @@
 // Begin copies the workspace into a snapshot, Changes compares the snapshot with the workspace on disk,
 // Keep discards the snapshot, and Undo restores the workspace in place from it.
 //
-// A .git entry anywhere in the workspace belongs to the user and is outside the session:
-// it is never copied, compared, or touched, except that a .git the turn created is reported and removed by Undo.
+// A .git entry present at Begin belongs to the user: its contents are never copied,
+// compared, or touched. If its original path and identity cannot be verified,
+// Changes and Undo refuse with changesession.ReasonWorkspaceUnusable before modifying
+// the workspace. Restoring that entry's original path, identity, and accessibility allows a retry.
+// A .git the turn created is reported and removed by Undo.
 package snapshot
 
 import (

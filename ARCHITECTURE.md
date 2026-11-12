@@ -116,7 +116,8 @@ The rendering decision that matters most: **extension code produces a view tree,
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
 - **Retained, damage-tracked, on-demand painting.**
   The shell keeps a retained tree per widget; while a window is visible it diffs incoming trees by key and hash, re-lays out only dirty subtrees, and repaints only damaged regions through Metal, and while none is visible it only stores them.
-  It requests frames from the display link only while something is dirty or a host-owned transition is running, and it draws nothing while no window is visible.
+  The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
+  The Metal renderer will request frames from a display link only while something is dirty or a host-owned transition is running, and draw nothing while no window is visible.
 - **Text.**
   The pure shell layout's sizing rules and text-measure interface are documented in [`shell/layout`](shell/layout/layout.odin), with Core Text and fixed-advance adapters.
   Shaping and fallback go through Core Text; rasterized glyphs live in a shared atlas that survives popover close, so reopening never re-rasterizes.

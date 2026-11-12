@@ -49,10 +49,29 @@ guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
 let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
 print("Tray button origin=\(origin), size=\(dimensions), click=\(point)")
 
+var firstClick = true
 func trayClick() {
     // Reveal an automatically hidden menu bar without changing system preferences.
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: point.x, y: 0), mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 1)
+    if firstClick {
+        // AX can expose the item before the menu bar can receive its clicks.
+        // Check the actual input target once, before posting the first click.
+        // Later clicks include one with the shell suspended, when AX cannot reply.
+        let deadline = Date().addingTimeInterval(5)
+        while true {
+            var hit: AXUIElement?
+            if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+               let hit = hit, CFEqual(hit, button) {
+                break
+            }
+            guard Date() < deadline else {
+                fail("Tray button did not become the mouse target at \(point)")
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        firstClick = false
+    }
     click()
 }
 

@@ -166,7 +166,7 @@ func run(ctx context.Context, dir string, paths toolchainPaths, name string, arg
 // toolchain, plus the ones that pin it.
 func buildEnv(paths toolchainPaths) []string {
 	drop := map[string]bool{
-		"GOOS": true, "GOARCH": true, "GOFLAGS": true, "GOWORK": true, "GOTOOLCHAIN": true,
+		"GOOS": true, "GOARCH": true, "GOFLAGS": true, "GOWORK": true, "GOTOOLCHAIN": true, "GO111MODULE": true,
 		"GOROOT": true, "GOEXPERIMENT": true, "CGO_ENABLED": true, "TINYGOROOT": true, "WASMOPT": true, "PATH": true,
 		"GOENV": true, "CGO_CPPFLAGS": true, "CGO_CFLAGS": true, "CGO_CXXFLAGS": true, "CGO_LDFLAGS": true,
 	}
@@ -176,7 +176,7 @@ func buildEnv(paths toolchainPaths) []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "WASMOPT="+paths.wasmOpt.path, "PATH="+paths.pathEnv)
+	return append(env, "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "GO111MODULE=on", "WASMOPT="+paths.wasmOpt.path, "PATH="+paths.pathEnv)
 }
 
 // limitedBuffer keeps the first max bytes written and discards the rest.

@@ -79,6 +79,7 @@ func TestBuildPinsCompilerEnvironment(t *testing.T) {
 	writeFile(t, settings, "GOFLAGS=-modfile=/missing/environment.mod\n", 0o644)
 	t.Setenv("GOENV", settings)
 	t.Setenv("GOFLAGS", "-modfile=/missing/direct.mod")
+	t.Setenv("GO111MODULE", "off")
 	for _, name := range []string{"CGO_CPPFLAGS", "CGO_CFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"} {
 		t.Setenv(name, "-DVALUE=1")
 	}
@@ -88,6 +89,7 @@ test "${CGO_CXXFLAGS+x}" != x || exit 1
 test "${CGO_LDFLAGS+x}" != x || exit 1
 test "$GOENV" = off || exit 1
 test "$GOFLAGS" = '' || exit 1
+test "$GO111MODULE" = on || exit 1
 test "$(go env GOFLAGS)" = '' || exit 1
 ` + fakeBuildOK})
 	writeFile(t, filepath.Join(bin, "go"), fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", realGo), 0o755)

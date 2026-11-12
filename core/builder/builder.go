@@ -19,7 +19,7 @@ import (
 )
 
 // hashFormat changes whenever the hash inputs or their encoding change, so old cache entries stop matching.
-const hashFormat = "daddy-menu module inputs v3"
+const hashFormat = "daddy-menu module inputs v4"
 
 var wasmMagic = []byte{0x00, 'a', 's', 'm'}
 
@@ -173,10 +173,6 @@ func inputHash(inputs *inputSnapshot, tc *toolchain) (string, error) {
 	}
 	field([]byte(filepath.ToSlash(target)))
 	err = filepath.WalkDir(inputs.root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		content, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
@@ -184,6 +180,16 @@ func inputHash(inputs *inputSnapshot, tc *toolchain) (string, error) {
 		if err != nil {
 			return err
 		}
+		if d.IsDir() {
+			field([]byte("directory"))
+			field([]byte(filepath.ToSlash(rel)))
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		field([]byte("file"))
 		field([]byte(filepath.ToSlash(rel)))
 		field(content)
 		return nil

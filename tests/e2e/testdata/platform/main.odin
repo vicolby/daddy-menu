@@ -102,8 +102,10 @@ exercise_window :: proc() {
 	assert(shown == 21 && hidden == 21)
 	assert(tracking.total_allocation_count == allocations)
 	platform.show()
-	delegate := msg_send(^NS.Object, panel, "delegate")
-	msg_send(nil, delegate, "windowDidResignKey:", rawptr(nil))
+	msg_send(nil, panel, "resignKeyWindow")
+	assert(bool(msg_send(NS.BOOL, panel, "isVisible")))
+	assert(shown == 22 && hidden == 21)
+	msg_send(nil, panel, "cancelOperation:", rawptr(nil))
 	assert(!bool(msg_send(NS.BOOL, panel, "isVisible")))
 	assert(shown == 22 && hidden == 22)
 }

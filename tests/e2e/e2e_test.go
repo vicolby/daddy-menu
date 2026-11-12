@@ -642,6 +642,7 @@ func TestNativeTrayClickClosesPopover(t *testing.T) {
 	want := []string{
 		"core: popover visible=false",
 		"core: popover visible=true", "core: popover visible=false", // Tray click.
+		"core: popover visible=true", "core: popover visible=false", // Queued tray click.
 		"core: popover visible=true", "core: popover visible=false", // Outside click.
 		"core: popover visible=true", "core: popover visible=false", // Escape.
 	}

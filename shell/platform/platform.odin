@@ -121,10 +121,10 @@ run :: proc(events: Events) -> ! {
 	msg_send(nil, state.button, "setAction:", ObjC.sel_registerName("trayClicked:"))
 	msg_send(NS.Integer, state.button, "sendActionOn:", MASK_LEFT_MOUSE_DOWN)
 
-	state.panel = make_panel(target)
-	state.monitor_handler = NSF.Block_createGlobalWithParam(nil, proc "c" (_: rawptr, _: ^Event) {
+	state.panel = make_panel()
+	state.monitor_handler = NSF.Block_createGlobalWithParam(nil, proc "c" (_: rawptr, event: ^Event) {
 		context = state.ctx
-		if !tray_mouse_down() {
+		if !tray_mouse_down(event) {
 			hide()
 		}
 	})
@@ -193,7 +193,7 @@ popover_frame :: proc() -> NS.Rect {
 }
 
 @(private = "file")
-make_panel :: proc(delegate: ^NS.Object) -> ^NS.Window {
+make_panel :: proc() -> ^NS.Window {
 	frame := NS.Rect{size = POPOVER_SIZE}
 	panel := msg_send(
 		^NS.Window,
@@ -212,7 +212,6 @@ make_panel :: proc(delegate: ^NS.Object) -> ^NS.Window {
 	msg_send(nil, panel, "setOpaque:", NS.BOOL(false))
 	msg_send(nil, panel, "setBackgroundColor:", msg_send(^Color, Color, "clearColor"))
 	msg_send(nil, panel, "setHasShadow:", NS.BOOL(true))
-	msg_send(nil, panel, "setDelegate:", delegate)
 
 	background := msg_send(^NS.View, msg_send(^NS.Object, Visual_Effect_View, "alloc"), "initWithFrame:", frame)
 	msg_send(nil, background, "setMaterial:", MATERIAL_POPOVER)
@@ -226,12 +225,11 @@ make_panel :: proc(delegate: ^NS.Object) -> ^NS.Window {
 	return panel
 }
 
-// target_class is the tray button's target and the panel's delegate.
+// target_class is the tray button's target.
 @(private = "file")
 target_class :: proc() -> ObjC.Class {
 	cls := ObjC.objc_allocateClassPair(ObjC.objc_lookUpClass("NSObject"), "DMPlatformTarget", 0)
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("trayClicked:"), auto_cast tray_clicked, "v@:@")
-	ObjC.class_addMethod(cls, ObjC.sel_registerName("windowDidResignKey:"), auto_cast window_did_resign_key, "v@:@")
 	ObjC.objc_registerClassPair(cls)
 	return cls
 }
@@ -253,26 +251,21 @@ tray_clicked :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
 	state.events.tray_clicked(state.events.data)
 }
 
-// The status item can deliver the same click through the global monitor and key
-// resignation before its action. Let the tray action alone toggle visibility.
 @(private = "file")
-tray_mouse_down :: proc() -> bool {
-	if msg_send(NS.UInteger, Event, "pressedMouseButtons") & 1 == 0 {
+tray_mouse_down :: proc(event: ^Event) -> bool {
+	if msg_send(NS.UInteger, event, "type") != 1 {
 		return false
 	}
 	icon_window := msg_send(^NS.Object, state.button, "window")
-	icon := msg_send(NS.Rect, icon_window, "frame")
-	mouse := msg_send(NS.Point, Event, "mouseLocation")
+	icon_bounds := msg_send(NS.Rect, state.button, "bounds")
+	icon_in_window := msg_send(NS.Rect, state.button, "convertRect:toView:", icon_bounds, rawptr(nil))
+	icon := msg_send(NS.Rect, icon_window, "convertRectToScreen:", icon_in_window)
+	mouse := msg_send(NS.Point, event, "locationInWindow")
+	if event_window := msg_send(^NS.Object, event, "window"); event_window != nil {
+		mouse = msg_send(NS.Point, event_window, "convertPointToScreen:", mouse)
+	}
 	return mouse.x >= icon.origin.x && mouse.x < icon.origin.x + icon.size.width &&
 	       mouse.y >= icon.origin.y && mouse.y < icon.origin.y + icon.size.height
-}
-
-@(private = "file")
-window_did_resign_key :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
-	context = state.ctx
-	if !tray_mouse_down() {
-		hide()
-	}
 }
 
 @(private = "file")

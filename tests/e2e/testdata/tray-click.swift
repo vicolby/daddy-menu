@@ -99,6 +99,24 @@ trayClick()
 expectVisibility(false)
 print("Tray toggle passed")
 
+trayClick()
+expectVisibility(true)
+guard kill(pid, SIGSTOP) == 0 else {
+    fail("Cannot suspend shell pid \(pid)")
+}
+do {
+    defer { kill(pid, SIGCONT) }
+    Thread.sleep(forTimeInterval: 0.1)
+    trayClick()
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: 80, y: 200), mouseButton: .left)!.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.2)
+    guard NSEvent.pressedMouseButtons & 1 == 0 else {
+        fail("Queued tray click did not finish before shell resumed")
+    }
+}
+expectVisibility(false)
+print("Queued tray toggle passed")
+
 // Outside-click dismissal must still work without treating every loss of key
 // status as a dismissal. Use an inert window owned by this test process.
 trayClick()

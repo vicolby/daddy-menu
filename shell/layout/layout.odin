@@ -4,7 +4,7 @@
 // Box and column stack their children, box with no gap; a row places them side by side.
 // Children of a stack take its full width. A row gives each child its preferred width, shares what is left among the
 // children that grow (containers and progress), and when space runs short shrinks text and containers before labels.
-// Text wraps at spaces and breaks an unbroken word at a cluster boundary; card titles and badge, button, and status
+// Text wraps at spaces and breaks an unbroken word at a measurer-supplied boundary; card titles and badge, button, and status
 // labels stay on one line and end in an ellipsis when cut short.
 // Children of a leaf kind take no space and carry no runs.
 package layout
@@ -33,7 +33,8 @@ Font_Metrics :: struct {
 
 // Measurer is text measurement as a dependency.
 // width is the advance width of text set on one line in style.
-// fit is the byte length of the longest prefix of text, ending on a cluster boundary, whose width is at most max_width.
+// fit is the byte length of the longest prefix of text whose width is at most max_width.
+// It must end on a UTF-8 code point boundary; shaping adapters preserve whole clusters.
 // metrics is style's vertical extent.
 Measurer :: struct {
 	data:    rawptr,

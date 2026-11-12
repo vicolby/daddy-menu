@@ -47,7 +47,7 @@ Core_Text_Measurer :: struct {
 	attributes: [tokens.Text_Style]CF_Type,
 }
 
-// core_text_init creates c's fonts. On failure c owns nothing.
+// core_text_init creates c's fonts and attributes. On failure c owns nothing.
 core_text_init :: proc(c: ^Core_Text_Measurer) -> bool {
 	c^ = {}
 	for style in tokens.Text_Style {
@@ -70,7 +70,7 @@ core_text_init :: proc(c: ^Core_Text_Measurer) -> bool {
 	return true
 }
 
-// core_text_destroy releases c's fonts.
+// core_text_destroy releases c's fonts and attributes.
 core_text_destroy :: proc(c: ^Core_Text_Measurer) {
 	for style in tokens.Text_Style {
 		if c.attributes[style] != nil {

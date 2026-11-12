@@ -4,6 +4,7 @@ package supervisor
 
 import "core:fmt"
 import "core:io"
+import "core:sync"
 import "core:time"
 import wire "../wire"
 
@@ -70,7 +71,10 @@ Event :: union {
 	State,
 }
 
+// Supervisor is driven by one thread calling next.
+// send may be called from any other thread: lock orders it against the wire opening and closing.
 Supervisor :: struct {
+	lock:        sync.Mutex,
 	clock:       Clock,
 	spawner:     Spawner,
 	sockets:     Sockets,
@@ -111,9 +115,10 @@ next :: proc(s: ^Supervisor) -> Event {
 	return s.state
 }
 
-// send writes one typed message to the core.
+// send writes one typed message to the core. It is safe to call from any thread.
 // With no connected wire it reports .Closed.
 send :: proc(s: ^Supervisor, msg: wire.Message) -> wire.Error {
+	sync.guard(&s.lock)
 	if s.state.kind != .Connected {
 		return wire.Error{kind = .Closed}
 	}
@@ -162,6 +167,7 @@ start :: proc(s: ^Supervisor) -> State {
 	}
 	version, refusal := negotiate(local, peer, s.reason_buf[:])
 	if refusal != "" {
+		sync.guard(&s.lock)
 		release(s)
 		s.state = State {
 			kind   = .Down,
@@ -171,6 +177,7 @@ start :: proc(s: ^Supervisor) -> State {
 	}
 	s.sockets.set_read_timeout(s.sockets.data, s.conn, 0)
 
+	sync.guard(&s.lock)
 	s.state = State {
 		kind    = .Connected,
 		version = version,
@@ -228,6 +235,7 @@ negotiate :: proc(local, peer: wire.Hello, buf: []byte) -> (version: Version, re
 // restart ends whatever is left of the current core and schedules the next one.
 @(private)
 restart :: proc(s: ^Supervisor, reason: string) -> State {
+	sync.guard(&s.lock)
 	release(s)
 	attempt := s.state.attempt + 1
 	s.state = State {
@@ -239,6 +247,7 @@ restart :: proc(s: ^Supervisor, reason: string) -> State {
 	return s.state
 }
 
+// release must hold lock, so that send never writes to a closed wire.
 @(private)
 release :: proc(s: ^Supervisor) {
 	if s.conn.procedure != nil {

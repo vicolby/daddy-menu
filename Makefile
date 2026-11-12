@@ -5,7 +5,10 @@ ODIN_PKGS := $(sort $(patsubst %/,%,$(dir $(shell find shell tests -name '*.odin
 ODIN_VET := -vet -strict-style
 GENERATED := wire/codec.odin abi/codec.odin
 
-.PHONY: build test lint generate check-codegen
+# BUNDLE is the unsigned dev app bundle. It carries a dev identity and is never installed or set as a login item.
+BUNDLE ?= build/DaddyMenuDev.app
+
+.PHONY: build bundle test lint generate check-codegen
 
 lint:
 ifeq ($(GO_DIRS),)
@@ -18,6 +21,7 @@ ifeq ($(ODIN_PKGS),)
 	@echo "odin: no sources, skip"
 else
 	@for p in $(ODIN_PKGS); do odin check $$p $(ODIN_VET) -no-entry-point || exit 1; done
+	@odin check shell $(ODIN_VET) -define:DM_TEST_DRIVER=true
 endif
 	@$(MAKE) check-codegen
 
@@ -46,6 +50,13 @@ ifeq ($(wildcard shell/*.odin),)
 else
 	@mkdir -p build && odin build shell $(ODIN_VET) -out:build/shell
 endif
+
+bundle:
+	@case "$(BUNDLE)" in *.app) ;; *) echo "BUNDLE must name a .app directory" >&2; exit 1;; esac
+	@rm -rf "$(BUNDLE)" && mkdir -p "$(BUNDLE)/Contents/MacOS"
+	@cp shell/bundle/Info.plist "$(BUNDLE)/Contents/Info.plist"
+	@bundle=$$(cd "$(BUNDLE)" && pwd) && cd core && go build -o "$$bundle/Contents/MacOS/core" ./cmd/core
+	@odin build shell $(ODIN_VET) -define:DM_TEST_DRIVER=true -out:"$(BUNDLE)/Contents/MacOS/shell"
 
 generate:
 	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) || exit 1; \

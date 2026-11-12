@@ -1,11 +1,21 @@
-// The shell, headless so far: it keeps a core running and reports what happens to it.
+// The shell: a menu bar app that keeps a core running and tells it when the popover opens and closes.
 package main
 
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
+import "core:thread"
+import "platform"
+import "popover"
 import "supervisor"
 import wire "wire"
+
+Core :: struct {
+	supervisor: supervisor.Supervisor,
+	popover:    popover.Popover,
+	socket:     string,
+	dir:        string,
+}
 
 main :: proc() {
 	exe_dir, exe_err := os.get_executable_directory(context.allocator)
@@ -32,18 +42,55 @@ main :: proc() {
 	process := supervisor.Process_Spawner {
 		helper = helper,
 	}
-	s: supervisor.Supervisor
-	supervisor.init(&s, supervisor.real_clock(), supervisor.real_spawner(&process), supervisor.real_sockets(), socket)
+	core := Core {
+		socket = socket,
+		dir    = dir,
+	}
+	supervisor.init(&core.supervisor, supervisor.real_clock(), supervisor.real_spawner(&process), supervisor.real_sockets(), socket)
+	link := popover.Link {
+		data = &core.supervisor,
+		send = proc(data: rawptr, msg: wire.Message) {
+			_ = supervisor.send((^supervisor.Supervisor)(data), msg)
+		},
+	}
 
+	when TEST_DRIVER {
+		if len(os.args) == 2 && os.args[1] == "--test-driver" {
+			run_test_driver(&core, link)
+		}
+	}
+
+	window := popover.Window {
+		show = proc(_: rawptr) {platform.show()},
+		hide = proc(_: rawptr) {platform.hide()},
+	}
+	popover.init(&core.popover, window, link)
+	thread.create_and_start_with_poly_data(&core, supervise)
+	platform.run({
+		data = &core.popover,
+		tray_clicked = proc(data: rawptr) {
+			popover.tray_clicked((^popover.Popover)(data))
+		},
+		visibility_changed = proc(data: rawptr, visible: bool) {
+			popover.visibility_changed((^popover.Popover)(data), visible)
+		},
+	})
+}
+
+// supervise runs on its own thread, blocked on the wire, and ends the process when the core is down for good.
+supervise :: proc(core: ^Core) {
 	for {
-		switch e in supervisor.next(&s) {
+		switch e in supervisor.next(&core.supervisor) {
 		case wire.Message:
 			fmt.eprintfln("shell: ignoring unexpected %v", e)
 		case supervisor.State:
 			report(e)
-			if e.kind == .Down {
-				_ = os.remove(socket)
-				_ = os.remove(dir)
+			#partial switch e.kind {
+			case .Connected:
+				popover.connected(&core.popover)
+			case .Down:
+				_ = os.remove(core.socket)
+				_ = os.remove(core.dir)
 				os.exit(1)
 			}
 		}

@@ -14,6 +14,7 @@ BYTE_ORDER :: endian.Byte_Order.Little
 // A longer length is a protocol error and is not allocated.
 MAX_FRAME_BYTES :: u32(16777216)
 KIND_HELLO :: u16(1)
+KIND_VISIBILITY :: u16(2)
 PROTOCOL_MAJOR :: u16(1)
 PROTOCOL_MINOR :: u16(0)
 ROLE_SHELL :: u8(1)
@@ -24,10 +25,14 @@ Hello :: struct {
 	protocol_minor: u16,
 	role: u8,
 }
+Visibility :: struct {
+	visible: bool,
+}
 
 // Message is one typed frame payload.
 Message :: union {
 	Hello,
+	Visibility,
 }
 
 // Error_Kind is the outcome of reading or writing one frame.
@@ -76,6 +81,8 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	switch msg_kind {
 	case KIND_HELLO:
 		msg, err = decode_hello(payload)
+	case KIND_VISIBILITY:
+		msg, err = decode_visibility(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -89,6 +96,8 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 	switch m in msg {
 	case Hello:
 		return write_hello(w, m)
+	case Visibility:
+		return write_visibility(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -119,6 +128,30 @@ write_hello :: proc(w: io.Writer, m: Hello) -> (err: Error) {
 	endian.put_u16(payload[2:4], BYTE_ORDER, m.protocol_minor)
 	payload[4] = m.role
 	return write_frame(w, KIND_HELLO, payload[:])
+}
+
+@(private)
+decode_visibility :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	if len(payload) != 1 {
+		err.kind = .Protocol
+		return
+	}
+	if payload[0] > 1 {
+		err.kind = .Protocol
+		return
+	}
+	visible := payload[0] == 1
+	msg = Visibility{
+		visible = visible,
+	}
+	return
+}
+
+@(private)
+write_visibility :: proc(w: io.Writer, m: Visibility) -> (err: Error) {
+	payload: [1]byte
+	payload[0] = 1 if m.visible else 0
+	return write_frame(w, KIND_VISIBILITY, payload[:])
 }
 
 @(private)

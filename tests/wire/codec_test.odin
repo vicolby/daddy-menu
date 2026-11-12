@@ -10,6 +10,8 @@ oversized_golden :: #load("testdata/oversized.bin")
 unknown_kind_golden :: #load("testdata/unknown_kind.bin")
 malformed_golden :: #load("testdata/malformed.bin")
 bad_hello_golden :: #load("testdata/bad_hello.bin")
+visibility_golden :: #load("testdata/visibility.bin")
+bad_visibility_golden :: #load("testdata/bad_visibility.bin")
 
 shell_hello :: proc() -> wire.Hello {
 	return wire.Hello {
@@ -41,6 +43,7 @@ write_bytes :: proc(msg: wire.Message) -> (data: []byte, err: wire.Error) {
 schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, wire.MAX_FRAME_BYTES == 16 * 1024 * 1024)
 	testing.expect(t, wire.KIND_HELLO == 1)
+	testing.expect(t, wire.KIND_VISIBILITY == 2)
 	testing.expect(t, wire.ROLE_SHELL == 1)
 	testing.expect(t, wire.ROLE_CORE == 2)
 	testing.expect(t, wire.PROTOCOL_MAJOR == 1)
@@ -61,6 +64,34 @@ golden_hello :: proc(t: ^testing.T) {
 	value, ok := decoded.(wire.Hello)
 	testing.expect(t, ok)
 	testing.expect(t, value == hello)
+}
+
+@(test)
+golden_visibility :: proc(t: ^testing.T) {
+	msg: wire.Message = wire.Visibility {
+		visible = true,
+	}
+	got, werr := write_bytes(msg)
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, visibility_golden))
+
+	for visible in ([]bool{true, false}) {
+		encoded, err := write_bytes(wire.Visibility{visible = visible})
+		defer delete(encoded)
+		testing.expect(t, err.kind == .None)
+		decoded, rerr := read_bytes(encoded)
+		testing.expect(t, rerr.kind == .None)
+		value, ok := decoded.(wire.Visibility)
+		testing.expect(t, ok)
+		testing.expect(t, value.visible == visible)
+	}
+}
+
+@(test)
+visibility_rejects_a_non_boolean_byte :: proc(t: ^testing.T) {
+	_, err := read_bytes(bad_visibility_golden)
+	testing.expect(t, err.kind == .Protocol)
 }
 
 @(test)

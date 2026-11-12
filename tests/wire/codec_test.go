@@ -30,6 +30,12 @@ var malformedGolden []byte
 //go:embed testdata/bad_hello.bin
 var badHelloGolden []byte
 
+//go:embed testdata/visibility.bin
+var visibilityGolden []byte
+
+//go:embed testdata/bad_visibility.bin
+var badVisibilityGolden []byte
+
 // specHello is version 1.0 from the shell: length 7, kind 1, major 1, minor 0, role 1.
 var specHello = []byte{
 	7, 0, 0, 0,
@@ -55,7 +61,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 1 {
+	if len(s.Messages) != 2 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -65,7 +71,11 @@ func TestSchema(t *testing.T) {
 	if len(m.Fields) != 3 || m.Fields[0].Name != "ProtocolMajor" || m.Fields[1].Name != "ProtocolMinor" || m.Fields[2].Name != "Role" {
 		t.Fatalf("fields %+v", m.Fields)
 	}
-	if wire.KindHello != 1 || wire.RoleShell != 1 || wire.RoleCore != 2 || wire.ProtocolMajor != 1 || wire.ProtocolMinor != 0 {
+	v := s.Messages[1]
+	if v.Name != "Visibility" || v.Kind != wire.KindVisibility || len(v.Fields) != 1 || v.Fields[0].Name != "Visible" {
+		t.Fatalf("message %+v", v)
+	}
+	if wire.KindHello != 1 || wire.KindVisibility != 2 || wire.RoleShell != 1 || wire.RoleCore != 2 || wire.ProtocolMajor != 1 || wire.ProtocolMinor != 0 {
 		t.Fatal("schema constants")
 	}
 }
@@ -89,6 +99,47 @@ func TestGoldenHello(t *testing.T) {
 	if !ok || hello != shellHello() {
 		t.Fatalf("decoded %#v", msg)
 	}
+}
+
+// specVisible is the popover becoming visible: length 3, kind 2, visible 1.
+var specVisible = []byte{
+	3, 0, 0, 0,
+	2, 0,
+	1,
+}
+
+func TestGoldenVisibility(t *testing.T) {
+	if !bytes.Equal(visibilityGolden, specVisible) {
+		t.Fatalf("fixture %x", visibilityGolden)
+	}
+	var buf bytes.Buffer
+	if err := wire.Write(&buf, wire.Visibility{Visible: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(buf.Bytes(), specVisible) {
+		t.Fatalf("encoded %x", buf.Bytes())
+	}
+	for _, visible := range []bool{true, false} {
+		buf.Reset()
+		if err := wire.Write(&buf, wire.Visibility{Visible: visible}); err != nil {
+			t.Fatal(err)
+		}
+		msg, err := wire.Read(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg != (wire.Visibility{Visible: visible}) {
+			t.Fatalf("decoded %#v", msg)
+		}
+	}
+}
+
+func TestVisibilityRejectsANonBooleanByte(t *testing.T) {
+	if want := frame(wire.KindVisibility, []byte{2}); !bytes.Equal(badVisibilityGolden, want) {
+		t.Fatalf("fixture %x want %x", badVisibilityGolden, want)
+	}
+	_, err := wire.Read(bytes.NewReader(badVisibilityGolden))
+	requireProtocol(t, err)
 }
 
 func TestRoundTrip(t *testing.T) {

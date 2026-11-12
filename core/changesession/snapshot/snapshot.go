@@ -39,9 +39,15 @@ func (a Adapter) Begin(workspace string) (changesession.Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve snapshot store: %w", err)
 	}
-	if within(store, root) || within(root, store) {
-		return nil, changesession.Refuse(changesession.ReasonWorkspaceUnusable,
-			fmt.Sprintf("snapshot store %s overlaps workspace %s", store, root))
+	for _, pair := range [2][2]string{{store, root}, {root, store}} {
+		overlaps, err := within(pair[0], pair[1])
+		if err != nil {
+			return nil, fmt.Errorf("check snapshot store: %w", err)
+		}
+		if overlaps {
+			return nil, changesession.Refuse(changesession.ReasonWorkspaceUnusable,
+				fmt.Sprintf("snapshot store %s overlaps workspace %s", store, root))
+		}
 	}
 	if err := os.MkdirAll(store, 0o700); err != nil {
 		return nil, fmt.Errorf("create snapshot store: %w", err)
@@ -266,18 +272,37 @@ func (s *session) restore() error {
 }
 
 func (s *session) readWorkspace(mode treeMode) (tree, map[string]fs.FileInfo, error) {
+	for p, before := range s.gits {
+		refusal := changesession.Refuse(changesession.ReasonWorkspaceUnusable,
+			fmt.Sprintf("user .git entry %s was moved, removed, replaced, or is inaccessible", p))
+		full := s.workspace
+		for _, name := range strings.Split(p, "/") {
+			parent, err := os.Lstat(full)
+			if err != nil || !parent.IsDir() {
+				return nil, nil, refusal
+			}
+			for _, protected := range s.gits {
+				if os.SameFile(parent, protected) {
+					return nil, nil, refusal
+				}
+			}
+			entries, err := os.ReadDir(full)
+			if err != nil || !slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name }) {
+				return nil, nil, refusal
+			}
+			full = filepath.Join(full, name)
+		}
+		after, err := os.Lstat(full)
+		if err != nil || !os.SameFile(before, after) {
+			return nil, nil, refusal
+		}
+	}
 	t, gits, err := readTree(s.workspace, mode)
 	if errors.Is(err, fs.ErrNotExist) {
 		t, gits, err = tree{}, map[string]fs.FileInfo{}, nil
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read workspace: %w", err)
-	}
-	for p, before := range s.gits {
-		if after, ok := gits[p]; !ok || !os.SameFile(before, after) {
-			return nil, nil, changesession.Refuse(changesession.ReasonWorkspaceUnusable,
-				fmt.Sprintf("user .git entry %s was moved, removed, or replaced", p))
-		}
 	}
 	return t, gits, nil
 }
@@ -344,8 +369,28 @@ func resolveStore(store string) (string, error) {
 }
 
 // within reports whether path is dir or inside it.
-func within(path, dir string) bool {
-	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
+func within(path, dir string) (bool, error) {
+	dirInfo, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for {
+		info, err := os.Stat(path)
+		if err == nil && os.SameFile(info, dirInfo) {
+			return true, nil
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false, nil
+		}
+		path = parent
+	}
 }
 
 func underAny(p string, dirs map[string]bool) bool {

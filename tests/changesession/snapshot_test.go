@@ -192,8 +192,6 @@ func TestSnapshotUndoOpensUnreadableDirectories(t *testing.T) {
 		t.Run("locked="+locked, func(t *testing.T) {
 			ws := t.TempDir()
 			workspaceFixture(t, ws)
-			mkdir(t, ws, "weather/server/.git", 0o700)
-			write(t, ws, "weather/server/.git/HEAD", "user git", 0o600)
 			want := manifest(t, ws)
 			s := begin(t, ws)
 			write(t, ws, "weather/view/main.go", "turn edit", 0o644)
@@ -445,6 +443,7 @@ func TestSnapshotRefusesMovedUserGit(t *testing.T) {
 	moves := []struct {
 		name, from, to string
 		replacement    bool
+		alias          bool
 	}{
 		{name: "extension renamed", from: "weather", to: "forecast"},
 		{name: "nested parent moved", from: "weather/server", to: "clock/archive"},
@@ -452,6 +451,9 @@ func TestSnapshotRefusesMovedUserGit(t *testing.T) {
 		{name: "git renamed", from: "weather/server/.git", to: "weather/server/repository"},
 		{name: "original path replaced", from: "weather/server/.git", to: "clock/.git", replacement: true},
 		{name: "workspace moved", from: "", to: "../moved"},
+		{name: "renamed parent with alias", from: "weather", to: "forecast", alias: true},
+		{name: "case-only parent rename", from: "weather", to: "WEATHER"},
+		{name: "case-only git rename", from: "weather/server/.git", to: "weather/server/.GIT"},
 	}
 	for kind, create := range entries {
 		for _, move := range moves {
@@ -469,6 +471,9 @@ func TestSnapshotRefusesMovedUserGit(t *testing.T) {
 				if err := os.Rename(from, to); err != nil {
 					t.Fatal(err)
 				}
+				if move.alias {
+					symlink(t, ws, move.from, move.to)
+				}
 				if move.replacement {
 					create(t, ws)
 				}
@@ -483,6 +488,9 @@ func TestSnapshotRefusesMovedUserGit(t *testing.T) {
 				if move.replacement {
 					removeAll(t, ws, "weather/server/.git")
 				}
+				if move.alias {
+					removeAll(t, ws, move.from)
+				}
 				if err := os.Rename(to, from); err != nil {
 					t.Fatal(err)
 				}
@@ -492,6 +500,86 @@ func TestSnapshotRefusesMovedUserGit(t *testing.T) {
 				assertManifest(t, ws, baseline)
 			})
 		}
+	}
+}
+
+func TestSnapshotRefusesRenamedGitBeforeMutating(t *testing.T) {
+	for _, original := range []string{".git", "weather/server/.git"} {
+		for _, mode := range []fs.FileMode{0o000, 0o700} {
+			t.Run(fmt.Sprintf("%s/mode=%o", original, mode), func(t *testing.T) {
+				ws := t.TempDir()
+				workspaceFixture(t, ws)
+				mkdir(t, ws, original, 0o700)
+				write(t, ws, original+"/HEAD", "user repository", 0o600)
+				chmod(t, ws, original, mode)
+				s := begin(t, ws)
+				moved := filepath.Join(filepath.Dir(original), "repository")
+				if err := os.Rename(filepath.Join(ws, original), filepath.Join(ws, moved)); err != nil {
+					t.Fatal(err)
+				}
+				mkdir(t, ws, "locked", 0o000)
+				for _, op := range []func(cs.Session) error{cs.Session.Undo, changes2} {
+					if err := op(s); !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+						t.Fatalf("operation with renamed repository: %v", err)
+					}
+					for path, want := range map[string]fs.FileMode{moved: mode, "locked": 0o000} {
+						info, err := os.Lstat(filepath.Join(ws, path))
+						if err != nil || info.Mode().Perm() != want {
+							t.Fatalf("%s: info %v, err %v, want mode %o", path, info, err, want)
+						}
+					}
+				}
+				if err := os.Rename(filepath.Join(ws, moved), filepath.Join(ws, original)); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Undo(); err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Lstat(filepath.Join(ws, original))
+				if err != nil || info.Mode().Perm() != mode {
+					t.Fatalf("repository after undo: info %v, err %v", info, err)
+				}
+				chmod(t, ws, original, 0o700)
+				data, err := os.ReadFile(filepath.Join(ws, original, "HEAD"))
+				if err != nil || string(data) != "user repository" {
+					t.Fatalf("repository contents %q, err %v", data, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSnapshotRefusesInaccessibleRepositoryBeforeMutating(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny access")
+	}
+	for _, locked := range []string{"", "weather", "weather/server"} {
+		t.Run("locked="+locked, func(t *testing.T) {
+			ws := t.TempDir()
+			workspaceFixture(t, ws)
+			mkdir(t, ws, "weather/server/.git", 0o700)
+			write(t, ws, "weather/server/.git/HEAD", "user repository", 0o600)
+			want := manifest(t, ws)
+			s := begin(t, ws)
+			write(t, ws, "weather/view/main.go", "turn edit", 0o644)
+			info, err := os.Lstat(filepath.Join(ws, locked))
+			if err != nil {
+				t.Fatal(err)
+			}
+			chmod(t, ws, locked, 0o000)
+			if err := s.Undo(); !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+				t.Fatalf("undo with inaccessible repository: %v", err)
+			}
+			lockedInfo, err := os.Lstat(filepath.Join(ws, locked))
+			if err != nil || lockedInfo.Mode().Perm() != 0o000 {
+				t.Fatalf("locked directory after refusal: info %v, err %v", lockedInfo, err)
+			}
+			chmod(t, ws, locked, info.Mode().Perm())
+			if err := s.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			assertManifest(t, ws, want)
+		})
 	}
 }
 
@@ -700,6 +788,43 @@ func TestSnapshotStorePaths(t *testing.T) {
 			if entries, err := os.ReadDir(storePath); err != nil || len(entries) != 0 {
 				t.Fatalf("store holds %v, err %v", entries, err)
 			}
+		})
+	}
+}
+
+func TestSnapshotRefusesCaseAliasedStoreOverlap(t *testing.T) {
+	dir := t.TempDir()
+	writableOnCleanup(t, dir)
+	mkdir(t, dir, "workspace/existing", 0o755)
+	mkdir(t, dir, "storage/workspace", 0o755)
+	info, err := os.Stat(filepath.Join(dir, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias, err := os.Stat(filepath.Join(dir, "WORKSPACE"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("requires a case-insensitive filesystem")
+	}
+	if err != nil || !os.SameFile(info, alias) {
+		t.Fatalf("case alias: info %v, err %v", alias, err)
+	}
+	write(t, dir, "workspace/file", "baseline", 0o644)
+	t.Chdir(dir)
+	for _, tt := range []struct{ workspace, store string }{
+		{workspace: "workspace", store: "WORKSPACE/new/deep/snapshots"},
+		{workspace: "workspace", store: "WORKSPACE/existing"},
+		{workspace: "workspace", store: "WORKSPACE"},
+		{workspace: "WORKSPACE", store: "workspace/new/snapshots"},
+		{workspace: "storage/workspace", store: "STORAGE"},
+		{workspace: filepath.Join(dir, "workspace"), store: filepath.Join(dir, "WORKSPACE", "new", "snapshots")},
+	} {
+		t.Run(tt.workspace+"/"+tt.store, func(t *testing.T) {
+			before := manifest(t, dir)
+			s, err := (snapshot.Adapter{Store: tt.store}).Begin(tt.workspace)
+			if s != nil || !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+				t.Fatalf("session %v, error %v", s, err)
+			}
+			assertManifest(t, dir, before)
 		})
 	}
 }

@@ -104,7 +104,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The SDK builds it in linear memory; the core copies the bytes out once and forwards them unchanged.
   A tree identical to the last one sent (same root hash) is not sent at all.
 - **The component kit lives in the shell.**
-  Design tokens, text styles, and components are drawn by Odin from one token source, so every widget matches the host and none ships its own styling engine.
+  Design tokens and text styles come from [`shell/tokens`](shell/tokens/tokens.odin), and components are drawn by Odin, so every widget matches the host and none ships its own styling engine.
   This is the counterpart of `@babymenu/ui`: a deliberate, tested public surface.
 - **Root layout composes by reference.**
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
@@ -112,6 +112,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The shell keeps a retained tree per widget; while a window is visible it diffs incoming trees by key and hash, re-lays out only dirty subtrees, and repaints only damaged regions through Metal, and while none is visible it only stores them.
   It requests frames from the display link only while something is dirty or a host-owned transition is running, and it draws nothing while no window is visible.
 - **Text.**
+  The pure shell layout's sizing rules and text-measure interface are documented in [`shell/layout`](shell/layout/layout.odin), with Core Text and fixed-advance adapters.
   Shaping and fallback go through Core Text; rasterized glyphs live in a shared atlas that survives popover close, so reopening never re-rasterizes.
 - **Animation is host-owned.**
   Transitions (value tweens, appear/disappear) are declared on nodes and run in the shell, so smooth motion never requires calling into Wasm per frame.

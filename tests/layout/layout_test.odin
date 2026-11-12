@@ -1,0 +1,603 @@
+package layout_test
+
+import "core:math"
+import "core:mem"
+import "core:strings"
+import "core:testing"
+import "core:unicode/utf8"
+import abi "../../shell/abi"
+import "../../shell/layout"
+import "../../shell/tokens"
+
+// Every code point is 10 wide and every line 10 tall, with the baseline 8 down.
+ADVANCE :: f32(10)
+LINE :: f32(10)
+ASCENT :: f32(8)
+
+fixed := layout.Fixed_Measurer {
+	advance = ADVANCE,
+	metrics = {ascent = ASCENT, descent = 2},
+}
+
+// Builder makes a decoded view tree in pre-order without encoding one.
+Builder :: struct {
+	nodes: [dynamic]abi.Node,
+	props: [dynamic]abi.Prop,
+}
+
+// add appends a node under parent, or the root when parent is -1, and returns its index.
+add :: proc(b: ^Builder, kind: abi.Node_Kind, parent: int, text := "") -> int {
+	first := len(b.props)
+	if text != "" {
+		append(&b.props, abi.Prop{id = .Text, value = text})
+	}
+	if kind == .Button {
+		append(&b.props, abi.Prop{id = .Handler, value = u32(1)})
+		append(&b.props, abi.Prop{id = .Payload, value = []byte{}})
+	}
+	append(&b.nodes, abi.Node {
+		key        = u64(len(b.nodes) + 1),
+		kind       = kind,
+		parent     = abi.ROOT_PARENT if parent < 0 else u32(parent),
+		first_prop = first,
+		prop_count = len(b.props) - first,
+	})
+	return len(b.nodes) - 1
+}
+
+view :: proc(b: ^Builder) -> abi.Tree {
+	return abi.Tree{major = abi.ABI_MAJOR, minor = abi.ABI_MINOR, nodes = b.nodes[:], props = b.props[:]}
+}
+
+free_builder :: proc(b: ^Builder) {
+	delete(b.nodes)
+	delete(b.props)
+}
+
+lay :: proc(t: ^testing.T, b: ^Builder, width: f32) -> layout.Tree {
+	out, err := layout.layout(view(b), width, layout.fixed_measurer(&fixed))
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	return out
+}
+
+runs_of :: proc(out: layout.Tree, node: int) -> []layout.Text_Run {
+	n := out.nodes[node]
+	return out.runs[n.first_run:][:n.run_count]
+}
+
+expect_rect :: proc(t: ^testing.T, got: layout.Rect, want: layout.Rect, loc := #caller_location) {
+	testing.expectf(t, got == want, "got %v, want %v", got, want, loc = loc)
+}
+
+expect_run :: proc(t: ^testing.T, run: layout.Text_Run, text: string, x, y: f32, ellipsis := false, loc := #caller_location) {
+	testing.expectf(t, run.text == text, "text %q, want %q", run.text, text, loc = loc)
+	testing.expectf(t, run.x == x && run.y == y, "at (%v, %v), want (%v, %v)", run.x, run.y, x, y, loc = loc)
+	testing.expectf(t, run.baseline == y + ASCENT, "baseline %v, want %v", run.baseline, y + ASCENT, loc = loc)
+	testing.expectf(t, run.ellipsis == ellipsis, "ellipsis %v, want %v", run.ellipsis, ellipsis, loc = loc)
+	want_width := f32(strings.rune_count(text)) * ADVANCE + (ADVANCE if ellipsis else 0)
+	testing.expectf(t, run.width == want_width, "width %v, want %v", run.width, want_width, loc = loc)
+}
+
+// expect_sane checks that every rect and run is finite and not negative, and that runs stay inside their node.
+expect_sane :: proc(t: ^testing.T, out: layout.Tree, loc := #caller_location) {
+	for node, i in out.nodes {
+		r := node.rect
+		for v in ([4]f32{r.x, r.y, r.w, r.h}) {
+			testing.expectf(t, v >= 0 && !math.is_inf(v), "node %d rect %v", i, r, loc = loc)
+		}
+		for run in out.runs[node.first_run:][:node.run_count] {
+			testing.expectf(t, run.node == i, "run of node %d claims %d", i, run.node, loc = loc)
+			testing.expectf(t, run.x >= r.x && run.x + run.width <= r.x + r.w, "node %d run %v leaves %v", i, run, r, loc = loc)
+		}
+	}
+}
+
+@(test)
+empty_tree :: proc(t: ^testing.T) {
+	out, err := layout.layout(abi.Tree{}, 100, layout.fixed_measurer(&fixed))
+	defer layout.destroy(out)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	testing.expect_value(t, len(out.nodes), 0)
+	testing.expect_value(t, len(out.runs), 0)
+}
+
+@(test)
+column_stacks_children :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	first := add(&b, .Text, col, "ab")
+	second := add(&b, .Text, col, "cd")
+	badge := add(&b, .Badge, col, "x")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	badge_h := LINE + 2 * tokens.BADGE_PADDING_Y
+	expect_rect(t, out.nodes[first].rect, {0, 0, 200, LINE})
+	expect_rect(t, out.nodes[second].rect, {0, LINE + tokens.GAP, 200, LINE})
+	expect_rect(t, out.nodes[badge].rect, {0, 2 * (LINE + tokens.GAP), 200, badge_h})
+	expect_rect(t, out.nodes[col].rect, {0, 0, 200, 2 * (LINE + tokens.GAP) + badge_h})
+	expect_run(t, runs_of(out, second)[0], "cd", 0, LINE + tokens.GAP)
+	expect_sane(t, out)
+}
+
+@(test)
+box_stacks_without_gap :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	box := add(&b, .Box, -1)
+	first := add(&b, .Text, box, "ab")
+	second := add(&b, .Text, box, "cd")
+	out := lay(t, &b, 50)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[first].rect, {0, 0, 50, LINE})
+	expect_rect(t, out.nodes[second].rect, {0, LINE, 50, LINE})
+	expect_rect(t, out.nodes[box].rect, {0, 0, 50, 2 * LINE})
+}
+
+@(test)
+row_gives_spare_width_to_growing_children :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	badge := add(&b, .Badge, row, "ab")
+	text := add(&b, .Text, row, "hello")
+	progress := add(&b, .Progress, row)
+	out := lay(t, &b, 300)
+	defer layout.destroy(out)
+
+	badge_w := 2 * ADVANCE + 2 * tokens.BADGE_PADDING_X
+	text_w := 5 * ADVANCE
+	progress_w := 300 - 2 * tokens.GAP - badge_w - text_w
+	badge_h := LINE + 2 * tokens.BADGE_PADDING_Y
+	expect_rect(t, out.nodes[badge].rect, {0, 0, badge_w, badge_h})
+	expect_rect(t, out.nodes[text].rect, {badge_w + tokens.GAP, 0, text_w, LINE})
+	expect_rect(t, out.nodes[progress].rect, {badge_w + text_w + 2 * tokens.GAP, 0, progress_w, tokens.PROGRESS_HEIGHT})
+	expect_rect(t, out.nodes[row].rect, {0, 0, 300, max(badge_h, LINE, tokens.PROGRESS_HEIGHT)})
+	expect_sane(t, out)
+}
+
+@(test)
+row_splits_spare_width_evenly_between_containers :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	left := add(&b, .Column, row)
+	add(&b, .Text, left, "a")
+	right := add(&b, .Column, row)
+	add(&b, .Text, right, "a")
+	out := lay(t, &b, 108)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[left].rect, {0, 0, 50, LINE})
+	expect_rect(t, out.nodes[right].rect, {50 + tokens.GAP, 0, 50, LINE})
+}
+
+@(test)
+row_shrinks_text_before_labels :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	text := add(&b, .Text, row, "aaaa bbbb cccc dddd")
+	badge := add(&b, .Badge, row, "ok")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	badge_w := 2 * ADVANCE + 2 * tokens.BADGE_PADDING_X
+	text_w := 100 - tokens.GAP - badge_w
+	expect_rect(t, out.nodes[text].rect, {0, 0, text_w, 4 * LINE})
+	expect_rect(t, out.nodes[badge].rect, {text_w + tokens.GAP, 0, badge_w, LINE + 2 * tokens.BADGE_PADDING_Y})
+	runs := runs_of(out, text)
+	testing.expect_value(t, len(runs), 4)
+	expect_run(t, runs[3], "dddd", 0, 3 * LINE)
+	expect_run(t, runs_of(out, badge)[0], "ok", text_w + tokens.GAP + tokens.BADGE_PADDING_X, tokens.BADGE_PADDING_Y)
+	expect_sane(t, out)
+}
+
+@(test)
+row_shrinks_labels_when_nothing_else_can :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	first := add(&b, .Badge, row, "aaaa")
+	second := add(&b, .Badge, row, "bbbb")
+	out := lay(t, &b, 2 * (3 * ADVANCE + 2 * tokens.BADGE_PADDING_X) + tokens.GAP)
+	defer layout.destroy(out)
+
+	// Each badge has room for two code points and the ellipsis.
+	expect_run(t, runs_of(out, first)[0], "aa", tokens.BADGE_PADDING_X, tokens.BADGE_PADDING_Y, ellipsis = true)
+	testing.expect_value(t, runs_of(out, second)[0].text, "bb")
+	expect_sane(t, out)
+}
+
+@(test)
+text_wraps_at_spaces_within_the_width :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	text := add(&b, .Text, -1, "hello world  foo")
+	out := lay(t, &b, 60)
+	defer layout.destroy(out)
+
+	runs := runs_of(out, text)
+	testing.expect_value(t, len(runs), 3)
+	expect_run(t, runs[0], "hello", 0, 0)
+	expect_run(t, runs[1], "world", 0, LINE)
+	expect_run(t, runs[2], "foo", 0, 2 * LINE)
+	expect_rect(t, out.nodes[text].rect, {0, 0, 60, 3 * LINE})
+	expect_sane(t, out)
+}
+
+@(test)
+text_fills_a_line_exactly :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	text := add(&b, .Text, -1, "abc def")
+	out := lay(t, &b, 3 * ADVANCE)
+	defer layout.destroy(out)
+
+	runs := runs_of(out, text)
+	testing.expect_value(t, len(runs), 2)
+	expect_run(t, runs[0], "abc", 0, 0)
+	expect_run(t, runs[1], "def", 0, LINE)
+}
+
+@(test)
+text_breaks_lines_at_line_feeds :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	text := add(&b, .Text, -1, "a\r\n\n b")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	runs := runs_of(out, text)
+	testing.expect_value(t, len(runs), 2)
+	expect_run(t, runs[0], "a", 0, 0)
+	expect_run(t, runs[1], " b", 0, 2 * LINE)
+	expect_rect(t, out.nodes[text].rect, {0, 0, 100, 3 * LINE})
+}
+
+@(test)
+text_breaks_multibyte_words_on_code_points :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	text := add(&b, .Text, -1, "ééééé")
+	out := lay(t, &b, 2 * ADVANCE)
+	defer layout.destroy(out)
+
+	runs := runs_of(out, text)
+	testing.expect_value(t, len(runs), 3)
+	expect_run(t, runs[0], "éé", 0, 0)
+	expect_run(t, runs[2], "é", 0, 2 * LINE)
+}
+
+@(test)
+very_long_unbroken_text_breaks_within_the_width :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	long := strings.repeat("x", 100_000)
+	defer delete(long)
+	text := add(&b, .Text, -1, long)
+	out := lay(t, &b, 95)
+	defer layout.destroy(out)
+
+	runs := runs_of(out, text)
+	testing.expect_value(t, len(runs), 100_000 / 9 + 1)
+	joined := strings.builder_make()
+	defer strings.builder_destroy(&joined)
+	for run in runs {
+		testing.expect(t, run.width <= 95)
+		strings.write_string(&joined, run.text)
+	}
+	testing.expect(t, strings.to_string(joined) == long)
+	expect_rect(t, out.nodes[text].rect, {0, 0, 95, f32(len(runs)) * LINE})
+}
+
+@(test)
+very_long_text_with_words_keeps_every_word :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	long := strings.repeat("lorem ipsum ", 20_000)
+	defer delete(long)
+	text := add(&b, .Text, -1, long)
+	out := lay(t, &b, 300)
+	defer layout.destroy(out)
+
+	runs := runs_of(out, text)
+	// Thirty columns hold "lorem ipsum lorem ipsum lorem" and no more.
+	testing.expect_value(t, len(runs), 8_000)
+	words := 0
+	for run in runs {
+		testing.expect(t, run.width <= 300)
+		words += strings.count(run.text, " ") + 1
+	}
+	testing.expect_value(t, words, 40_000)
+}
+
+@(test)
+labels_truncate_with_an_ellipsis :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	badge := add(&b, .Badge, col, "hello world")
+	button := add(&b, .Button, col, "ab cdef")
+	status := add(&b, .Status, col, "two\nlines")
+	card := add(&b, .Card, col, "a long title")
+	out := lay(t, &b, 60)
+	defer layout.destroy(out)
+
+	// Badge: 48 inside the padding, so three code points and the ellipsis.
+	badge_y := out.nodes[badge].rect.y
+	expect_run(t, runs_of(out, badge)[0], "hel", tokens.BADGE_PADDING_X, badge_y + tokens.BADGE_PADDING_Y, ellipsis = true)
+	// Button: 40 inside the padding; the cut lands after a space, which is dropped.
+	button_y := out.nodes[button].rect.y
+	expect_run(t, runs_of(out, button)[0], "ab", tokens.BUTTON_PADDING_X, button_y + tokens.BUTTON_PADDING_Y, ellipsis = true)
+	// Status: a label keeps its first line and marks the rest as cut.
+	status_y := out.nodes[status].rect.y
+	expect_run(t, runs_of(out, status)[0], "two", tokens.STATUS_DOT + tokens.STATUS_GAP, status_y, ellipsis = true)
+	// Card: the title is one line inside the padding, and the cut drops a space too.
+	card_y := out.nodes[card].rect.y
+	expect_run(t, runs_of(out, card)[0], "a", tokens.CARD_PADDING, card_y + tokens.CARD_PADDING, ellipsis = true)
+	expect_sane(t, out)
+}
+
+@(test)
+label_that_fits_is_whole :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	badge := add(&b, .Badge, -1, "ok")
+	out := lay(t, &b, 2 * ADVANCE + 2 * tokens.BADGE_PADDING_X)
+	defer layout.destroy(out)
+
+	expect_run(t, runs_of(out, badge)[0], "ok", tokens.BADGE_PADDING_X, tokens.BADGE_PADDING_Y)
+}
+
+@(test)
+label_too_narrow_for_the_ellipsis_has_no_run :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	badge := add(&b, .Badge, -1, "ok")
+	out := lay(t, &b, 2 * tokens.BADGE_PADDING_X + ADVANCE / 2)
+	defer layout.destroy(out)
+
+	testing.expect_value(t, len(runs_of(out, badge)), 0)
+	expect_rect(t, out.nodes[badge].rect, {0, 0, 2 * tokens.BADGE_PADDING_X + ADVANCE / 2, LINE + 2 * tokens.BADGE_PADDING_Y})
+}
+
+@(test)
+kit_leaves :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	button := add(&b, .Button, col, "go")
+	status := add(&b, .Status, col, "ok")
+	bare := add(&b, .Status, col)
+	progress := add(&b, .Progress, col)
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	button_h := LINE + 2 * tokens.BUTTON_PADDING_Y
+	status_h := max(tokens.STATUS_DOT, LINE)
+	expect_rect(t, out.nodes[button].rect, {0, 0, 100, button_h})
+	expect_run(t, runs_of(out, button)[0], "go", tokens.BUTTON_PADDING_X, tokens.BUTTON_PADDING_Y)
+	status_y := button_h + tokens.GAP
+	expect_rect(t, out.nodes[status].rect, {0, status_y, 100, status_h})
+	expect_run(t, runs_of(out, status)[0], "ok", tokens.STATUS_DOT + tokens.STATUS_GAP, status_y + (status_h - LINE) / 2)
+	bare_y := status_y + status_h + tokens.GAP
+	expect_rect(t, out.nodes[bare].rect, {0, bare_y, 100, status_h})
+	testing.expect_value(t, out.nodes[bare].run_count, 0)
+	expect_rect(t, out.nodes[progress].rect, {0, bare_y + status_h + tokens.GAP, 100, tokens.PROGRESS_HEIGHT})
+	expect_sane(t, out)
+}
+
+@(test)
+nested_cards :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	outer := add(&b, .Card, -1, "Outer")
+	inner := add(&b, .Card, outer, "Inner")
+	text := add(&b, .Text, inner, "hi")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	p := tokens.CARD_PADDING
+	head := LINE + tokens.CARD_TITLE_GAP
+	inner_h := 2 * p + head + LINE
+	expect_rect(t, out.nodes[outer].rect, {0, 0, 200, 2 * p + head + inner_h})
+	expect_rect(t, out.nodes[inner].rect, {p, p + head, 200 - 2 * p, inner_h})
+	expect_rect(t, out.nodes[text].rect, {2 * p, 2 * p + 2 * head, 200 - 4 * p, LINE})
+	expect_run(t, runs_of(out, outer)[0], "Outer", p, p)
+	expect_run(t, runs_of(out, inner)[0], "Inner", 2 * p, 2 * p + head)
+	expect_run(t, runs_of(out, text)[0], "hi", 2 * p, 2 * p + 2 * head)
+	expect_sane(t, out)
+}
+
+@(test)
+untitled_card_starts_children_at_the_padding :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1)
+	text := add(&b, .Text, card, "hi")
+	empty := add(&b, .Card, card, "Empty")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	p := tokens.CARD_PADDING
+	empty_h := 2 * p + LINE
+	expect_rect(t, out.nodes[text].rect, {p, p, 100 - 2 * p, LINE})
+	expect_rect(t, out.nodes[empty].rect, {p, p + LINE + tokens.GAP, 100 - 2 * p, empty_h})
+	expect_rect(t, out.nodes[card].rect, {0, 0, 100, 2 * p + LINE + tokens.GAP + empty_h})
+	testing.expect_value(t, out.nodes[card].run_count, 0)
+}
+
+@(test)
+runs_are_in_pre_order :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	card := add(&b, .Card, col, "T")
+	add(&b, .Text, card, "aaaa bbbb cccc dddd")
+	add(&b, .Badge, col, "c")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	order := [?]int{1, 2, 2, 2, 2, 3}
+	testing.expect_value(t, len(out.runs), len(order))
+	for run, i in out.runs {
+		testing.expect_value(t, run.node, order[i])
+	}
+}
+
+@(test)
+children_of_a_leaf_take_no_space :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	add(&b, .Text, col, "a")
+	text := add(&b, .Text, col, "b")
+	hidden := add(&b, .Card, text, "hidden")
+	deeper := add(&b, .Text, hidden, "deeper")
+	after := add(&b, .Badge, col, "c")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	origin := out.nodes[text].rect
+	expect_rect(t, out.nodes[hidden].rect, {origin.x, origin.y, 0, 0})
+	expect_rect(t, out.nodes[deeper].rect, {origin.x, origin.y, 0, 0})
+	testing.expect_value(t, out.nodes[hidden].run_count, 0)
+	testing.expect_value(t, out.nodes[deeper].run_count, 0)
+	testing.expect_value(t, out.nodes[after].rect.y, 2 * (LINE + tokens.GAP))
+	testing.expect_value(t, len(out.runs), 3)
+}
+
+zero_width_tree :: proc(b: ^Builder) {
+	col := add(b, .Column, -1)
+	add(b, .Text, col, "some text")
+	add(b, .Badge, col, "badge")
+	add(b, .Button, col, "button")
+	add(b, .Status, col, "status")
+	add(b, .Progress, col)
+	card := add(b, .Card, col, "card")
+	add(b, .Text, card, "inside")
+	row := add(b, .Row, col)
+	add(b, .Text, row, "left")
+	add(b, .Badge, row, "right")
+	add(b, .Box, col)
+}
+
+@(test)
+zero_width_lays_out_without_runs :: proc(t: ^testing.T) {
+	for width in ([?]f32{0, -50, math.nan_f32(), math.inf_f32(1), math.inf_f32(-1)}) {
+		b: Builder
+		defer free_builder(&b)
+		zero_width_tree(&b)
+		out := lay(t, &b, width)
+		defer layout.destroy(out)
+
+		testing.expectf(t, len(out.runs) == 0, "width %v: %d runs", width, len(out.runs))
+		for node, i in out.nodes {
+			testing.expectf(t, node.rect.w == 0, "width %v: node %d is %v wide", width, i, node.rect.w)
+		}
+		expect_sane(t, out)
+	}
+}
+
+@(test)
+narrow_row_never_overflows :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	for _ in 0 ..< 5 {
+		add(&b, .Badge, row, "abc")
+	}
+	out := lay(t, &b, 12)
+	defer layout.destroy(out)
+
+	for child in 1 ..< len(out.nodes) {
+		r := out.nodes[child].rect
+		testing.expectf(t, r.x + r.w <= 12.001, "child %d ends at %v", child, r.x + r.w)
+	}
+	expect_sane(t, out)
+}
+
+// A measurer that lies: fit answers past the end and inside code points, and width is not a number.
+@(test)
+misbehaving_measurer_cannot_break_layout :: proc(t: ^testing.T) {
+	liar := layout.Measurer {
+		width = proc(_: rawptr, text: string, _: tokens.Text_Style) -> f32 {
+			return math.nan_f32() if len(text) % 2 == 0 else -1
+		},
+		fit = proc(_: rawptr, text: string, _: tokens.Text_Style, _: f32) -> int {
+			return len(text) + 7 if len(text) % 3 == 0 else 1
+		},
+		metrics = proc(_: rawptr, _: tokens.Text_Style) -> layout.Font_Metrics {
+			return {ascent = math.inf_f32(1), descent = math.nan_f32(), leading = -3}
+		},
+	}
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	add(&b, .Text, col, "héllo wörld ✓ ok")
+	add(&b, .Badge, col, "ééé")
+	card := add(&b, .Card, col, "tïtle")
+	add(&b, .Status, card, "s")
+	out, err := layout.layout(view(&b), 100, liar)
+	defer layout.destroy(out)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	for run in out.runs {
+		testing.expectf(t, utf8.valid_string(run.text), "run %q splits a code point", run.text)
+	}
+	expect_sane(t, out)
+}
+
+@(test)
+allocation_failure_returns_an_error :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	add(&b, .Text, col, "a b c")
+	buf: [64]byte
+	arena: mem.Arena
+	mem.arena_init(&arena, buf[:])
+	out, err := layout.layout(view(&b), 100, layout.fixed_measurer(&fixed), mem.arena_allocator(&arena))
+	testing.expect_value(t, err, mem.Allocator_Error.Out_Of_Memory)
+	testing.expect_value(t, len(out.nodes), 0)
+}
+
+// Widest records the longest text layout ever offers to fit.
+Widest :: struct {
+	fixed: layout.Measurer,
+	most:  int,
+}
+
+@(test)
+fit_is_offered_a_window_not_the_rest_of_the_text :: proc(t: ^testing.T) {
+	w := Widest {
+		fixed = layout.fixed_measurer(&fixed),
+	}
+	m := layout.Measurer {
+		data = &w,
+		width = proc(data: rawptr, text: string, style: tokens.Text_Style) -> f32 {
+			w := (^Widest)(data)
+			return w.fixed.width(w.fixed.data, text, style)
+		},
+		fit = proc(data: rawptr, text: string, style: tokens.Text_Style, max_width: f32) -> int {
+			w := (^Widest)(data)
+			w.most = max(w.most, len(text))
+			return w.fixed.fit(w.fixed.data, text, style, max_width)
+		},
+		metrics = proc(data: rawptr, style: tokens.Text_Style) -> layout.Font_Metrics {
+			w := (^Widest)(data)
+			return w.fixed.metrics(w.fixed.data, style)
+		},
+	}
+	b: Builder
+	defer free_builder(&b)
+	long := strings.repeat("x", 100_000)
+	defer delete(long)
+	add(&b, .Text, -1, long)
+	out, err := layout.layout(view(&b), 95, m)
+	defer layout.destroy(out)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	testing.expectf(t, w.most <= 1024, "fit was offered %d bytes for nine-character lines", w.most)
+}

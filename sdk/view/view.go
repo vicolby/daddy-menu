@@ -42,7 +42,7 @@ func Row(children ...Node) Node { return Node{kind: abi.KindRow, children: child
 // Column lays its children out vertically.
 func Column(children ...Node) Node { return Node{kind: abi.KindColumn, children: children} }
 
-// Text is a run of text.
+// Text follows the shell's text-flow rules; see shell/layout/layout.odin.
 func Text(text string) Node { return labeled(abi.KindText, text) }
 
 // Card is a titled kit container.

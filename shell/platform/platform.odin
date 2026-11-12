@@ -1,5 +1,5 @@
 // Package platform is the shell's only door to macOS: every AppKit and Objective-C call lives here.
-// The rest of the shell sees a tray click and the popover window becoming visible or hidden, and asks for show or hide.
+// The rest of the shell receives tray clicks and visibility changes, queries window size and scale, and requests show, hide, or a frame.
 // It never sees Objective-C messaging, the run loop, or window flags.
 package platform
 
@@ -162,12 +162,16 @@ hide :: proc() {
 	state.events.visibility_changed(state.events.data, false)
 }
 
+// window_size returns content dimensions in points and backing pixels per point, including while hidden.
+// Call on the main thread after run has initialized the window.
 window_size :: proc() -> (width, height, scale: f64) {
 	view := msg_send(^NS.View, state.panel, "contentView")
 	bounds := msg_send(NS.Rect, view, "bounds")
 	return f64(bounds.size.width), f64(bounds.size.height), f64(msg_send(NS.Float, state.panel, "backingScaleFactor"))
 }
 
+// request_frame invalidates the visible content for an on-demand AppKit draw; hidden requests do nothing.
+// Call on the main thread after run has initialized the window. No timer or continuous display link is started.
 request_frame :: proc() {
 	if !state.visible {
 		return

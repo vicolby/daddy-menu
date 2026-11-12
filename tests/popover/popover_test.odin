@@ -145,4 +145,3 @@ opening_requests_one_frame_and_hidden_changes_request_none :: proc(t: ^testing.T
 	popover.open(&p)
 	testing.expect_value(t, f.frames, 2)
 }
-

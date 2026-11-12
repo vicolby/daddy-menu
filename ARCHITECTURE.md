@@ -37,7 +37,8 @@ Extensions never reach the filesystem, network, or a process except through host
 ```
 
 - **Two host processes, one wire.**
-  The shell is the login item; it spawns the core as a bundled helper, talks to it over a shell-named Unix domain socket with length-prefixed binary frames, and restarts it with a capped backoff if it dies, reporting each restart.
+  In packaged releases, the shell is the login item; the development bundle follows the separate identity and launch restrictions documented by `BUNDLE` in the [`Makefile`](Makefile).
+  The shell spawns the core as a bundled helper, talks to it over a shell-named Unix domain socket with length-prefixed binary frames, and restarts it with a capped backoff if it dies, reporting each restart.
   The core accepts one shell connection and closes the listener; both sides exchange hello frames and log the negotiated protocol version.
   A protocol major mismatch is refused with an error naming both versions; the shell reports a terminal down state rather than retrying.
   The core exits when the socket closes. From spawn, it also watches an inherited pipe on stdin, whose EOF ends the core even before the shell connects, so it can never outlive the shell.

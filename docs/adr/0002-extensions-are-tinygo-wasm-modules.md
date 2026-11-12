@@ -11,4 +11,6 @@ Wasm gives each extension its own memory, an import list the host chooses, and e
 ## Consequences
 
 TinyGo is a subset of Go, so some reflection-heavy and OS-dependent standard library packages do not work.
-TinyGo needs a full Go toolchain to build, which leaves bundling a Go toolchain or requiring the user's own as an open question in `ARCHITECTURE.md`.
+TinyGo needs a full Go toolchain to build.
+v1 builds with the developer's pinned TinyGo and a Go version that TinyGo supports, both found on `PATH`, and the builder reports a missing or unsupported toolchain as an error naming the required versions.
+Bundling TinyGo and a Go toolchain into the app is a packaging decision deferred past v1, kept as an open question in `ARCHITECTURE.md`.

@@ -38,7 +38,8 @@ ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
 	@mkdir -p build
-	@for d in $(GO_DIRS); do (cd $$d && if go list -f '{{.Name}}' ./... | grep -qx main; then go build -o $(CURDIR)/build/ ./...; else go build ./...; fi) || exit 1; done
+	@# Extension view modules are Wasm built by the core, so their main packages are only compiled here.
+	@for d in $(GO_DIRS); do (cd $$d && if [ $$d != extensions ] && go list -f '{{.Name}}' ./... | grep -qx main; then go build -o $(CURDIR)/build/ ./...; else go build ./...; fi) || exit 1; done
 endif
 ifeq ($(wildcard shell/*.odin),)
 	@echo "odin: no shell sources, skip"

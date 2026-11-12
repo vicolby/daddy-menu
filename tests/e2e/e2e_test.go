@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/tests/wireclient"
 )
@@ -37,13 +39,17 @@ func binaries(t *testing.T) string {
 		if buildErr != nil {
 			return
 		}
-		goBuild := exec.Command("go", "build", "-o", filepath.Join(buildDir, "core"), "./cmd/core")
+		binDir := filepath.Join(buildDir, "DaddyMenu.app", "Contents", "MacOS")
+		if buildErr = os.MkdirAll(binDir, 0o755); buildErr != nil {
+			return
+		}
+		goBuild := exec.Command("go", "build", "-o", filepath.Join(binDir, "core"), "./cmd/core")
 		goBuild.Dir = filepath.Join("..", "..", "core")
 		if out, err := goBuild.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("build core: %w\n%s", err, out)
 			return
 		}
-		odinBuild := exec.Command("odin", "build", filepath.Join("..", "..", "shell"), "-out:"+filepath.Join(buildDir, "shell"))
+		odinBuild := exec.Command("odin", "build", filepath.Join("..", "..", "shell"), "-out:"+filepath.Join(binDir, "shell"))
 		if out, err := odinBuild.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("build shell: %w\n%s", err, out)
 		}
@@ -51,7 +57,7 @@ func binaries(t *testing.T) string {
 	if buildErr != nil {
 		t.Fatal(buildErr)
 	}
-	return buildDir
+	return filepath.Join(buildDir, "DaddyMenu.app", "Contents", "MacOS")
 }
 
 func TestMain(m *testing.M) {
@@ -143,6 +149,7 @@ func startCore(t *testing.T) (*exec.Cmd, *logs, string) {
 	t.Helper()
 	path := filepath.Join(shortTemp(t), "s")
 	cmd := exec.Command(filepath.Join(binaries(t), "core"), "--socket", path)
+	cmd.Env = append(os.Environ(), "HOME="+shortTemp(t))
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -153,10 +160,12 @@ func startCore(t *testing.T) (*exec.Cmd, *logs, string) {
 	return cmd, l, path
 }
 
-func startShell(t *testing.T, dir string) (*exec.Cmd, *logs) {
+// startShell runs the shell in dir with a private home directory, unless env names another.
+func startShell(t *testing.T, dir string, env ...string) (*exec.Cmd, *logs) {
 	t.Helper()
 	cmd := exec.Command(filepath.Join(dir, "shell"))
-	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t))
+	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
+	cmd.Env = append(cmd.Env, env...)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -255,7 +264,10 @@ func TestShellStartsTheCoreAndTheCoreExitsWhenTheShellIsKilled(t *testing.T) {
 }
 
 func TestCoreExitsWhenTheShellIsKilledBeforeConnecting(t *testing.T) {
-	dir := shortTemp(t)
+	dir := filepath.Join(shortTemp(t), "DaddyMenu.app", "Contents", "MacOS")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"shell", "core"} {
 		data, err := os.ReadFile(filepath.Join(binaries(t), name))
 		if err != nil {
@@ -300,6 +312,7 @@ func TestCoreExitsWhenTheLifetimePipeCloses(t *testing.T) {
 			defer r.Close()
 			defer w.Close()
 			cmd := exec.Command(filepath.Join(binaries(t), "core"), "--socket", path, "--shell-lifetime-stdin")
+			cmd.Env = append(os.Environ(), "HOME="+shortTemp(t))
 			cmd.Stdin = r
 			l, closeWrite := capture(t, cmd)
 			if err := cmd.Start(); err != nil {
@@ -356,7 +369,10 @@ func TestShellRestartsAKilledCoreAndReportsIt(t *testing.T) {
 }
 
 func TestShellRefusesAMismatchedCore(t *testing.T) {
-	dir := shortTemp(t)
+	dir := filepath.Join(shortTemp(t), "DaddyMenu.app", "Contents", "MacOS")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	shellBin, err := os.ReadFile(filepath.Join(binaries(t), "shell"))
 	if err != nil {
 		t.Fatal(err)
@@ -377,6 +393,77 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 	}
 	if containsLine(l.seen, `restarting`) {
 		t.Fatalf("a mismatch was retried, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+}
+
+func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
+	home := shortTemp(t)
+	ws := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
+	set, err := seed.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, l := startShell(t, binaries(t), "HOME="+home)
+	m := l.waitFor(`shell: connected to core pid=(\d+)`)
+	if !containsLine(l.seen, `core: seeded workspace .*extensions: wrote \d+, removed 0`) {
+		t.Fatalf("no seed report, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+	assertSeeded(t, ws, set)
+
+	starterView := filepath.Join(ws, "starter", "view", "main.go")
+	if err := os.WriteFile(starterView, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(ws, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(ws, "mine", "view", "main.go")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	l.waitFor(`shell: core restarting`)
+	l.waitFor(`core: seeded workspace .*extensions: wrote 2, removed 0`)
+	l.waitFor(`shell: connected to core`)
+	assertSeeded(t, ws, set)
+	if data, err := os.ReadFile(mine); err != nil || string(data) != "package main\n" {
+		t.Fatalf("user extension changed: %q %v", data, err)
+	}
+}
+
+func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
+	home := shortTemp(t)
+	state := filepath.Join(home, ".daddy-menu")
+	if err := os.WriteFile(state, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, l := startShell(t, binaries(t), "HOME="+home)
+	l.waitFor(`shell: connected to core`)
+	if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
+		t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+}
+
+func assertSeeded(t *testing.T, ws string, set seed.Set) {
+	t.Helper()
+	for path, want := range set.Files {
+		got, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(want) {
+			t.Fatalf("%s differs from the managed copy", path)
+		}
 	}
 }
 

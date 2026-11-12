@@ -7,7 +7,10 @@ require (
 	github.com/vicolby/daddy-menu/sdk v0.0.0
 )
 
+require github.com/vicolby/daddy-menu/extensions v0.0.0 // indirect
+
 replace (
 	github.com/vicolby/daddy-menu/core => ../core
+	github.com/vicolby/daddy-menu/extensions => ../extensions
 	github.com/vicolby/daddy-menu/sdk => ../sdk
 )

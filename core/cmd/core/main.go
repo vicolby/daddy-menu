@@ -8,8 +8,11 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/wireserver"
 )
 
@@ -39,6 +42,7 @@ func run(args []string, stderr io.Writer) int {
 			cancel()
 		}()
 	}
+	seedWorkspace(stderr)
 	if err := serve(ctx, *socket, stderr); err != nil {
 		if ctx.Err() != nil {
 			fmt.Fprintln(stderr, "core: shell gone, exiting")
@@ -48,6 +52,48 @@ func run(args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// seedWorkspace restores the managed defaults. A failure is logged with its path and never stops launch.
+func seedWorkspace(stderr io.Writer) {
+	logErr := func(err error) { logSeedErr(stderr, err) }
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		logErr(err)
+		return
+	}
+	home, _ := os.UserHomeDir()
+	dir, err := statedir.Dir(exe, home)
+	if err != nil {
+		logErr(err)
+		return
+	}
+	set, err := seed.Defaults()
+	if err != nil {
+		logErr(err)
+		return
+	}
+	report, err := seed.Seed(statedir.Workspace(dir), set)
+	if report.Workspace != "" {
+		fmt.Fprintf(stderr, "core: seeded workspace %s: wrote %d, removed %d\n", report.Workspace, len(report.Written), len(report.Removed))
+	}
+	if err != nil {
+		logErr(err)
+	}
+}
+
+// logSeedErr logs each failure joined into err on its own line.
+func logSeedErr(stderr io.Writer, err error) {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range joined.Unwrap() {
+			logSeedErr(stderr, e)
+		}
+		return
+	}
+	fmt.Fprintf(stderr, "core: seed: %v\n", err)
 }
 
 func serve(ctx context.Context, socket string, stderr io.Writer) error {

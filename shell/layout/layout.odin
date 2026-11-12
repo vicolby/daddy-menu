@@ -1,0 +1,631 @@
+// Package layout positions every node of a decoded view tree within a width.
+// It is pure: text is measured through a Measurer, and every spacing and size comes from tokens.
+//
+// Box and column stack their children, box with no gap; a row places them side by side.
+// Children of a stack take its full width. A row gives each child its preferred width, shares what is left among the
+// children that grow (containers and progress), and when space runs short shrinks text and containers before labels.
+// Text wraps at spaces and breaks an unbroken word at a cluster boundary; card titles and badge, button, and status
+// labels stay on one line and end in an ellipsis when cut short.
+// Children of a leaf kind take no space and carry no runs.
+package layout
+
+import "core:math"
+import "core:mem"
+import "core:strings"
+import abi "../abi"
+import "../tokens"
+
+// FIT_WINDOW is the first prefix length, in bytes, offered to Measurer.fit; it doubles while the whole window fits,
+// so a line costs time in proportion to its own length, not to the rest of the text.
+@(private)
+FIT_WINDOW :: 256
+
+Rect :: struct {
+	x, y, w, h: f32,
+}
+
+// Font_Metrics is the vertical extent of one text style. A line is ascent + descent + leading tall.
+Font_Metrics :: struct {
+	ascent:  f32,
+	descent: f32,
+	leading: f32,
+}
+
+// Measurer is text measurement as a dependency.
+// width is the advance width of text set on one line in style.
+// fit is the byte length of the longest prefix of text, ending on a cluster boundary, whose width is at most max_width.
+// metrics is style's vertical extent.
+Measurer :: struct {
+	data:    rawptr,
+	width:   proc(data: rawptr, text: string, style: tokens.Text_Style) -> f32,
+	fit:     proc(data: rawptr, text: string, style: tokens.Text_Style, max_width: f32) -> int,
+	metrics: proc(data: rawptr, style: tokens.Text_Style) -> Font_Metrics,
+}
+
+// Text_Run is one line of text to draw. text aliases the view tree's input.
+// When ellipsis is set, tokens.ELLIPSIS follows text, and width covers both.
+// x and y are the top left of the line, and baseline is the y of its baseline.
+Text_Run :: struct {
+	node:     int,
+	style:    tokens.Text_Style,
+	text:     string,
+	ellipsis: bool,
+	x:        f32,
+	y:        f32,
+	baseline: f32,
+	width:    f32,
+}
+
+// Node is where one view tree node sits, and its runs, runs[first_run:][:run_count].
+Node :: struct {
+	rect:      Rect,
+	first_run: int,
+	run_count: int,
+}
+
+// Tree is a laid-out view tree. nodes[i] is the view tree's nodes[i], and nodes[0], the root, spans the width.
+// Runs are in pre-order. Tree is valid while the view tree's input is.
+Tree :: struct {
+	nodes: []Node,
+	runs:  []Text_Run,
+}
+
+// destroy frees a laid-out tree. allocator is the one given to layout.
+destroy :: proc(tree: Tree, allocator := context.allocator) {
+	delete(tree.nodes, allocator)
+	delete(tree.runs, allocator)
+}
+
+@(private)
+Context :: struct {
+	view:         abi.Tree,
+	m:            Measurer,
+	line_height:  [tokens.Text_Style]f32,
+	ascent:       [tokens.Text_Style]f32,
+	nodes:        []Node,
+	runs:         [dynamic]Text_Run,
+	first_child:  []int,
+	next_sibling: []int,
+	shown:        []bool,
+	min:          []f32,
+	pref:         []f32,
+	head:         []f32,
+}
+
+// layout positions every node of tree, a tree abi.decode returned, within available_width.
+// A width that is negative or not finite is zero. An empty tree lays out to an empty tree.
+// On error the returned tree is empty and owns nothing.
+layout :: proc(tree: abi.Tree, available_width: f32, m: Measurer, allocator := context.allocator) -> (out: Tree, err: mem.Allocator_Error) {
+	n := len(tree.nodes)
+	if n == 0 {
+		return
+	}
+	c := Context {
+		view = tree,
+		m    = m,
+	}
+	for style in tokens.Text_Style {
+		metrics := m.metrics(m.data, style)
+		c.ascent[style] = sane(metrics.ascent)
+		c.line_height[style] = sane(metrics.ascent) + sane(metrics.descent) + sane(metrics.leading)
+	}
+
+	c.nodes = make([]Node, n, allocator) or_return
+	defer if err != nil {
+		delete(c.nodes, allocator)
+	}
+	c.runs = make([dynamic]Text_Run, 0, n, allocator) or_return
+	defer if err != nil {
+		delete(c.runs)
+	}
+	c.first_child = make([]int, n, allocator) or_return
+	defer delete(c.first_child, allocator)
+	c.next_sibling = make([]int, n, allocator) or_return
+	defer delete(c.next_sibling, allocator)
+	c.shown = make([]bool, n, allocator) or_return
+	defer delete(c.shown, allocator)
+	c.min = make([]f32, n, allocator) or_return
+	defer delete(c.min, allocator)
+	c.pref = make([]f32, n, allocator) or_return
+	defer delete(c.pref, allocator)
+	c.head = make([]f32, n, allocator) or_return
+	defer delete(c.head, allocator)
+
+	link(&c, allocator) or_return
+	for i := n - 1; i >= 0; i -= 1 {
+		if c.shown[i] {
+			intrinsic(&c, i)
+		}
+	}
+	c.nodes[0].rect.w = sane(available_width)
+	for i in 0 ..< n {
+		if c.shown[i] {
+			assign_widths(&c, i)
+		}
+	}
+	for i in 0 ..< n {
+		if c.shown[i] {
+			leaf_content(&c, i) or_return
+		}
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		if c.shown[i] {
+			container_height(&c, i)
+		}
+	}
+	for i in 0 ..< n {
+		position(&c, i)
+	}
+
+	// The slice in the tree loses the capacity, so destroy can only free an exact fit.
+	shrink(&c.runs) or_return
+	out = Tree {
+		nodes = c.nodes,
+		runs  = c.runs[:],
+	}
+	return
+}
+
+// link builds child lists and marks the nodes that take space: the root and every child of a shown container.
+@(private)
+link :: proc(c: ^Context, allocator: mem.Allocator) -> mem.Allocator_Error {
+	last_child := make([]int, len(c.nodes), allocator) or_return
+	defer delete(last_child, allocator)
+	for i in 0 ..< len(c.nodes) {
+		c.first_child[i] = -1
+		c.next_sibling[i] = -1
+		last_child[i] = -1
+	}
+	c.shown[0] = true
+	for i in 1 ..< len(c.nodes) {
+		parent := int(c.view.nodes[i].parent)
+		if u64(c.view.nodes[i].parent) >= u64(i) {
+			continue
+		}
+		if last_child[parent] < 0 {
+			c.first_child[parent] = i
+		} else {
+			c.next_sibling[last_child[parent]] = i
+		}
+		last_child[parent] = i
+		c.shown[i] = c.shown[parent] && is_container(c.view.nodes[parent].kind)
+	}
+	return nil
+}
+
+// intrinsic sets the narrowest width a node takes before its labels are cut, and the width it takes unconstrained.
+@(private)
+intrinsic :: proc(c: ^Context, i: int) {
+	kind := c.view.nodes[i].kind
+	text := text_prop(c.view, i)
+	switch kind {
+	case .Text:
+		c.min[i] = 0
+		c.pref[i] = text_width(c, text, .Body)
+	case .Badge:
+		c.pref[i] = label_width(c, text, .Label) + 2 * tokens.BADGE_PADDING_X
+		c.min[i] = c.pref[i]
+	case .Button:
+		c.pref[i] = label_width(c, text, .Body) + 2 * tokens.BUTTON_PADDING_X
+		c.min[i] = c.pref[i]
+	case .Status:
+		c.pref[i] = tokens.STATUS_DOT
+		if text != "" {
+			c.pref[i] += tokens.STATUS_GAP + label_width(c, text, .Body)
+		}
+		c.min[i] = c.pref[i]
+	case .Progress:
+		c.min[i] = tokens.PROGRESS_MIN_WIDTH
+		c.pref[i] = tokens.PROGRESS_MIN_WIDTH
+	case .Box, .Column, .Card:
+		lo, hi: f32
+		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+			lo = max(lo, c.min[child])
+			hi = max(hi, c.pref[child])
+		}
+		if kind == .Card {
+			hi = max(hi, label_width(c, text, .Title))
+			lo += 2 * tokens.CARD_PADDING
+			hi += 2 * tokens.CARD_PADDING
+		}
+		c.min[i] = lo
+		c.pref[i] = hi
+	case .Row:
+		lo, hi: f32
+		count := 0
+		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+			lo += c.min[child]
+			hi += c.pref[child]
+			count += 1
+		}
+		if count > 1 {
+			lo += tokens.GAP * f32(count - 1)
+			hi += tokens.GAP * f32(count - 1)
+		}
+		c.min[i] = lo
+		c.pref[i] = hi
+	}
+}
+
+// assign_widths gives each child of a shown container its width.
+@(private)
+assign_widths :: proc(c: ^Context, i: int) {
+	w := c.nodes[i].rect.w
+	#partial switch c.view.nodes[i].kind {
+	case .Box, .Column:
+		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+			c.nodes[child].rect.w = w
+		}
+	case .Card:
+		inner := max(0, w - 2 * tokens.CARD_PADDING)
+		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+			c.nodes[child].rect.w = inner
+		}
+	case .Row:
+		distribute(c, i, w)
+	}
+}
+
+// distribute splits a row's width among its children.
+@(private)
+distribute :: proc(c: ^Context, row: int, w: f32) {
+	count, growing := 0, 0
+	sum_min, sum_pref: f32
+	for child := c.first_child[row]; child >= 0; child = c.next_sibling[child] {
+		count += 1
+		sum_min += c.min[child]
+		sum_pref += c.pref[child]
+		if grows(c.view.nodes[child].kind) {
+			growing += 1
+		}
+	}
+	if count == 0 {
+		return
+	}
+	avail := max(0, w - row_gap(w, count) * f32(count - 1))
+	for child := c.first_child[row]; child >= 0; child = c.next_sibling[child] {
+		lo, hi := c.min[child], c.pref[child]
+		width: f32
+		switch {
+		case sum_pref <= avail:
+			width = hi
+			if growing > 0 && grows(c.view.nodes[child].kind) {
+				width += (avail - sum_pref) / f32(growing)
+			}
+		case sum_min <= avail:
+			width = lo + (hi - lo) * (avail - sum_min) / (sum_pref - sum_min)
+		case:
+			width = lo * avail / sum_min
+		}
+		c.nodes[child].rect.w = width
+	}
+}
+
+// leaf_content lays out a shown node's own text and sets the height of a leaf, or of a card's title.
+@(private)
+leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
+	node := &c.nodes[i]
+	node.first_run = len(c.runs)
+	w := node.rect.w
+	text := text_prop(c.view, i)
+	#partial switch c.view.nodes[i].kind {
+	case .Text:
+		node.rect.h = wrap(c, i, text, w) or_return
+	case .Badge:
+		lh := c.line_height[.Label]
+		node.rect.h = lh + 2 * tokens.BADGE_PADDING_Y
+		label(c, i, text, .Label, tokens.BADGE_PADDING_X, tokens.BADGE_PADDING_Y, w - 2 * tokens.BADGE_PADDING_X) or_return
+	case .Button:
+		lh := c.line_height[.Body]
+		node.rect.h = lh + 2 * tokens.BUTTON_PADDING_Y
+		label(c, i, text, .Body, tokens.BUTTON_PADDING_X, tokens.BUTTON_PADDING_Y, w - 2 * tokens.BUTTON_PADDING_X) or_return
+	case .Status:
+		lh := c.line_height[.Body]
+		node.rect.h = max(tokens.STATUS_DOT, lh)
+		offset := tokens.STATUS_DOT + tokens.STATUS_GAP
+		label(c, i, text, .Body, offset, (node.rect.h - lh) / 2, w - offset) or_return
+	case .Progress:
+		node.rect.h = tokens.PROGRESS_HEIGHT
+	case .Card:
+		if text != "" {
+			c.head[i] = c.line_height[.Title]
+			label(c, i, text, .Title, tokens.CARD_PADDING, tokens.CARD_PADDING, w - 2 * tokens.CARD_PADDING) or_return
+		}
+	}
+	node.run_count = len(c.runs) - node.first_run
+	return nil
+}
+
+// container_height sets a shown container's height from its children's.
+@(private)
+container_height :: proc(c: ^Context, i: int) {
+	kind := c.view.nodes[i].kind
+	if !is_container(kind) {
+		return
+	}
+	h: f32
+	count := 0
+	for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+		ch := c.nodes[child].rect.h
+		h = max(h, ch) if kind == .Row else h + ch
+		count += 1
+	}
+	if kind != .Row && count > 1 {
+		h += stack_gap(kind) * f32(count - 1)
+	}
+	if kind == .Card {
+		if c.head[i] > 0 && count > 0 {
+			h += tokens.CARD_TITLE_GAP
+		}
+		h += c.head[i] + 2 * tokens.CARD_PADDING
+	}
+	c.nodes[i].rect.h = h
+}
+
+// position places a node from its parent's origin and its earlier siblings, and moves its runs with it.
+// A node that takes no space sits at its parent's origin.
+@(private)
+position :: proc(c: ^Context, i: int) {
+	node := &c.nodes[i]
+	if i > 0 && !c.shown[i] {
+		node.rect.w = 0
+		node.rect.h = 0
+		if u64(c.view.nodes[i].parent) < u64(i) {
+			parent := c.nodes[c.view.nodes[i].parent].rect
+			node.rect.x = parent.x
+			node.rect.y = parent.y
+		}
+		return
+	}
+	for &run in c.runs[node.first_run:][:node.run_count] {
+		run.x += node.rect.x
+		run.y += node.rect.y
+		run.baseline += node.rect.y
+	}
+	kind := c.view.nodes[i].kind
+	if !is_container(kind) {
+		return
+	}
+	x, y := node.rect.x, node.rect.y
+	if kind == .Card {
+		x += tokens.CARD_PADDING
+		y += tokens.CARD_PADDING + c.head[i]
+		if c.head[i] > 0 {
+			y += tokens.CARD_TITLE_GAP
+		}
+	}
+	count := 0
+	for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+		count += 1
+	}
+	gap := row_gap(node.rect.w, count) if kind == .Row else stack_gap(kind)
+	for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+		r := &c.nodes[child].rect
+		r.x, r.y = x, y
+		if kind == .Row {
+			x += r.w + gap
+		} else {
+			y += r.h + gap
+		}
+	}
+}
+
+// wrap lays out text in lines no wider than width and returns their height.
+// Each line feed starts a line. Text that cannot place one cluster in a line ends there.
+@(private)
+wrap :: proc(c: ^Context, node: int, text: string, width: f32) -> (height: f32, err: mem.Allocator_Error) {
+	if text == "" || width <= 0 {
+		return
+	}
+	lh := c.line_height[.Body]
+	lines := 0
+	rest := text
+	paragraphs: for {
+		para, more := cut_line(&rest)
+		s := para
+		for first := true; ; first = false {
+			if !first {
+				s = strings.trim_left(s, " ")
+				if s == "" {
+					break
+				}
+			}
+			n := fit(c.m, s, .Body, width)
+			line, next: string
+			if n == len(s) {
+				line = s
+			} else if cut := break_before(s[:n + 1]); cut > 0 {
+				line, next = s[:cut], s[cut:]
+			} else if n > 0 {
+				line, next = s[:n], s[n:]
+			} else {
+				break paragraphs
+			}
+			line = strings.trim_right(line, " ")
+			if line != "" {
+				y := f32(lines) * lh
+				append(&c.runs, Text_Run {
+					node     = node,
+					style    = .Body,
+					text     = line,
+					width    = measure(c.m, line, .Body),
+					y        = y,
+					baseline = y + c.ascent[.Body],
+				}) or_return
+			}
+			lines += 1
+			if next == "" {
+				break
+			}
+			s = next
+		}
+		if !more {
+			break
+		}
+	}
+	height = f32(lines) * lh
+	return
+}
+
+// label lays out the first line of text as one run at (x, y), cut to width with an ellipsis.
+@(private)
+label :: proc(c: ^Context, node: int, text: string, style: tokens.Text_Style, x, y, width: f32) -> mem.Allocator_Error {
+	rest := text
+	line, more := cut_line(&rest)
+	if line == "" && !more {
+		return nil
+	}
+	run := Text_Run {
+		node     = node,
+		style    = style,
+		x        = x,
+		y        = y,
+		baseline = y + c.ascent[style],
+	}
+	full := measure(c.m, line, style)
+	if !more && full <= width {
+		run.text, run.width = line, full
+	} else {
+		ellipsis := measure(c.m, tokens.ELLIPSIS, style)
+		if !(ellipsis <= width) {
+			return nil
+		}
+		run.text = strings.trim_right(line[:fit(c.m, line, style, width - ellipsis)], " ")
+		run.ellipsis = true
+		run.width = measure(c.m, run.text, style) + ellipsis
+	}
+	_, err := append(&c.runs, run)
+	return err
+}
+
+// label_width is the width of a label set on one line, with its ellipsis when it has more lines.
+@(private)
+label_width :: proc(c: ^Context, text: string, style: tokens.Text_Style) -> f32 {
+	rest := text
+	line, more := cut_line(&rest)
+	w := measure(c.m, line, style)
+	if more {
+		w += measure(c.m, tokens.ELLIPSIS, style)
+	}
+	return w
+}
+
+// text_width is the width of the widest line of text when nothing wraps.
+@(private)
+text_width :: proc(c: ^Context, text: string, style: tokens.Text_Style) -> f32 {
+	w: f32
+	rest := text
+	for rest != "" {
+		line, _ := cut_line(&rest)
+		w = max(w, measure(c.m, strings.trim_right(line, " "), style))
+	}
+	return w
+}
+
+// cut_line takes the text before the first line feed from rest, without a trailing carriage return.
+// more reports a line feed, so a line follows even when rest is now empty.
+@(private)
+cut_line :: proc(rest: ^string) -> (line: string, more: bool) {
+	i := strings.index_byte(rest^, '\n')
+	if i < 0 {
+		line, rest^ = rest^, ""
+	} else {
+		line, rest^, more = rest[:i], rest[i + 1:], true
+	}
+	return strings.trim_suffix(line, "\r"), more
+}
+
+// break_before is the index of the last space in s that ends a non-empty line, or -1.
+@(private)
+break_before :: proc(s: string) -> int {
+	i := strings.last_index_byte(s, ' ')
+	if i <= 0 || strings.trim_right(s[:i], " ") == "" {
+		return -1
+	}
+	return i
+}
+
+// fit asks the measurer for the longest prefix of text within max_width, offering a window that grows only while
+// the whole of it fits. A result off the end of the window or off a code point boundary is pulled back.
+@(private)
+fit :: proc(m: Measurer, text: string, style: tokens.Text_Style, max_width: f32) -> int {
+	if text == "" || !(max_width > 0) {
+		return 0
+	}
+	window := FIT_WINDOW
+	for {
+		end := min(window, len(text))
+		for end < len(text) && is_continuation(text[end]) {
+			end += 1
+		}
+		n := clamp(m.fit(m.data, text[:end], style, max_width), 0, end)
+		for n > 0 && n < end && is_continuation(text[n]) {
+			n -= 1
+		}
+		if n < end || end == len(text) {
+			return n
+		}
+		window = end * 2
+	}
+}
+
+@(private)
+measure :: proc(m: Measurer, text: string, style: tokens.Text_Style) -> f32 {
+	if text == "" {
+		return 0
+	}
+	return sane(m.width(m.data, text, style))
+}
+
+// sane is v when it is finite and not negative, and zero otherwise.
+@(private)
+sane :: proc(v: f32) -> f32 {
+	return v if v >= 0 && v <= math.F32_MAX else 0
+}
+
+@(private)
+is_continuation :: proc(b: byte) -> bool {
+	return b & 0xC0 == 0x80
+}
+
+@(private)
+is_container :: proc(kind: abi.Node_Kind) -> bool {
+	#partial switch kind {
+	case .Box, .Row, .Column, .Card:
+		return true
+	}
+	return false
+}
+
+// grows reports the kinds that take a share of a row's spare width.
+@(private)
+grows :: proc(kind: abi.Node_Kind) -> bool {
+	return is_container(kind) || kind == .Progress
+}
+
+@(private)
+stack_gap :: proc(kind: abi.Node_Kind) -> f32 {
+	return 0 if kind == .Box else tokens.GAP
+}
+
+// row_gap is the gap between a row's children, narrowed so the gaps alone never overflow the row.
+@(private)
+row_gap :: proc(w: f32, count: int) -> f32 {
+	if count < 2 {
+		return 0
+	}
+	return min(tokens.GAP, w / f32(count - 1))
+}
+
+// text_prop is a node's text, or empty when it has none.
+@(private)
+text_prop :: proc(tree: abi.Tree, i: int) -> string {
+	for prop in abi.node_props(tree, tree.nodes[i]) {
+		if prop.id == .Text {
+			if s, ok := prop.value.(string); ok {
+				return s
+			}
+		}
+	}
+	return ""
+}

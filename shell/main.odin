@@ -63,6 +63,10 @@ main :: proc() {
 	window := popover.Window {
 		show = proc(_: rawptr) {platform.show()},
 		hide = proc(_: rawptr) {platform.hide()},
+		size = proc(_: rawptr) -> (width, height, scale: f64) {
+			return platform.window_size()
+		},
+		request_frame = proc(_: rawptr) {platform.request_frame()},
 	}
 	popover.init(&core.popover, window, link)
 	thread.create_and_start_with_poly_data(&core, supervise)

@@ -6,10 +6,11 @@ import wire "../../shell/wire"
 
 // Fake is a window driver that does what it is asked at once, and a link that records what it sends.
 Fake :: struct {
-	p:     ^popover.Popover,
-	shows: int,
-	hides: int,
-	sent:  [dynamic]wire.Message,
+	p:      ^popover.Popover,
+	shows:  int,
+	hides:  int,
+	frames: int,
+	sent:   [dynamic]wire.Message,
 }
 
 fake_window :: proc(f: ^Fake) -> popover.Window {
@@ -24,6 +25,14 @@ fake_window :: proc(f: ^Fake) -> popover.Window {
 			f := (^Fake)(data)
 			f.hides += 1
 			popover.visibility_changed(f.p, false)
+		},
+		size = proc(_: rawptr) -> (width, height, scale: f64) {
+			return 360, 480, 2
+		},
+		request_frame = proc(data: rawptr) {
+			f := (^Fake)(data)
+			assert(popover.is_visible(f.p))
+			f.frames += 1
 		},
 	}
 }
@@ -116,3 +125,24 @@ a_new_wire_hears_the_current_visibility :: proc(t: ^testing.T) {
 	popover.connected(&p)
 	expect_sent(t, &f, false, true, true)
 }
+
+@(test)
+opening_requests_one_frame_and_hidden_changes_request_none :: proc(t: ^testing.T) {
+	p: popover.Popover
+	f: Fake
+	defer delete(f.sent)
+	setup(&p, &f)
+
+	popover.visibility_changed(&p, false)
+	testing.expect_value(t, f.frames, 0)
+	popover.open(&p)
+	testing.expect_value(t, f.frames, 1)
+	popover.visibility_changed(&p, true)
+	popover.connected(&p)
+	testing.expect_value(t, f.frames, 1)
+	popover.close(&p)
+	testing.expect_value(t, f.frames, 1)
+	popover.open(&p)
+	testing.expect_value(t, f.frames, 2)
+}
+

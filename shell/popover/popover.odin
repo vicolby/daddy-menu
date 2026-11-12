@@ -8,9 +8,11 @@ import wire "../wire"
 // Window is what the popover asks of its driver.
 // show and hide are requests; the driver reports each change through visibility_changed.
 Window :: struct {
-	data: rawptr,
-	show: proc(data: rawptr),
-	hide: proc(data: rawptr),
+	data:          rawptr,
+	show:          proc(data: rawptr),
+	hide:          proc(data: rawptr),
+	size:          proc(data: rawptr) -> (width, height, scale: f64),
+	request_frame: proc(data: rawptr),
 }
 
 // Link sends one message to the core. A message sent without a wire is lost, and connected repairs that.
@@ -63,12 +65,17 @@ close :: proc(p: ^Popover) {
 
 // visibility_changed is the driver reporting that the window became visible or hidden, whoever asked.
 visibility_changed :: proc(p: ^Popover, visible: bool) {
-	sync.guard(&p.lock)
-	if p.visible == visible {
-		return
+	{
+		sync.guard(&p.lock)
+		if p.visible == visible {
+			return
+		}
+		p.visible = visible
+		p.link.send(p.link.data, wire.Visibility{visible = visible})
 	}
-	p.visible = visible
-	p.link.send(p.link.data, wire.Visibility{visible = visible})
+	if visible {
+		p.window.request_frame(p.window.data)
+	}
 }
 
 // connected tells a newly connected core the current visibility.

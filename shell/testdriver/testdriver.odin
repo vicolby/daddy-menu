@@ -19,6 +19,10 @@ window :: proc(p: ^popover.Popover) -> popover.Window {
 		hide = proc(data: rawptr) {
 			popover.visibility_changed((^popover.Popover)(data), false)
 		},
+		size = proc(_: rawptr) -> (width, height, scale: f64) {
+			return 360, 480, 1
+		},
+		request_frame = proc(_: rawptr) {},
 	}
 }
 

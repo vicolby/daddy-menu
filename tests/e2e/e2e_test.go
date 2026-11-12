@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -603,6 +604,15 @@ func TestTheReleaseShellHasNoTestDriver(t *testing.T) {
 	}
 	if strings.Contains(string(data), "open-popover") {
 		t.Fatal("a build without DM_TEST_DRIVER contains the test driver")
+	}
+}
+
+func TestPlatformWindowLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "odin", "run", "./testdata/platform", "-vet", "-strict-style", "-out:"+filepath.Join(t.TempDir(), "platform"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("platform lifecycle: %v\n%s", err, out)
 	}
 }
 

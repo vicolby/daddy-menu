@@ -34,12 +34,13 @@ msg_send :: intrinsics.objc_send
 
 @(private = "file")
 State :: struct {
-	ctx:     runtime.Context,
-	events:  Events,
-	button:  ^NS.Object,
-	panel:   ^NS.Window,
-	monitor: ^NS.Object,
-	visible: bool,
+	ctx:             runtime.Context,
+	events:          Events,
+	button:          ^NS.Object,
+	panel:           ^NS.Window,
+	monitor:         ^NS.Object,
+	monitor_handler: ^NSF.Block,
+	visible:         bool,
 }
 
 @(private = "file")
@@ -121,6 +122,10 @@ run :: proc(events: Events) -> ! {
 	msg_send(NS.Integer, state.button, "sendActionOn:", MASK_LEFT_MOUSE_DOWN)
 
 	state.panel = make_panel(target)
+	state.monitor_handler = NSF.Block_createGlobalWithParam(nil, proc "c" (_: rawptr, _: ^Event) {
+		context = state.ctx
+		hide()
+	})
 
 	app->run()
 	unreachable()
@@ -135,11 +140,7 @@ show :: proc() {
 	msg_send(nil, state.panel, "makeKeyAndOrderFront:", rawptr(nil))
 	msg_send(nil, state.button, "highlight:", NS.BOOL(true))
 	// Clicks in other apps reach this process only while the popover is open, so a closed popover costs nothing.
-	block := NSF.Block_createGlobalWithParam(nil, proc "c" (_: rawptr, _: ^Event) {
-		context = state.ctx
-		hide()
-	})
-	state.monitor = msg_send(^NS.Object, Event, "addGlobalMonitorForEventsMatchingMask:handler:", MASK_MOUSE_DOWN, block)
+	state.monitor = msg_send(^NS.Object, Event, "addGlobalMonitorForEventsMatchingMask:handler:", MASK_MOUSE_DOWN, state.monitor_handler)
 	msg_send(^NS.Object, state.monitor, "retain")
 	state.visible = true
 	state.events.visibility_changed(state.events.data, true)
@@ -150,13 +151,27 @@ hide :: proc() {
 	if !state.visible {
 		return
 	}
+	state.visible = false
 	msg_send(nil, state.panel, "orderOut:", rawptr(nil))
 	msg_send(nil, state.button, "highlight:", NS.BOOL(false))
 	msg_send(nil, Event, "removeMonitor:", state.monitor)
 	msg_send(nil, state.monitor, "release")
 	state.monitor = nil
-	state.visible = false
 	state.events.visibility_changed(state.events.data, false)
+}
+
+window_size :: proc() -> (width, height, scale: f64) {
+	view := msg_send(^NS.View, state.panel, "contentView")
+	bounds := msg_send(NS.Rect, view, "bounds")
+	return f64(bounds.size.width), f64(bounds.size.height), f64(msg_send(NS.Float, state.panel, "backingScaleFactor"))
+}
+
+request_frame :: proc() {
+	if !state.visible {
+		return
+	}
+	view := msg_send(^NS.View, state.panel, "contentView")
+	msg_send(nil, view, "setNeedsDisplay:", NS.BOOL(true))
 }
 
 // popover_frame centers the popover under the tray icon and keeps it on the icon's screen.

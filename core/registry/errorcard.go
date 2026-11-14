@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,27 +31,54 @@ const maxReason = 2000
 
 // sanitizer makes error text from outside the registry safe to show: paths under the workspace and state
 // directory become relative, the home directory becomes ~, control characters go, and the length is bounded.
+// A path is rewritten only where it ends at a path boundary, so a sibling that shares its prefix is left alone.
 type sanitizer struct {
-	replacer *strings.Replacer
+	rules []rule
 }
+
+type rule struct {
+	re *regexp.Regexp
+	// repl is what the path becomes; the boundary that follows it is kept, except that a directory's own "/" is dropped.
+	repl string
+	// dropSlash removes the "/" that follows a directory, so its contents become relative paths.
+	dropSlash bool
+}
+
+// boundary is what may follow a path: a separator or the punctuation and space that end a path in a message.
+const boundary = `([/\s:'"(),;` + "`" + `]|$)`
 
 // newSanitizer returns a sanitizer for the given directories and home directory. An empty path is skipped.
 func newSanitizer(home string, dirs ...string) sanitizer {
-	var pairs []string
+	var s sanitizer
+	// Longer directories go first, so a directory inside another is not half rewritten.
+	slices.SortStableFunc(dirs, func(a, b string) int { return len(b) - len(a) })
 	for _, d := range dirs {
 		if d != "" {
-			pairs = append(pairs, d+"/", "", d, ".")
+			s.rules = append(s.rules, rule{re: regexp.MustCompile(regexp.QuoteMeta(d) + boundary), repl: ".", dropSlash: true})
 		}
 	}
 	if home != "" {
-		pairs = append(pairs, home, "~")
+		s.rules = append(s.rules, rule{re: regexp.MustCompile(regexp.QuoteMeta(home) + boundary), repl: "~"})
 	}
-	return sanitizer{replacer: strings.NewReplacer(pairs...)}
+	return s
+}
+
+func (s sanitizer) replace(text string) string {
+	for _, r := range s.rules {
+		text = r.re.ReplaceAllStringFunc(text, func(m string) string {
+			sep := r.re.FindStringSubmatch(m)[1]
+			if sep == "/" && r.dropSlash {
+				return ""
+			}
+			return r.repl + sep
+		})
+	}
+	return text
 }
 
 func (s sanitizer) clean(text string) string {
 	text = strings.ToValidUTF8(text, "�")
-	text = s.replacer.Replace(text)
+	text = s.replace(text)
 	text = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
 			return r

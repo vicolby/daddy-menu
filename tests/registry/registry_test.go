@@ -490,3 +490,22 @@ exec %q "$@"
 		t.Fatal("Start did not cancel outstanding builds after send failure")
 	}
 }
+
+func TestErrorCardKeepsPathsThatOnlySharePrefixWithKnownDirectories(t *testing.T) {
+	r := newRig(t)
+	home := filepath.Join(r.scratch, "home")
+	t.Setenv("HOME", home)
+	siblings := map[string]string{"workspace": r.workspace + "x", "home": home + "x", "state": r.stateDir + "x"}
+	for id, sibling := range siblings {
+		r.extension(id, "package main\n\nimport _ \""+sibling+"/pkg\"\n\nfunc main() {}\n")
+	}
+	r.start()
+
+	byID := trees(t, r.drain())
+	for id, sibling := range siblings {
+		card := strings.Join(texts(t, byID[id].Tree), "\n")
+		if !strings.Contains(card, sibling+"/pkg") {
+			t.Fatalf("%s: error card rewrote the sibling path %s:\n%s", id, sibling, card)
+		}
+	}
+}

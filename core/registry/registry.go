@@ -32,6 +32,13 @@ type Sender interface {
 	Send(msg any) error
 }
 
+type UnavailableError struct {
+	Err error
+}
+
+func (e *UnavailableError) Error() string { return e.Err.Error() }
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
 // Config configures a Registry.
 type Config struct {
 	// Workspace is the extension workspace.
@@ -70,6 +77,7 @@ type widget struct {
 
 // outcome is what one widget's render attempt produced.
 type outcome struct {
+	id string
 	// inst is the instance that rendered tree, nil for an error card.
 	inst *exthost.Instance
 	tree []byte
@@ -82,7 +90,7 @@ type outcome struct {
 func Start(ctx context.Context, cfg Config) (*Registry, error) {
 	host, err := exthost.New(ctx, cfg.StateDir, exthost.Config{})
 	if err != nil {
-		return nil, err
+		return nil, &UnavailableError{Err: err}
 	}
 	home, _ := os.UserHomeDir()
 	r := &Registry{
@@ -118,7 +126,7 @@ func (r *Registry) Sync(ctx context.Context) error {
 	}
 	ids, err := discover(r.cfg.Workspace)
 	if err != nil {
-		return err
+		return &UnavailableError{Err: err}
 	}
 	for _, id := range slices.Sorted(mapKeys(r.widgets)) {
 		if slices.Contains(ids, id) {
@@ -143,48 +151,52 @@ func (r *Registry) Sync(ctx context.Context) error {
 		r.ids = ids
 	}
 
-	// Builds run in parallel, and each tree is sent as soon as it and every tree before it are ready.
 	ctx, cancel := context.WithCancel(ctx)
-	results := make([]chan outcome, len(ids))
+	results := make(chan outcome, len(ids))
 	slots := make(chan struct{}, maxParallelBuilds)
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
 		wg.Wait()
 	}()
-	for i, id := range ids {
-		results[i] = make(chan outcome, 1)
+	for _, id := range ids {
 		wg.Add(1)
 		go func(w *widget) {
 			defer wg.Done()
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():
-				results[i] <- outcome{}
 				return
 			}
 			defer func() { <-slots }()
-			results[i] <- r.prepare(ctx, id, w)
+			o := r.prepare(ctx, id, w)
+			o.id = id
+			results <- o
 		}(r.widgets[id])
 	}
-	for i, id := range ids {
-		o := <-results[i]
+	for range ids {
+		var o outcome
+		select {
+		case o = <-results:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		if err := ctx.Err(); err != nil {
 			if o.inst != nil {
 				o.inst.Close(ctx)
 			}
 			return err
 		}
-		w := r.widgets[id]
+		w := r.widgets[o.id]
 		if w == nil {
 			w = &widget{}
-			r.widgets[id] = w
+			r.widgets[o.id] = w
 		}
 		w.inst = o.inst
 		if w.sent && w.root == o.root {
 			continue
 		}
-		if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: id, Tree: o.tree}); err != nil {
+		if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: o.id, Tree: o.tree}); err != nil {
 			return err
 		}
 		w.root, w.sent = o.root, true

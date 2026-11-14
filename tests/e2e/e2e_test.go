@@ -454,15 +454,37 @@ func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
 }
 
 func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
-	home := shortTemp(t)
-	state := filepath.Join(home, ".daddy-menu")
-	if err := os.WriteFile(state, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, l := startShell(t, binaries(t), "HOME="+home)
-	l.waitFor(`shell: connected to core`)
-	if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
-		t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
+	for _, blocked := range []string{"state", "workspace"} {
+		t.Run(blocked, func(t *testing.T) {
+			home := shortTemp(t)
+			state := filepath.Join(home, ".daddy-menu")
+			path := state
+			if blocked == "workspace" {
+				if err := os.MkdirAll(state, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				path = statedir.Workspace(state)
+			}
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd, l := startShell(t, binaries(t), "HOME="+home)
+			l.waitFor(`shell: connected to core`)
+			if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
+				t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
+			}
+			l.waitFor(`^core: popover visible=false$`)
+			if !containsLine(l.seen, `^core: launch render: `) {
+				t.Fatalf("no registry failure reported, saw:\n%s", strings.Join(l.seen, "\n"))
+			}
+			if containsLine(l.seen, `shell: core restarting`) {
+				t.Fatalf("registry failure restarted the core, saw:\n%s", strings.Join(l.seen, "\n"))
+			}
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			l.waitEnd(2 * time.Second)
+		})
 	}
 }
 

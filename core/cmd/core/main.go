@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -131,9 +132,14 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	if dir != "" {
 		reg, err := registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: srv, Log: stderr})
 		if err != nil {
-			return fmt.Errorf("launch render: %w", err)
+			var unavailable *registry.UnavailableError
+			if ctx.Err() != nil || !errors.As(err, &unavailable) {
+				return fmt.Errorf("launch render: %w", err)
+			}
+			fmt.Fprintf(stderr, "core: launch render: %v\n", err)
+		} else {
+			defer reg.Close()
 		}
-		defer reg.Close()
 	}
 
 	// No agent adapter ships yet, so a turn is accepted, fails, and says so.

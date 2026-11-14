@@ -369,11 +369,11 @@ type senderFunc func(any) error
 
 func (f senderFunc) Send(msg any) error { return f(msg) }
 
-func TestSendFailureCancelsOutstandingBuilds(t *testing.T) {
+func TestReadyTreeBypassesBlockedBuildsAndSendFailureCancelsThem(t *testing.T) {
 	r := newRig(t)
-	r.widget("alpha", "first")
+	r.widget("zulu", "ready")
 	for i := range 5 {
-		r.extension(fmt.Sprintf("zulu%d", i), brokenSource)
+		r.extension(fmt.Sprintf("alpha%d", i), brokenSource)
 	}
 	tinygo, err := exec.LookPath("tinygo")
 	if err != nil {
@@ -384,7 +384,7 @@ func TestSendFailureCancelsOutstandingBuilds(t *testing.T) {
 	write(t, filepath.Join(bin, "tinygo"), fmt.Sprintf(`#!/bin/sh
 if [ "$1" = build ]; then
 	case "$PWD" in
-		*/zulu[01]/view)
+		*/alpha[01]/view)
 			: > "$DM_BLOCKED_BUILD"
 			exec sleep 300
 			;;
@@ -397,13 +397,13 @@ exec %q "$@"
 	}
 	t.Setenv("DM_BLOCKED_BUILD", started)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	sendErr := errors.New("tree send failed")
 	failed := make(chan struct{})
 	done := make(chan error, 1)
 	out := senderFunc(func(msg any) error {
-		if _, ok := msg.(wire.WidgetTree); !ok {
+		if tree, ok := msg.(wire.WidgetTree); !ok || tree.ExtensionID != "zulu" {
 			return r.srv.Send(msg)
 		}
 		ticker := time.NewTicker(10 * time.Millisecond)
@@ -432,8 +432,12 @@ exec %q "$@"
 	select {
 	case <-failed:
 	case err := <-done:
-		t.Fatalf("Start returned before the blocked build: %v", err)
+		if !errors.Is(err, sendErr) {
+			t.Fatalf("Start returned before sending the ready tree: %v", err)
+		}
+		return
 	case <-ctx.Done():
+		<-done
 		t.Fatal("no tree reached the sender")
 	}
 	select {

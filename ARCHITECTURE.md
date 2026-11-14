@@ -137,10 +137,16 @@ The rendering decision that matters most: **extension code produces a view tree,
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, but nothing feeds it draw lists until the retained store is connected to the wire.
-  Its tests require a Metal device, render a fixed draw list offscreen at 1x and 2x, and compare it with the [reference images](tests/metal/testdata); `DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
+  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, and text at 1x and 2x in light and dark.
+  `DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
+  How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**
   The pure shell layout's sizing rules and text-measure interface are documented in [`shell/layout`](shell/layout/layout.odin), with Core Text and fixed-advance adapters.
   Shaping and fallback go through Core Text; rasterized glyphs live in a shared atlas that survives popover close, so reopening never re-rasterizes.
+  The [`shell/atlas`](shell/atlas/atlas.odin) module owns the CPU bitmaps: `slot(key)` rasterizes a glyph once per font, glyph, size, backing scale, and quarter-pixel offset, and `take_changes` reports the page regions to upload.
+  Coverage pages are alpha tinted by the text color and color pages hold premultiplied BGRA for emoji.
+  The memory bound and the page-granular least-recently-used eviction are stated once, in the header of [`atlas.odin`](shell/atlas/atlas.odin).
+  The Metal painter only mirrors pages into textures, so a painter made at reopen uploads what the atlas holds and rasterizes nothing; the test driver reports the atlas's rasterization counter.
 - **Animation is host-owned.**
   Transitions (value tweens, appear/disappear) are declared on nodes and run in the shell, so smooth motion never requires calling into Wasm per frame.
 - **Input.**

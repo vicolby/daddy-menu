@@ -402,6 +402,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 				x        = run.x,
 				baseline = run.baseline + e.next_y,
 				width    = run.width,
+				clip     = rect,
 			})
 		}
 	}

@@ -47,6 +47,8 @@ Glyph_Run :: struct {
 	x:        f32,
 	baseline: f32,
 	width:    f32,
+	// clip, when set, crops the run's ink to that rectangle, so ink never lands outside the node whose damage clears it.
+	clip:     Maybe(layout.Rect),
 }
 
 // Path is a polyline, filled when closed. No v1 node produces one; the kind is here so a backend implements it once.

@@ -14,12 +14,14 @@ package exthost
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,7 +55,7 @@ const (
 
 // Config configures a Host. The zero value is the architecture's defaults.
 type Config struct {
-	// Deadlines is the deadline table by entry point. Nil means DefaultDeadlines.
+	// Deadlines overrides DefaultDeadlines by entry point.
 	// Every deadline needs a positive Hard no less than its Soft.
 	Deadlines map[string]Deadline
 	// MemoryPages caps each instance's linear memory in 64 KiB pages. Zero means DefaultMemoryPages.
@@ -81,6 +83,9 @@ type Host struct {
 	compiles  atomic.Int64
 	hits      atomic.Int64
 	closed    atomic.Bool
+	lifecycle sync.RWMutex
+	life      context.Context
+	cancel    context.CancelFunc
 }
 
 // New returns a host whose compilation cache lives in stateDir/cache/wasm, so a restart does not recompile.
@@ -88,8 +93,10 @@ type Host struct {
 func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
 	deadlines := DefaultDeadlines()
 	if cfg.Deadlines != nil {
-		deadlines = make(map[string]Deadline, len(cfg.Deadlines))
 		for name, d := range cfg.Deadlines {
+			if _, ok := deadlines[name]; !ok {
+				return nil, fmt.Errorf("exthost: unknown entry point %q", name)
+			}
 			deadlines[name] = d
 		}
 	}
@@ -118,10 +125,12 @@ func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open wasm compilation cache: %w", err)
 	}
-	h := &Host{cfg: cfg, deadlines: deadlines, cacheDir: cacheDir, cache: cache, runtimes: map[Kind]wazero.Runtime{}}
+	life, cancel := context.WithCancel(context.Background())
+	h := &Host{cfg: cfg, deadlines: deadlines, cacheDir: cacheDir, cache: cache, runtimes: map[Kind]wazero.Runtime{}, life: life, cancel: cancel}
 	// One runtime per kind, so a kind's import table is exactly the host modules instantiated into its runtime.
 	rt, err := h.newRuntime(ctx, KindView, instantiateViewImports)
 	if err != nil {
+		cancel()
 		cache.Close(ctx)
 		return nil, err
 	}
@@ -158,6 +167,9 @@ func (h *Host) Close(ctx context.Context) error {
 	if !h.closed.CompareAndSwap(false, true) {
 		return nil
 	}
+	h.cancel()
+	h.lifecycle.Lock()
+	defer h.lifecycle.Unlock()
 	var errs []error
 	for _, rt := range h.runtimes {
 		errs = append(errs, rt.Close(ctx))
@@ -181,6 +193,8 @@ func WithLog(log func(stream Stream, p []byte)) LoadOption {
 // A module from an unknown ABI major is refused with an *ABIError before anything of it runs.
 // A module that traps or runs past the Instantiate deadline while initializing returns a *CutOff.
 func (h *Host) Load(ctx context.Context, wasm []byte, kind Kind, opts ...LoadOption) (*Instance, error) {
+	h.lifecycle.RLock()
+	defer h.lifecycle.RUnlock()
 	if h.closed.Load() {
 		return nil, errors.New("exthost: host is closed")
 	}
@@ -204,33 +218,35 @@ func (h *Host) Load(ctx context.Context, wasm []byte, kind Kind, opts ...LoadOpt
 		compiled.Close(ctx)
 		return nil, err
 	}
-	if _, ok := compiled.ExportedFunctions()["_initialize"]; !ok {
+	if err := checkExports(compiled); err != nil {
 		compiled.Close(ctx)
-		return nil, errors.New("module is not a reactor: it has no _initialize export, so it was not built with -buildmode=c-shared")
-	}
-	for _, name := range []string{"malloc", "free"} {
-		if _, ok := compiled.ExportedFunctions()[name]; !ok {
-			compiled.Close(ctx)
-			return nil, fmt.Errorf("module exports no %s, so the host cannot pass it input", name)
-		}
+		return nil, err
 	}
 
-	in := &Instance{host: h, compiled: compiled, log: lc.log, limitPages: h.cfg.MemoryPages}
+	life, cancelLife := context.WithCancel(h.life)
+	in := &Instance{host: h, compiled: compiled, log: lc.log, life: life, cancel: cancelLife}
 	dl := h.deadlines[Instantiate]
 	callCtx, cancel := context.WithTimeout(context.WithValue(ctx, instanceKey{}, in), dl.Hard)
-	defer cancel()
+	stop := context.AfterFunc(in.life, cancel)
+	defer func() { stop(); cancel(); in.callCtx = nil }()
+	in.callCtx = callCtx
 	mod, err := rt.InstantiateModule(callCtx, compiled, wazero.NewModuleConfig().
 		WithName("").
 		// wazero's clocks are fake unless asked for: clock is one of the three things WASI keeps live.
 		WithSysWalltime().
 		WithSysNanotime().
-		WithSysNanosleep().
+		WithNanosleep(in.sleep).
+		WithRandSource(rand.Reader).
 		WithStartFunctions("_initialize").
 		WithStdout(streamWriter{in, Stdout}).
 		WithStderr(streamWriter{in, Stderr}))
+	if err == nil {
+		err = callCtx.Err()
+	}
 	if err != nil {
 		compiled.Close(ctx)
 		cut := in.classify(ctx, err, Instantiate, dl)
+		in.cancel()
 		if mod != nil {
 			mod.Close(ctx)
 		}
@@ -299,6 +315,36 @@ func checkABI(compiled wazero.CompiledModule) error {
 	if major != abi.ABIMajor {
 		e.Message = fmt.Sprintf("module was built against ABI %d.%d, but this app speaks ABI %d.x; rebuild it against the current SDK", major, minor, abi.ABIMajor)
 		return e
+	}
+	return nil
+}
+
+func checkExports(compiled wazero.CompiledModule) error {
+	if _, ok := compiled.ExportedMemories()["memory"]; !ok {
+		return errors.New("module exports no linear memory named memory")
+	}
+	functions := compiled.ExportedFunctions()
+	for _, name := range []string{"_initialize", "malloc", "free", Render, RenderSettings, OnEvent, OnMessage, Snapshot, Restore} {
+		params, results := []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}
+		required := false
+		switch name {
+		case "_initialize":
+			params, results, required = nil, nil, true
+		case "malloc":
+			params, results, required = []api.ValueType{api.ValueTypeI32}, []api.ValueType{api.ValueTypeI32}, true
+		case "free":
+			params, results, required = []api.ValueType{api.ValueTypeI32}, nil, true
+		}
+		def, ok := functions[name]
+		if !ok {
+			if required {
+				return fmt.Errorf("module exports no %s; build a reactor with -buildmode=c-shared", name)
+			}
+			continue
+		}
+		if !slices.Equal(def.ParamTypes(), params) || !slices.Equal(def.ResultTypes(), results) {
+			return fmt.Errorf("module export %s has signature %v -> %v; want %v -> %v", name, def.ParamTypes(), def.ResultTypes(), params, results)
+		}
 	}
 	return nil
 }

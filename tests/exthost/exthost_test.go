@@ -3,6 +3,7 @@ package exthost_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -275,138 +276,188 @@ func TestSoftDeadlineIsReportedWithoutCuttingOff(t *testing.T) {
 	}
 }
 
+type queuedContext struct {
+	context.Context
+	observed chan struct{}
+	resume   <-chan struct{}
+	once     sync.Once
+}
+
+func (c *queuedContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.observed) })
+	if c.resume != nil {
+		<-c.resume
+	}
+	return c.Context.Done()
+}
+
+func queueCall(t *testing.T, in *exthost.Instance, ctx context.Context, export string, input []byte) (<-chan exthost.Result, <-chan error) {
+	t.Helper()
+	observed := make(chan struct{})
+	ctx = &queuedContext{Context: ctx, observed: observed}
+	results, errs := make(chan exthost.Result, 1), make(chan error, 1)
+	go func() { res, err := in.Call(ctx, export, input); results <- res; errs <- err }()
+	select {
+	case <-observed:
+	case err := <-errs:
+		errs <- err
+	case <-time.After(5 * time.Second):
+		t.Fatal("call neither queued nor completed")
+	}
+	return results, errs
+}
+
+func blockedCall(t *testing.T, h *exthost.Host, export string, input []byte) (*exthost.Instance, func(), <-chan error) {
+	t.Helper()
+	started, resume := make(chan struct{}), make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(resume) }) }
+	in := load(t, h, "view", exthost.WithLog(func(stream exthost.Stream, p []byte) {
+		if stream == exthost.HostLog && string(p) == "started" {
+			startOnce.Do(func() { close(started); <-resume })
+		}
+	}))
+	t.Cleanup(release)
+	errs := make(chan error, 1)
+	go func() { _, err := in.Call(context.Background(), export, input); errs <- err }()
+	select {
+	case <-started:
+	case err := <-errs:
+		t.Fatalf("call ended before starting: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("call never started")
+	}
+	return in, release, errs
+}
+
 func TestQueuedCallsFailBehindACutOffInsteadOfReplaying(t *testing.T) {
 	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(200 * time.Millisecond)})
-	in := load(t, h, "view")
-
-	errs := make(chan error, 3)
-	go func() { _, err := in.Call(context.Background(), exthost.RenderSettings, nil); errs <- err }()
-	time.Sleep(50 * time.Millisecond)
-	for range 2 {
-		go func() { _, err := in.Call(context.Background(), exthost.Render, nil); errs <- err }()
+	in, release, active := blockedCall(t, h, exthost.RenderSettings, nil)
+	_, first := queueCall(t, in, context.Background(), exthost.Render, nil)
+	_, second := queueCall(t, in, context.Background(), exthost.Render, nil)
+	release()
+	if cut := asCutOff(t, <-active); cut.Dropped || cut.Reason != exthost.ReasonDeadline {
+		t.Fatalf("active cut-off = %+v", cut)
 	}
-
-	var culprit, dropped int
-	for range 3 {
+	for _, errs := range []<-chan error{first, second} {
 		cut := asCutOff(t, <-errs)
-		if cut.Dropped {
-			dropped++
-			var earlier *exthost.CutOff
-			if !errors.As(cut.Err, &earlier) || earlier.Reason != exthost.ReasonDeadline || cut.Reason != exthost.ReasonDeadline {
-				t.Fatalf("dropped call = %+v, want it to carry the deadline cut-off that closed the instance", cut)
-			}
-		} else {
-			culprit++
+		var earlier *exthost.CutOff
+		if !cut.Dropped || cut.Reason != exthost.ReasonDeadline || !errors.As(cut.Err, &earlier) || earlier.Reason != exthost.ReasonDeadline {
+			t.Fatalf("dropped call = %+v", cut)
 		}
-	}
-	if culprit != 1 || dropped != 2 {
-		t.Fatalf("got %d cut-off and %d dropped calls, want 1 and 2", culprit, dropped)
 	}
 }
 
 func TestDeadlineStartsWhenTheCallBeginsExecuting(t *testing.T) {
-	table := deadlines(150 * time.Millisecond)
-	h, _ := newHost(t, exthost.Config{Deadlines: table})
-	in := load(t, h, "view")
-
-	// Each call spins 100ms, so the second waits 100ms and finishes 200ms after it was issued, past its own 150ms.
-	errs := make(chan error, 2)
-	for range 2 {
-		go func() { _, err := in.Call(context.Background(), exthost.OnMessage, []byte{100}); errs <- err }()
-		time.Sleep(10 * time.Millisecond)
-	}
-	for range 2 {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(300 * time.Millisecond)})
+	in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{200})
+	_, queued := queueCall(t, in, context.Background(), exthost.OnMessage, []byte{200})
+	release()
+	for _, errs := range []<-chan error{active, queued} {
 		if err := <-errs; err != nil {
-			t.Fatalf("a call was cut off for time spent queued: %v", err)
+			t.Fatalf("call cut off for queued time: %v", err)
 		}
 	}
 }
 
 func TestCallsRunOneAtATimeInOrder(t *testing.T) {
 	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
-	in := load(t, h, "view")
-
-	type done struct {
-		id    byte
-		count byte
-	}
-	results := make(chan done, 4)
-	go func() {
-		_, err := in.Call(context.Background(), exthost.OnMessage, []byte{60})
-		results <- done{id: 0}
-		_ = err
-	}()
-	time.Sleep(20 * time.Millisecond)
+	in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{0})
+	var results []<-chan exthost.Result
+	var errs []<-chan error
 	for id := byte(1); id <= 3; id++ {
-		go func() {
-			res, err := in.Call(context.Background(), exthost.OnEvent, []byte{id})
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			results <- done{id: id, count: res.Output[0]}
-		}()
-		time.Sleep(10 * time.Millisecond)
+		res, err := queueCall(t, in, context.Background(), exthost.OnEvent, []byte{id})
+		results, errs = append(results, res), append(errs, err)
 	}
-	var order []done
-	for range 4 {
-		order = append(order, <-results)
+	release()
+	if err := <-active; err != nil {
+		t.Fatal(err)
 	}
-	for i, d := range order {
-		if int(d.id) != i {
-			t.Fatalf("completion order = %v, want issue order", order)
+	for i, ch := range results {
+		res := <-ch
+		if err := <-errs[i]; err != nil {
+			t.Fatal(err)
 		}
-		if i > 0 && int(d.count) != i {
-			t.Fatalf("call %d saw counter %d, want %d: calls overlapped or reordered", d.id, d.count, i)
+		if !bytes.Equal(res.Output, []byte{byte(i + 1), byte(i + 1)}) {
+			t.Fatalf("call %d output = %v", i+1, res.Output)
 		}
 	}
 }
 
 func TestCanceledContextEndsAQueuedWaitWithoutCuttingOff(t *testing.T) {
 	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
-	in := load(t, h, "view")
-
-	go in.Call(context.Background(), exthost.OnMessage, []byte{80})
-	time.Sleep(20 * time.Millisecond)
+	in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{0})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	if _, err := in.Call(ctx, exthost.Render, nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("queued call with an expired context = %v, want its context error", err)
+	_, queued := queueCall(t, in, ctx, exthost.Render, nil)
+	if err := <-queued; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued error = %v", err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	release()
+	if err := <-active; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := in.Call(context.Background(), exthost.Render, nil); err != nil {
-		t.Fatalf("instance stopped serving after a queued caller gave up: %v", err)
+		t.Fatal(err)
+	}
+}
+
+func TestCanceledGrantPassesToNextWaiter(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	for range 32 {
+		in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{0})
+		parent, cancel := context.WithCancel(context.Background())
+		resume := make(chan struct{})
+		ctx := &queuedContext{Context: parent, observed: make(chan struct{}), resume: resume}
+		canceled := make(chan error, 1)
+		go func() { _, err := in.Call(ctx, exthost.Render, nil); canceled <- err }()
+		<-ctx.observed
+		_, next := queueCall(t, in, context.Background(), exthost.Render, nil)
+		release()
+		if err := <-active; err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		close(resume)
+		if err := <-canceled; !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled grant = %v", err)
+		}
+		if err := <-next; err != nil {
+			t.Fatalf("next waiter = %v", err)
+		}
+		in.Close(context.Background())
 	}
 }
 
 func TestCloseFailsQueuedCallsAndLaterCalls(t *testing.T) {
 	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
-	in := load(t, h, "view")
-
-	queued := make(chan error, 1)
-	go in.Call(context.Background(), exthost.OnMessage, []byte{100})
-	time.Sleep(20 * time.Millisecond)
-	go func() { _, err := in.Call(context.Background(), exthost.Render, nil); queued <- err }()
-	time.Sleep(20 * time.Millisecond)
+	in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{255})
+	_, queued := queueCall(t, in, context.Background(), exthost.Render, nil)
+	release()
 	in.Close(context.Background())
+	<-active
 	if err := <-queued; !errors.Is(err, exthost.ErrClosed) {
-		t.Fatalf("queued call after Close = %v, want ErrClosed", err)
+		t.Fatalf("queued error = %v", err)
 	}
 	if _, err := in.Call(context.Background(), exthost.Render, nil); !errors.Is(err, exthost.ErrClosed) {
-		t.Fatalf("call after Close = %v, want ErrClosed", err)
+		t.Fatalf("later error = %v", err)
 	}
 	if err := in.Close(context.Background()); err != nil {
-		t.Fatalf("second Close = %v", err)
+		t.Fatal(err)
 	}
 }
 
 func TestInstantiationRunsUnderItsDeadline(t *testing.T) {
-	for _, name := range []string{"slowinit", "panicinit"} {
+	for _, name := range []string{"slowinit", "sleepinit", "panicinit", "oominit"} {
 		t.Run(name, func(t *testing.T) {
-			h, _ := newHost(t, exthost.Config{Deadlines: deadlines(100 * time.Millisecond)})
+			hard := 100 * time.Millisecond
+			if name == "oominit" {
+				hard = 5 * time.Second
+			}
+			h, _ := newHost(t, exthost.Config{Deadlines: deadlines(hard), MemoryPages: 128})
 			_, err := h.Load(context.Background(), fixture(t, name), exthost.KindView)
 			cut := asCutOff(t, err)
-			want := map[string]exthost.Reason{"slowinit": exthost.ReasonDeadline, "panicinit": exthost.ReasonTrap}[name]
+			want := map[string]exthost.Reason{"slowinit": exthost.ReasonDeadline, "sleepinit": exthost.ReasonDeadline, "panicinit": exthost.ReasonTrap, "oominit": exthost.ReasonMemory}[name]
 			if cut.Reason != want || cut.Export != exthost.Instantiate {
 				t.Fatalf("cut-off = %+v, want %v during instantiate", cut, want)
 			}
@@ -515,12 +566,265 @@ func TestCompilationCachePersistsAcrossHosts(t *testing.T) {
 func TestConfigRejectsBadDeadlines(t *testing.T) {
 	for name, table := range map[string]map[string]exthost.Deadline{
 		"zero hard": {exthost.Render: {}},
+		"non-entry": {"malloc": {Hard: time.Second}},
 		"soft>hard": {exthost.Render: {Soft: time.Second, Hard: time.Millisecond}},
 		"negative":  {exthost.Render: {Soft: -1, Hard: time.Second}},
 	} {
 		if h, err := exthost.New(context.Background(), t.TempDir(), exthost.Config{Deadlines: table}); err == nil {
 			h.Close(context.Background())
 			t.Errorf("%s: New accepted %v", name, table)
+		}
+	}
+}
+
+func remapExports(t *testing.T, wasm []byte, replacements map[string]string) []byte {
+	t.Helper()
+	read := func(p *[]byte) uint64 {
+		v, n := binary.Uvarint(*p)
+		if n <= 0 {
+			t.Fatal("invalid wasm integer")
+		}
+		*p = (*p)[n:]
+		return v
+	}
+	out := bytes.Clone(wasm[:8])
+	for p := wasm[8:]; len(p) > 0; {
+		id := p[0]
+		p = p[1:]
+		n := read(&p)
+		section := p[:n]
+		p = p[n:]
+		if id == 7 {
+			type entry struct {
+				name  string
+				kind  byte
+				index uint64
+			}
+			q := section
+			count := read(&q)
+			entries := make([]entry, count)
+			byName := map[string]entry{}
+			for i := range entries {
+				size := read(&q)
+				name := string(q[:size])
+				q = q[size:]
+				kind := q[0]
+				q = q[1:]
+				index := read(&q)
+				entries[i] = entry{name, kind, index}
+				byName[name] = entries[i]
+			}
+			section = binary.AppendUvarint(nil, count)
+			for _, e := range entries {
+				if replacement, ok := replacements[e.name]; ok {
+					other, exists := byName[replacement]
+					if !exists {
+						t.Fatalf("missing replacement %s", replacement)
+					}
+					e.kind, e.index = other.kind, other.index
+				}
+				section = binary.AppendUvarint(section, uint64(len(e.name)))
+				section = append(section, e.name...)
+				section = append(section, e.kind)
+				section = binary.AppendUvarint(section, e.index)
+			}
+		}
+		out = append(out, id)
+		out = binary.AppendUvarint(out, uint64(len(section)))
+		out = append(out, section...)
+	}
+	return out
+}
+
+func TestMalformedExportsAreRefusedBeforeInitialization(t *testing.T) {
+	wasm := fixture(t, "abicases")
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(100 * time.Millisecond)})
+	for _, name := range []string{exthost.Render, exthost.RenderSettings, exthost.OnEvent, exthost.OnMessage, exthost.Snapshot, exthost.Restore, "malloc", "free", "_initialize", "memory"} {
+		for _, replacement := range []string{"wrong_params", "wrong_result", "wrong_void"} {
+			t.Run(name+"/"+replacement, func(t *testing.T) {
+				if name == "_initialize" && replacement == "wrong_void" {
+					return
+				}
+				_, err := h.Load(context.Background(), remapExports(t, wasm, map[string]string{name: replacement}), exthost.KindView)
+				var cut *exthost.CutOff
+				if err == nil || errors.As(err, &cut) || !strings.Contains(err.Error(), name) {
+					t.Fatalf("Load = %v, want ABI refusal for %s", err, name)
+				}
+			})
+		}
+	}
+}
+
+func TestGuestSleepIsCutOffAtHardDeadline(t *testing.T) {
+	table := deadlines(2 * time.Second)
+	table[exthost.OnMessage] = exthost.Deadline{Hard: 50 * time.Millisecond}
+	h, _ := newHost(t, exthost.Config{Deadlines: table})
+	in := load(t, h, "view")
+	start := time.Now()
+	_, err := in.Call(context.Background(), exthost.OnMessage, []byte{255})
+	if cut := asCutOff(t, err); cut.Reason != exthost.ReasonDeadline {
+		t.Fatalf("sleep cut-off = %+v", cut)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("sleep took %v", elapsed)
+	}
+	assertClosed(t, in)
+}
+
+func TestCloseInterruptsGuestSleep(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(time.Hour)})
+	started := make(chan struct{})
+	in := load(t, h, "view", exthost.WithLog(func(stream exthost.Stream, p []byte) {
+		if stream == exthost.HostLog {
+			close(started)
+		}
+	}))
+	done := make(chan error, 1)
+	go func() { _, err := in.Call(context.Background(), exthost.OnMessage, []byte{255}); done <- err }()
+	<-started
+	in.Close(context.Background())
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("sleep succeeded after Close")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not interrupt sleep")
+	}
+}
+
+func TestInputCleanupUsesCallDeadline(t *testing.T) {
+	for _, mode := range []string{"deadline", "slow", "trap"} {
+		t.Run(mode, func(t *testing.T) {
+			table := deadlines(2 * time.Second)
+			table[exthost.OnEvent] = exthost.Deadline{Soft: 10 * time.Millisecond, Hard: 100 * time.Millisecond}
+			h, _ := newHost(t, exthost.Config{Deadlines: table})
+			wasm := remapExports(t, fixture(t, "view"), map[string]string{"free": "cleanup_" + mode})
+			in, err := h.Load(context.Background(), wasm, exthost.KindView)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close(context.Background())
+			res, err := in.Call(context.Background(), exthost.OnEvent, []byte{1})
+			if mode == "slow" {
+				if err != nil || res.Elapsed < 30*time.Millisecond || res.Slow == nil {
+					t.Fatalf("cleanup result = %+v, %v", res, err)
+				}
+				if _, err := in.Call(context.Background(), exthost.Render, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				want := exthost.ReasonDeadline
+				if mode == "trap" {
+					want = exthost.ReasonTrap
+				}
+				if cut := asCutOff(t, err); cut.Reason != want {
+					t.Fatalf("cleanup cut-off = %+v", cut)
+				}
+				assertClosed(t, in)
+			}
+		})
+	}
+}
+
+func TestRandomDiffersAcrossInstances(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	var previous string
+	for range 3 {
+		in := load(t, h, "sandbox")
+		res, err := in.Call(context.Background(), exthost.Render, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var random string
+		for _, line := range strings.Split(string(res.Output), "\n") {
+			if strings.HasPrefix(line, "random_bytes=") {
+				random = line
+			}
+		}
+		if random == "" || random == previous {
+			t.Fatalf("repeated or missing entropy: %q", random)
+		}
+		previous = random
+	}
+}
+
+func TestMemoryFailureClassification(t *testing.T) {
+	for _, pages := range []uint32{128, 192} {
+		h, _ := newHost(t, exthost.Config{Deadlines: deadlines(5 * time.Second), MemoryPages: pages})
+		in := load(t, h, "view")
+		_, err := in.Call(context.Background(), exthost.Restore, nil)
+		if cut := asCutOff(t, err); cut.Reason != exthost.ReasonMemory {
+			t.Fatalf("cap %d: %+v", pages, cut)
+		}
+	}
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(5 * time.Second), MemoryPages: 128})
+	in := load(t, h, "view")
+	if res, err := in.Call(context.Background(), exthost.Restore, []byte{1}); err != nil || !bytes.Equal(res.Output, []byte{128}) {
+		t.Fatalf("grow to cap: %+v, %v", res, err)
+	}
+	_, err := in.Call(context.Background(), exthost.Snapshot, nil)
+	if cut := asCutOff(t, err); cut.Reason != exthost.ReasonTrap {
+		t.Fatalf("panic at cap = %+v", cut)
+	}
+}
+
+func TestPartialDeadlineTableKeepsOtherDefaults(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: map[string]exthost.Deadline{exthost.Render: {Hard: time.Second}}})
+	in := load(t, h, "view")
+	if _, err := in.Call(context.Background(), exthost.OnEvent, []byte("tap")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAlreadyCanceledCallLeavesInstanceServing(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	in := load(t, h, "view")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := in.Call(ctx, exthost.Render, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled call = %v", err)
+	}
+	if _, err := in.Call(context.Background(), exthost.Render, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostCloseInterruptsGuestSleep(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(time.Hour)})
+	started := make(chan struct{})
+	in := load(t, h, "view", exthost.WithLog(func(stream exthost.Stream, p []byte) {
+		if stream == exthost.HostLog {
+			close(started)
+		}
+	}))
+	done := make(chan error, 1)
+	go func() { _, err := in.Call(context.Background(), exthost.OnMessage, []byte{255}); done <- err }()
+	<-started
+	h.Close(context.Background())
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("sleep succeeded after host Close")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("host Close did not interrupt sleep")
+	}
+}
+
+func TestHostCloseFailsQueuedCalls(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(time.Hour)})
+	in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{255})
+	_, first := queueCall(t, in, context.Background(), exthost.Render, nil)
+	_, second := queueCall(t, in, context.Background(), exthost.Render, nil)
+	release()
+	if err := h.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-active
+	for _, errs := range []<-chan error{first, second} {
+		if err := <-errs; err == nil {
+			t.Fatal("queued call succeeded after host Close")
 		}
 	}
 }

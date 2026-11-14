@@ -32,12 +32,17 @@ type Slow struct {
 // Instance is one loaded module. Its calls run one at a time, in order.
 // It is safe for concurrent use.
 type Instance struct {
-	host       *Host
-	compiled   wazero.CompiledModule
-	mod        api.Module
-	mem        api.Memory
-	log        func(Stream, []byte)
-	limitPages uint32
+	host        *Host
+	compiled    wazero.CompiledModule
+	mod         api.Module
+	mem         api.Memory
+	log         func(Stream, []byte)
+	callCtx     context.Context
+	life        context.Context
+	cancel      context.CancelFunc
+	execMu      sync.Mutex
+	diagnostics [2]int
+	memoryFault bool
 
 	mu      sync.Mutex
 	busy    bool
@@ -53,6 +58,25 @@ type waiter struct {
 }
 
 func (in *Instance) write(stream Stream, p []byte) {
+	if stream == Stdout || stream == Stderr {
+		const fatal = "fatal error: out of memory\n"
+		matched := &in.diagnostics[int(stream)-1]
+		for _, b := range p {
+			if b == fatal[*matched] {
+				*matched++
+			} else {
+				*matched = 0
+				if b == fatal[0] {
+					*matched = 1
+				}
+			}
+			if *matched == len(fatal) {
+				in.memoryFault = true
+				*matched = 0
+			}
+		}
+	}
+
 	if in.log != nil && len(p) > 0 {
 		in.log(stream, p)
 	}
@@ -64,6 +88,8 @@ func (in *Instance) write(stream Stream, p []byte) {
 // fails every call queued behind it with a *CutOff whose Dropped is true; none is replayed.
 // A canceled ctx ends the wait of a queued call with ctx.Err() and cuts off a running one.
 func (in *Instance) Call(ctx context.Context, export string, input []byte) (Result, error) {
+	in.host.lifecycle.RLock()
+	defer in.host.lifecycle.RUnlock()
 	dl, ok := in.host.deadlines[export]
 	if !ok || export == Instantiate {
 		return Result{}, &NoExportError{Export: export}
@@ -87,12 +113,21 @@ func (in *Instance) Call(ctx context.Context, export string, input []byte) (Resu
 
 // run executes one call on the goroutine that owns the instance's turn.
 func (in *Instance) run(ctx context.Context, export string, dl Deadline, input []byte) (Result, error) {
+	in.execMu.Lock()
+	defer in.execMu.Unlock()
+	if in.life.Err() != nil {
+		return Result{}, ErrClosed
+	}
 	fn := in.mod.ExportedFunction(export)
 	if fn == nil {
 		return Result{}, &NoExportError{Export: export}
 	}
 	callCtx, cancel := context.WithTimeout(context.WithValue(ctx, instanceKey{}, in), dl.Hard)
-	defer cancel()
+	stop := context.AfterFunc(in.life, cancel)
+	defer func() { stop(); cancel(); in.callCtx = nil }()
+	in.callCtx = callCtx
+	in.diagnostics = [2]int{}
+	in.memoryFault = false
 
 	start := time.Now()
 	var inPtr, inLen uint64
@@ -106,28 +141,31 @@ func (in *Instance) run(ctx context.Context, export string, dl Deadline, input [
 			return Result{}, &CutOff{Reason: ReasonTrap, Export: export, Err: fmt.Errorf("malloc returned %d for %d input bytes, outside linear memory", uint32(res[0]), len(input))}
 		}
 		inPtr, inLen = res[0], uint64(len(input))
-		// The guest copies what it keeps from its input, so the block is released as soon as the call ends.
-		defer in.mod.ExportedFunction("free").Call(callCtx, inPtr)
 	}
 	res, err := fn.Call(callCtx, inPtr, inLen)
 	if err != nil {
 		return Result{}, in.classify(ctx, err, export, dl)
 	}
-	elapsed := time.Since(start)
-
-	r := Result{Elapsed: elapsed}
-	if len(res) == 1 {
-		ptr, n := uint32(res[0]>>32), uint32(res[0])
-		if n > 0 {
-			p, ok := in.mem.Read(ptr, n)
-			if !ok {
-				return Result{}, &CutOff{Reason: ReasonTrap, Export: export, Err: fmt.Errorf("output %d+%d is outside linear memory", ptr, n)}
-			}
-			r.Output = append([]byte(nil), p...)
+	r := Result{}
+	ptr, n := uint32(res[0]>>32), uint32(res[0])
+	if n > 0 {
+		p, ok := in.mem.Read(ptr, n)
+		if !ok {
+			return Result{}, &CutOff{Reason: ReasonTrap, Export: export, Err: fmt.Errorf("output %d+%d is outside linear memory", ptr, n)}
+		}
+		r.Output = append([]byte(nil), p...)
+	}
+	if inLen > 0 {
+		if _, err := in.mod.ExportedFunction("free").Call(callCtx, inPtr); err != nil {
+			return Result{}, in.classify(ctx, err, export, dl)
 		}
 	}
-	if dl.Soft > 0 && elapsed > dl.Soft {
-		r.Slow = &Slow{Export: export, Elapsed: elapsed, Soft: dl.Soft}
+	if err := callCtx.Err(); err != nil {
+		return Result{}, in.classify(ctx, err, export, dl)
+	}
+	r.Elapsed = time.Since(start)
+	if dl.Soft > 0 && r.Elapsed > dl.Soft {
+		r.Slow = &Slow{Export: export, Elapsed: r.Elapsed, Soft: dl.Soft}
 	}
 	return r, nil
 }
@@ -135,20 +173,24 @@ func (in *Instance) run(ctx context.Context, export string, dl Deadline, input [
 // classify turns a failed guest call into the cut-off it is.
 func (in *Instance) classify(parent context.Context, err error, export string, dl Deadline) *CutOff {
 	var exit *sys.ExitError
+	var code uint32
 	if errors.As(err, &exit) {
-		switch exit.ExitCode() {
-		case sys.ExitCodeDeadlineExceeded:
-			if parent.Err() == nil {
-				return &CutOff{Reason: ReasonDeadline, Export: export, Limit: dl.Hard, Err: err}
-			}
-			return &CutOff{Reason: ReasonCanceled, Export: export, Err: parent.Err()}
-		case sys.ExitCodeContextCanceled:
-			return &CutOff{Reason: ReasonCanceled, Export: export, Err: parent.Err()}
-		}
-		return &CutOff{Reason: ReasonTrap, Export: export, Err: fmt.Errorf("module exited: %w", err)}
+		code = exit.ExitCode()
 	}
-	// A guest that runs out of memory panics, which traps. It is a memory cut-off when the cap was what it hit.
-	if in.mem != nil && in.mem.Size() >= in.limitPages*65536 {
+	if code == sys.ExitCodeDeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
+		if parent.Err() == nil {
+			return &CutOff{Reason: ReasonDeadline, Export: export, Limit: dl.Hard, Err: err}
+		}
+		return &CutOff{Reason: ReasonCanceled, Export: export, Err: parent.Err()}
+	}
+	if code == sys.ExitCodeContextCanceled || errors.Is(err, context.Canceled) {
+		cause := parent.Err()
+		if cause == nil {
+			cause = context.Canceled
+		}
+		return &CutOff{Reason: ReasonCanceled, Export: export, Err: cause}
+	}
+	if in.memoryFault {
 		return &CutOff{Reason: ReasonMemory, Export: export, Err: err}
 	}
 	return &CutOff{Reason: ReasonTrap, Export: export, Err: err}
@@ -158,6 +200,10 @@ func (in *Instance) classify(parent context.Context, err error, export string, d
 func (in *Instance) acquire(ctx context.Context, export string) error {
 	in.mu.Lock()
 	if err := in.refusal(export); err != nil {
+		in.mu.Unlock()
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		in.mu.Unlock()
 		return err
 	}
@@ -175,6 +221,14 @@ func (in *Instance) acquire(ctx context.Context, export string) error {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		if w.granted {
+			if err := in.refusal(export); err != nil {
+				in.handoffLocked()
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				in.handoffLocked()
+				return err
+			}
 			return nil
 		}
 		return in.refusal(export)
@@ -197,7 +251,7 @@ func (in *Instance) acquire(ctx context.Context, export string) error {
 
 // refusal is the error for a call on an instance that is no longer serving. It is nil while it is.
 func (in *Instance) refusal(export string) error {
-	if in.closed {
+	if in.closed || in.host.closed.Load() {
 		return ErrClosed
 	}
 	if in.cut != nil {
@@ -213,6 +267,10 @@ func (in *Instance) handoff() {
 }
 
 func (in *Instance) handoffLocked() {
+	if in.host.closed.Load() {
+		in.failWaitersLocked()
+		return
+	}
 	if in.closed || in.cut != nil {
 		return
 	}
@@ -263,11 +321,23 @@ func (in *Instance) failWaitersLocked() {
 }
 
 func (in *Instance) release() {
+	in.cancel()
 	in.freed.Do(func() {
+		in.execMu.Lock()
+		defer in.execMu.Unlock()
 		ctx := context.Background()
 		if in.mod != nil {
 			in.mod.Close(ctx)
 		}
 		in.compiled.Close(ctx)
 	})
+}
+
+func (in *Instance) sleep(ns int64) {
+	timer := time.NewTimer(time.Duration(ns))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-in.callCtx.Done():
+	}
 }

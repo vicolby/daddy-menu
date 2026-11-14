@@ -44,6 +44,7 @@ func render(ptr, n uint32) uint64 {
 	var random [16]byte
 	add("random=%d", randomGet(unsafe.Pointer(&random[0]), uint32(len(random))))
 	add("random_nonzero=%v", random != [16]byte{})
+	add("random_bytes=%x", random)
 	add("clock=%v", clock() > 0)
 	add("env=%d", len(os.Environ()))
 	os.Stderr.WriteString("to-stderr\n")

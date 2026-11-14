@@ -62,8 +62,8 @@ Op :: union {
 	Image,
 }
 
-// Draw_List is what one frame paints: ops, in paint order, clipped to damage.
-// Everything outside damage is already on screen and must not be touched.
+// Draw_List is what one frame paints: ops in paint order and the damage region.
+// Ops may extend outside damage. The painter must clip to damage, leaving everything outside it untouched.
 Draw_List :: struct {
 	damage: [dynamic]layout.Rect,
 	ops:    [dynamic]Op,

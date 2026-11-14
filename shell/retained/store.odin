@@ -1,6 +1,7 @@
-// Package retained is the shell's retained tree store: the last view tree per widget, as it came over the wire.
-// While a window is visible it diffs each new tree against what was last painted by key and hash, lays out only the
-// dirty subtrees, and produces a draw list for the damaged region. While none is visible it only stores trees.
+// Package retained is the shell's retained tree store: the last encoded view tree per widget.
+// While a window is visible it diffs each new tree against what was last painted by key and hash, lays out the
+// dirty subtrees when safe, otherwise the whole widget, and produces a draw list for the damaged region.
+// While none is visible it only stores trees.
 //
 // The interface is put, get, the dirty-region query, and frame. It hides decoding, key and hash diffing, subtree
 // layout, and damage computation. Widgets stack in one column ordered by id, the built-in column rule.
@@ -15,7 +16,7 @@ import "../layout"
 // Counters are what the store has done, for tests and the development-only stats view. They only grow.
 Counters :: struct {
 	puts:            int,
-	// unchanged puts carried the root hash the widget already had and cost nothing else.
+	// unchanged puts decoded successfully with the root hash the widget already had; they schedule no frame.
 	unchanged:       int,
 	// rejected puts failed to decode and left the widget's tree as it was.
 	rejected:        int,
@@ -177,7 +178,7 @@ root_hash :: proc(h: Held) -> u64 {
 	return h.view.nodes[0].hash
 }
 
-// get returns the widget's newest tree as it came over the wire. The bytes are valid until the next put for the widget.
+// get returns the widget's newest tree as supplied to put. The bytes are valid until the next put for the widget.
 get :: proc(s: ^Store, widget: string) -> (bytes: []byte, ok: bool) {
 	e := s.entries[widget] or_return
 	return current(e).bytes, true

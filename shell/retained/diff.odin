@@ -43,7 +43,7 @@ links_destroy :: proc(l: Links) {
 // Diff is how a new tree differs from the one last painted.
 // dirty holds the new tree's topmost nodes whose own content changed or that did not exist, ascending.
 // Each is the root of a subtree to lay out and repaint. A node whose hash matches its counterpart by key is clean with
-// everything below it, so a tree that changed in one leaf is walked down one path.
+// everything below it; the diff traversal does not descend into that subtree.
 @(private)
 Diff :: struct {
 	dirty:    [dynamic]int,

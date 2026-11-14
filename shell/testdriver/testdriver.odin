@@ -3,12 +3,14 @@
 // It paints with the recording painter, so a test reads what would have been drawn instead of looking at pixels.
 //
 // Commands arrive one per line on stdin and each is answered on stdout.
-// A command is answered "ok", or "error: <why>". A query is answered "ok <n>" followed by n lines.
+// A command is answered "ok", except put-tree returns "ok stored" or "ok unchanged".
+// Failures return "error: <why>". A query is answered "ok <n>" followed by n lines.
+// Pending frames are recorded before the reply is printed. Input is recorded locally, not sent to the core.
 //
 //	open-popover, close-popover   open or close the popover, as a tray click would
 //	put-tree <widget> <hex>       hand the retained store a widget's view tree, in place of the wire
 //	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center
-//	type <text>                   type text into the popover
+//	type <text>                   record non-empty text while the popover is visible
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, and whether it is pending or painted
 //	tree-bytes <widget>           the retained tree as hex
 //	draw-list                     the last draw list the recording painter was given
@@ -122,7 +124,7 @@ print :: proc(reply: Reply) {
 	}
 }
 
-// execute runs one command. It never leaves a frame unpainted: a command that wants one sets frame_wanted.
+// execute runs one command. The caller must call paint_wanted before printing the reply.
 execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
 	name, rest := split_word(command)
 	switch name {

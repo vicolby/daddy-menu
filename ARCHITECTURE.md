@@ -119,7 +119,11 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **Root layout composes by reference.**
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
 - **Retained, damage-tracked, on-demand painting.**
-  The shell keeps a retained tree per widget; while a window is visible it diffs incoming trees by key and hash, re-lays out only dirty subtrees, and repaints only damaged regions through Metal, and while none is visible it only stores them.
+  The shell's [`retained` store](shell/retained/store.odin) keeps a tree per widget and defers diffing, layout, and draw-list generation until a window is visible.
+  It diffs by key and hash, re-lays out dirty subtrees when their geometry can be spliced safely, and otherwise lays out the affected widget in full.
+  The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the current test adapter, and a Metal painter is planned.
+  This pipeline currently runs only in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
+  Trees are injected there and accepted input is recorded locally; tree delivery and input over the wire, including core and Wasm integration, remain pending.
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
   The Metal renderer will request frames from a display link only while something is dirty or a host-owned transition is running, and draw nothing while no window is visible.
 - **Text.**
@@ -251,7 +255,7 @@ An HTTP or process result over its output cap fails the host call with an explic
 - **Odin as a second extension language.**
   Odin compiles to Wasm with no GC and smaller modules; it stays out until the agent's Odin output quality is proven by the same recipe spike.
 - **Other hosts.**
-  The renderer backend is Metal only; its interface is kept to quads, glyphs, paths, and images so a Windows or Linux host can add its own backend, but none is designed yet.
+  A Windows or Linux host can implement the [renderer seam](#rendering), but no production backend for either is designed yet.
 - **Per-extension capability grants.**
   Every server module currently gets the full `dm_server` set, matching baby-menu's server actions; the import table makes narrower grants possible without an ABI break if they are ever wanted.
 - **State across build swaps.**

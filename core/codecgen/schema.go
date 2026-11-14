@@ -49,7 +49,7 @@ type Field struct {
 	index  int
 }
 
-// Record is the element of a List field: scalar and string fields only, at least one, in wire order.
+// Record is the element of a List field: at least one field, in wire order, with no nested lists.
 type Record struct {
 	Name   string
 	Fields []Field

@@ -1,8 +1,7 @@
 // Package registry owns the set of running extensions.
-// Start discovers every extension in the workspace, builds and instantiates each view module, renders it once,
-// and sends the widget list and each widget's tree through the Sender, so the shell holds a tree for every
-// widget before the first click. It hides discovery, the builder, the host, error card generation, and
-// root-hash deduplication: callers see Start, Sync, Close, and generic wire messages that never name what a widget is for.
+// It hides discovery, the builder, the host, error card generation, and root-hash deduplication
+// behind Start, Sync, Close, and generic wire messages. Startup integration and shell support
+// are described in ARCHITECTURE.md under Data flow and Rendering.
 package registry
 
 import (

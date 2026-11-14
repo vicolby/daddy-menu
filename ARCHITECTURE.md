@@ -67,7 +67,7 @@ Seeding failures are logged with the affected path and do not stop launch.
 
 The module table below describes the target contract. The current [extension host](core/exthost/host.go)
 supports only view modules, with `dm_view.log` and `dm_view.clock`; `invoke`, server and layout kinds,
-and wiring module loading into core startup remain planned.
+and lifecycle event delivery remain planned. Startup integration is described under [Launch](#data-flow).
 
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
@@ -151,10 +151,11 @@ The rendering decision that matters most: **extension code produces a view tree,
 ## Data flow
 
 - **Launch.**
-  At every core start, including a restart, the core instantiates the root layout and every widget in it and calls each one's `render` once, with the popover still closed, so the shell holds a tree for every widget before the first click.
-  The [extension registry](core/registry/registry.go) does this: it discovers the extensions in the workspace, builds and instantiates each view module, and sends the ordered widget list and each widget's tree over the wire as `widget_list` and `widget_tree`, skipping a tree whose root hash equals the last one sent for that widget and sending `widget_removed` for an extension that is gone; the layout `render` and `shown` delivery below are not in the registry yet.
-  It then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
-  The shell only stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show; a widget whose view fails to build or instantiate gets the host-generated error card of build and load step 5 as its tree instead.
+  After the wire handshake at every core start, including a restart, the [extension registry](core/registry/registry.go) discovers workspace extensions with a `view/` directory, excluding the host-owned SDK and hidden entries. It builds and instantiates each view module and calls its `render` once without waiting for a shell request.
+  The registry sends the widget list in extension id order before sending any trees; trees follow as they become ready, independently of list order. The generic messages are defined in the [wire schema](core/wire/schema.go); root-hash deduplication follows [Rendering](#rendering).
+  Build, instantiate, render, and invalid-tree failures produce a host-generated error card carrying the sanitized reason, as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
+  Root layout rendering and `shown` delivery remain planned; shell integration status is described under [Rendering](#rendering). In the target flow, the core also renders the root layout with the popover still closed, then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
+  Once shell integration is connected, the shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
   It then reports visibility, and the core delivers `shown` to each visible widget; a view that wants fresh data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place.

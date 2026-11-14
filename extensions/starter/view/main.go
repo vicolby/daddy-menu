@@ -19,6 +19,7 @@ func Render() view.Node {
 
 var out []byte
 
+//lint:ignore U1000 Called through the TinyGo Wasm export, not by native Go code.
 //go:wasmexport render
 func render(ptr, n uint32) uint64 {
 	tree, err := view.Finish(Render())

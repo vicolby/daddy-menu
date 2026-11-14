@@ -340,6 +340,45 @@ func TestUnchangedTreeIsNotResent(t *testing.T) {
 	}
 }
 
+func TestUnchangedErrorCardIsNotResent(t *testing.T) {
+	r := newRig(t)
+	r.extension("broken", brokenSource)
+	reg := r.start()
+	first := trees(t, r.drain())
+	t.Logf("initial broken widget tree: %q", texts(t, first["broken"].Tree))
+
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.drain(); len(got) != 0 {
+		t.Fatalf("unchanged error card sent %v", got)
+	}
+	t.Log("wire after unchanged error card sync: sentinel only, no widget messages")
+}
+
+func TestMissingAndEmptyWorkspaceSendOnlyOneEmptyList(t *testing.T) {
+	r := newRig(t)
+	if err := os.RemoveAll(r.workspace); err != nil {
+		t.Fatal(err)
+	}
+	reg := r.start()
+	got := r.drain()
+	if len(got) != 1 || len(list(t, got)) != 0 {
+		t.Fatalf("missing workspace sent %v, want one empty list", got)
+	}
+	t.Log("missing workspace wire: widget_list [], no widget trees")
+	if err := os.MkdirAll(r.workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.drain(); len(got) != 0 {
+		t.Fatalf("empty workspace sent %v, want no changes", got)
+	}
+	t.Log("empty workspace sync wire: sentinel only, no widget messages")
+}
+
 func TestRemovalIsReported(t *testing.T) {
 	r := newRig(t)
 	r.widget("alpha", "one")

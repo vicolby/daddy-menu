@@ -1,6 +1,8 @@
 package wire_test
 
 import "core:bytes"
+import "core:encoding/endian"
+import "core:mem"
 import "core:testing"
 import wire "../../shell/wire"
 
@@ -314,5 +316,49 @@ malformed_variable_length_payloads :: proc(t: ^testing.T) {
 		msg, err := read_bytes(c)
 		testing.expect(t, err.kind == .Protocol)
 		wire.destroy(msg)
+	}
+}
+
+@(test)
+list_count_is_bounded_before_allocation :: proc(t: ^testing.T) {
+	remaining :: 64 * 1024
+	data := make([]byte, 4 + 2 + 1 + 4 + remaining)
+	defer delete(data)
+	endian.put_u32(data[:4], .Little, u32(len(data) - 4))
+	endian.put_u16(data[4:6], .Little, wire.KIND_TURN_RESULT)
+	data[6] = wire.OUTCOME_CHANGED
+	for count in ([]u32{remaining / 6 + 1, remaining, 0xffffffff}) {
+		endian.put_u32(data[7:11], .Little, count)
+		tracking: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&tracking, context.allocator)
+		defer mem.tracking_allocator_destroy(&tracking)
+		backing := context.allocator
+		context.allocator = mem.tracking_allocator(&tracking)
+		msg, err := read_bytes(data)
+		wire.destroy(msg)
+		context.allocator = backing
+		testing.expect(t, err.kind == .Protocol)
+		testing.expect(t, tracking.total_memory_allocated <= i64(4 * len(data)))
+		testing.expect(t, tracking.current_memory_allocated == 0)
+	}
+}
+
+@(test)
+minimum_size_list_records_round_trip :: proc(t: ^testing.T) {
+	for count in ([]int{0, 1, 2}) {
+		changes := make([]wire.Change_Entry, count)
+		defer delete(changes)
+		encoded, werr := write_bytes(wire.Turn_Result{changes = changes})
+		defer delete(encoded)
+		testing.expect(t, werr.kind == .None)
+		decoded, err := read_bytes(encoded)
+		defer wire.destroy(decoded)
+		testing.expect(t, err.kind == .None)
+		value, ok := decoded.(wire.Turn_Result)
+		testing.expect(t, ok)
+		testing.expect(t, len(value.changes) == count)
+		for change in value.changes {
+			testing.expect(t, change.surface == 0 && change.kind == 0 && change.name == "")
+		}
 	}
 }

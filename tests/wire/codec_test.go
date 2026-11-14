@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -454,6 +455,8 @@ func TestVariableLengthRoundTrip(t *testing.T) {
 		wire.TurnSubmit{Text: "make a clock ☃ widget"},
 		wire.TurnStatus{State: wire.TurnWorking, Detail: "editing main.go"},
 		wire.TurnResult{Outcome: wire.OutcomeChangedNothing, Changes: []wire.ChangeEntry{}},
+		wire.TurnResult{Changes: []wire.ChangeEntry{{}}},
+		wire.TurnResult{Changes: []wire.ChangeEntry{{}, {}}},
 		wire.TurnResult{
 			Outcome: wire.OutcomeFailed,
 			Changes: []wire.ChangeEntry{
@@ -514,5 +517,25 @@ func TestWriteRefusesAFrameOverTheMaximum(t *testing.T) {
 	}
 	if buf.Len() != 0 {
 		t.Fatalf("wrote %d bytes", buf.Len())
+	}
+}
+
+func TestListCountIsBoundedBeforeAllocation(t *testing.T) {
+	const remaining = 64 << 10
+	for _, count := range []uint32{remaining/6 + 1, remaining, 0xffffffff} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			payload := make([]byte, 1+4+remaining)
+			payload[0] = wire.OutcomeChanged
+			binary.LittleEndian.PutUint32(payload[1:5], count)
+			data := frame(wire.KindTurnResult, payload)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := wire.Read(bytes.NewReader(data))
+			runtime.ReadMemStats(&after)
+			requireProtocol(t, err)
+			if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(4*len(data)) {
+				t.Fatalf("allocated %d bytes for a malformed %d-byte frame", allocated, len(data))
+			}
+		})
 	}
 }

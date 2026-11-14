@@ -167,8 +167,7 @@ func (r *cursor) fields(fields []Field, v reflect.Value) error {
 			if err != nil {
 				return err
 			}
-			// Every record is at least one byte, so a count past the bytes left is malformed and is never allocated.
-			if n > uint64(len(r.buf)) {
+			if n > uint64(len(r.buf)/f.Record.minBytes()) {
 				return ErrProtocol
 			}
 			list := reflect.MakeSlice(dst.Type(), int(n), int(n))

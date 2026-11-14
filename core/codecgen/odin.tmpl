@@ -129,7 +129,7 @@ decode_{{.Snake}} :: proc(payload: []byte) -> (msg: Message, err: Error) {
 	}
 {{end}}{{range .Fields}}{{if eq .Kind "list"}}	count_{{.Name}}: int
 	count_{{.Name}}, ok = read_count(payload, &off)
-	if !ok {
+	if !ok || count_{{.Name}} > (len(payload) - off) / {{.RecordMinBytes}} {
 		err.kind = .Protocol
 		return
 	}

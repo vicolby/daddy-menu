@@ -58,6 +58,7 @@ type odinField struct {
 	Record         string
 	RecordSnake    string
 	RecordAllocate bool
+	RecordMinBytes int
 }
 
 func odinModelFrom(s Schema) odinModel {
@@ -108,6 +109,7 @@ func odinFields(fields []Field) []odinField {
 			of.Record = adaCase(f.Record.Name)
 			of.RecordSnake = snake(f.Record.Name)
 			of.RecordAllocate = allocates(odinFields(f.Record.Fields))
+			of.RecordMinBytes = f.Record.minBytes()
 			of.Type = "[]" + of.Record
 		}
 		out = append(out, of)

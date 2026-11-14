@@ -54,6 +54,21 @@ type Record struct {
 	goType reflect.Type
 }
 
+func (r Record) minBytes() int {
+	n := 0
+	for _, f := range r.Fields {
+		switch f.Type {
+		case U8, Bool:
+			n++
+		case U16:
+			n += 2
+		case String:
+			n += 4
+		}
+	}
+	return n
+}
+
 // Message is one framed message. Kind comes from the Go value's Kind method.
 type Message struct {
 	Name   string

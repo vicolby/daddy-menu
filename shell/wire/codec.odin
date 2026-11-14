@@ -375,7 +375,7 @@ decode_turn_result :: proc(payload: []byte) -> (msg: Message, err: Error) {
 	}
 	count_changes: int
 	count_changes, ok = read_count(payload, &off)
-	if !ok {
+	if !ok || count_changes > (len(payload) - off) / 6 {
 		err.kind = .Protocol
 		return
 	}

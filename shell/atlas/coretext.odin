@@ -220,8 +220,11 @@ rasterize :: proc(data: rawptr, key: Key, allocator := context.allocator) -> (Bi
 		if space == nil {
 			return {}, false
 		}
-		defer CGColorSpaceRelease(space)
 		info = BITMAP_BGRA_PREMULTIPLIED
+	}
+	// Released with the procedure, after the context that uses it has drawn.
+	defer if space != nil {
+		CGColorSpaceRelease(space)
 	}
 	ctx := CGBitmapContextCreate(raw_data(pixels), width, height, 8, width * bpp, space, info)
 	if ctx == nil {

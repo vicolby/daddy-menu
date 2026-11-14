@@ -31,6 +31,7 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+	"github.com/tetratelabs/wazero/sys"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
@@ -242,6 +243,9 @@ func (h *Host) Load(ctx context.Context, wasm []byte, kind Kind, opts ...LoadOpt
 		WithStderr(streamWriter{in, Stderr}))
 	if err == nil {
 		err = callCtx.Err()
+		if err == nil && mod.IsClosed() {
+			err = sys.NewExitError(0)
+		}
 	}
 	if err != nil {
 		compiled.Close(ctx)

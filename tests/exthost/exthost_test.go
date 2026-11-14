@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetratelabs/wazero/sys"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -826,5 +827,37 @@ func TestHostCloseFailsQueuedCalls(t *testing.T) {
 		if err := <-errs; err == nil {
 			t.Fatal("queued call succeeded after host Close")
 		}
+	}
+}
+
+func TestZeroExitDuringInitializationIsACutOff(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	in, err := h.Load(context.Background(), fixture(t, "exitinit"), exthost.KindView)
+	if in != nil {
+		in.Close(context.Background())
+		t.Fatalf("Load published an instance after initialization exited: %v", err)
+	}
+	cut := asCutOff(t, err)
+	var exit *sys.ExitError
+	if cut.Reason != exthost.ReasonTrap || cut.Export != exthost.Instantiate || cut.Dropped || !errors.As(cut.Err, &exit) || exit.ExitCode() != 0 {
+		t.Fatalf("initialization exit = %+v, want a trap cut-off with exit code zero", cut)
+	}
+	healthy := load(t, h, "view")
+	if _, err := healthy.Call(context.Background(), exthost.Render, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGuestExitsAreCutOff(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	for _, input := range [][]byte{nil, {1}} {
+		in := load(t, h, "exitcall")
+		_, err := in.Call(context.Background(), exthost.Render, input)
+		cut := asCutOff(t, err)
+		var exit *sys.ExitError
+		if cut.Reason != exthost.ReasonTrap || cut.Export != exthost.Render || cut.Dropped || !errors.As(cut.Err, &exit) || exit.ExitCode() != uint32(len(input)) {
+			t.Fatalf("guest exit = %+v, want a trap cut-off with exit code %d", cut, len(input))
+		}
+		assertClosed(t, in)
 	}
 }

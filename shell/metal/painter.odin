@@ -220,7 +220,7 @@ resize :: proc(p: ^Painter, width, height: f32, scale: f32) {
 	p.height = max(int(math.ceil(height * scale)), 1)
 	descriptor := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(PIXEL_FORMAT, NS.UInteger(p.width), NS.UInteger(p.height), false)
 	descriptor->setUsage({.RenderTarget, .ShaderRead})
-	descriptor->setStorageMode(.Shared)
+	descriptor->setStorageMode(.Shared if p.device->hasUnifiedMemory() else .Managed)
 	p.canvas = p.device->newTextureWithDescriptor(descriptor)
 	if p.canvas != nil {
 		command := p.queue->commandBuffer()
@@ -529,7 +529,8 @@ sync_pages :: proc(p: ^Painter) {
 			format := MTL.PixelFormat.R8Unorm if kind == .Coverage else PIXEL_FORMAT
 			descriptor := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(format, NS.UInteger(size), NS.UInteger(size), false)
 			descriptor->setUsage({.ShaderRead})
-			descriptor->setStorageMode(.Shared if p.device->hasUnifiedMemory() else .Managed)
+			// replaceRegion alone never reaches a discrete GPU, and the Odin binding has no didModifyRange.
+			descriptor->setStorageMode(.Shared)
 			texture := p.device->newTextureWithDescriptor(descriptor)
 			append(&p.page_textures[kind], texture)
 			p.counters.page_textures += 1

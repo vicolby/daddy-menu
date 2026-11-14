@@ -122,25 +122,10 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	if err != nil {
 		return err
 	}
-	defer srv.Close()
+	ctx, stopWork := context.WithCancel(ctx)
 	stopLifetime := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stopLifetime()
 	fmt.Fprintf(stderr, "core: negotiated protocol %s\n", srv.Version())
-
-	// Every widget's first tree goes out now, before the shell asks for anything.
-	// Without a state directory there is no workspace to discover, so no widgets.
-	if dir != "" {
-		reg, err := registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: srv, Log: stderr})
-		if err != nil {
-			var unavailable *registry.UnavailableError
-			if ctx.Err() != nil || !errors.As(err, &unavailable) {
-				return fmt.Errorf("launch render: %w", err)
-			}
-			fmt.Fprintf(stderr, "core: launch render: %v\n", err)
-		} else {
-			defer reg.Close()
-		}
-	}
 
 	// No agent adapter ships yet, so a turn is accepted, fails, and says so.
 	runner := turn.New(turn.Config{
@@ -149,21 +134,49 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		Agent:     agent.Missing{},
 		Out:       srv,
 	})
-	turnCtx, stopTurn := context.WithCancel(ctx)
-	defer runner.Wait()
-	defer stopTurn()
-
-	for msg := range srv.Messages() {
-		if runner.Handle(turnCtx, msg) {
-			continue
+	messagesDone := make(chan struct{})
+	go func() {
+		defer close(messagesDone)
+		defer stopWork()
+		for msg := range srv.Messages() {
+			if runner.Handle(ctx, msg) {
+				continue
+			}
+			switch m := msg.(type) {
+			case wire.Visibility:
+				fmt.Fprintf(stderr, "core: popover visible=%t\n", m.Visible)
+			default:
+				fmt.Fprintf(stderr, "core: ignoring unexpected %T\n", msg)
+			}
 		}
-		switch m := msg.(type) {
-		case wire.Visibility:
-			fmt.Fprintf(stderr, "core: popover visible=%t\n", m.Visible)
-		default:
-			fmt.Fprintf(stderr, "core: ignoring unexpected %T\n", msg)
+	}()
+	var reg *registry.Registry
+	defer func() {
+		stopWork()
+		srv.Close()
+		<-messagesDone
+		runner.Wait()
+		if reg != nil {
+			reg.Close()
+		}
+	}()
+
+	// Every widget's first tree goes out now, before the shell asks for anything.
+	// Without a state directory there is no workspace to discover, so no widgets.
+	if dir != "" {
+		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: srv, Log: stderr})
+		if err != nil {
+			var unavailable *registry.UnavailableError
+			if ctx.Err() != nil || errors.Is(err, wire.ErrClosed) {
+				stopWork()
+			} else if !errors.As(err, &unavailable) {
+				return fmt.Errorf("launch render: %w", err)
+			} else {
+				fmt.Fprintf(stderr, "core: launch render: %v\n", err)
+			}
 		}
 	}
+	<-messagesDone
 	if err := srv.Err(); err != nil {
 		return err
 	}

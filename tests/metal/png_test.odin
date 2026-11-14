@@ -17,8 +17,14 @@ TOLERANCE :: 2
 
 // compare_reference checks canvas pixels (premultiplied BGRA) against the reference image name. With
 // DM_UPDATE_REFERENCES set it writes the image instead, so a visual change is reviewed as a diff of the PNG.
+// DM_METAL_EVIDENCE_DIR also saves actual rendered PNGs there without changing the references.
 compare_reference :: proc(t: ^testing.T, name: string, pixels: []byte, width, height: int) {
 	path := fmt.tprintf("%s%s", REFERENCE_DIR, name)
+	if dir, found := os.lookup_env_alloc("DM_METAL_EVIDENCE_DIR", context.temp_allocator); found && dir != "" {
+		encoded := encode_png(pixels, width, height)
+		defer delete(encoded)
+		testing.expect(t, os.write_entire_file(fmt.tprintf("%s/%s", dir, name), encoded) == nil, "cannot write rendered evidence")
+	}
 	if update, found := os.lookup_env_alloc("DM_UPDATE_REFERENCES", context.temp_allocator); found && update != "" {
 		encoded := encode_png(pixels, width, height)
 		defer delete(encoded)

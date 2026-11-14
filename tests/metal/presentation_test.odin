@@ -18,8 +18,9 @@ Drawable_Source :: struct {
 }
 
 scripted_next_drawable :: proc "c" (layer: ObjC.id, _: ObjC.SEL) -> ^CA.MetalDrawable {
-	source: ^Drawable_Source
-	ObjC.object_getInstanceVariable(layer, "source", &source)
+	source_ptr: rawptr
+	ObjC.object_getInstanceVariable(layer, "source", &source_ptr)
+	source := (^Drawable_Source)(source_ptr)
 	source.requests += 1
 	return source.drawable
 }
@@ -32,7 +33,7 @@ scripted_layer :: proc(source: ^Drawable_Source) -> ^CA.MetalLayer {
 		assert(bool(ObjC.class_addMethod(cls, ObjC.sel_registerName("nextDrawable"), auto_cast scripted_next_drawable, "@@:")))
 		ObjC.objc_registerClassPair(cls)
 	}
-	layer := intrinsics.objc_send(^CA.MetalLayer, cls, "new")
+	layer := intrinsics.objc_send(^CA.MetalLayer, (^NS.Object)(cls), "new")
 	ObjC.object_setInstanceVariable(auto_cast layer, "source", source)
 	return layer
 }

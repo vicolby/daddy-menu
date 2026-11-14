@@ -10,8 +10,8 @@ import "../tokens"
 @(private)
 MAX_DAMAGE_RECTS :: 16
 
-// dirty_region returns the region the next frame would repaint, in window coordinates, doing the diff and the layout
-// it needs. It is empty while no window is visible. The slice is valid until the next call into the store.
+// dirty_region returns logical damage in window coordinates, before frame aligns it to backing pixels, doing the
+// diff and layout it needs. It is empty while no window is visible. The slice is valid until the next call into the store.
 dirty_region :: proc(s: ^Store) -> []layout.Rect {
 	prepare(s)
 	return s.damage[:]
@@ -20,6 +20,8 @@ dirty_region :: proc(s: ^Store) -> []layout.Rect {
 // frame builds the draw list for the damage, makes what it describes the painted state, and reports whether there is
 // anything to paint. While no window is visible it does nothing, so trees received then wait for the window.
 // list is cleared first. A painter clears damage to the window background before it paints the ops.
+// scale must be positive and finite and match the painter's backing pixels per point. Damage rounds outward to that
+// pixel grid before ops are selected, so unchanged neighbors contributing to the rounded region are included.
 frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 	draw.clear(list)
 	if !s.visible {

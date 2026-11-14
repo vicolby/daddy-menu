@@ -1,13 +1,13 @@
 // Package draw is the renderer seam: a draw list of quads, glyph runs, paths, and images for the damaged region, and the
 // Painter that consumes it. A host adds a backend by implementing Painter; the retained store never knows which one it feeds.
-// Colors are roles, not values, so a painter takes them from the design tokens and the draw list stays platform-free.
+// Colors are roles, not values; each painter resolves them, so the draw list stays platform-free.
 package draw
 
 import "base:builtin"
 import "../layout"
 import "../tokens"
 
-// Fill names the token color a quad, path, or glyph run is painted with.
+// Fill names the color role a quad, path, or glyph run is painted with.
 Fill :: enum u8 {
 	Card,
 	Badge,
@@ -71,6 +71,8 @@ Op :: union {
 
 // Draw_List is what one frame paints: ops in paint order and the damage region.
 // Ops may extend outside damage. The painter must clip to damage, leaving everything outside it untouched.
+// Damage must align to the painter's backing-pixel grid, and ops must include every contribution to those pixels;
+// retained.frame prepares both using the painter's scale.
 Draw_List :: struct {
 	damage: [dynamic]layout.Rect,
 	ops:    [dynamic]Op,

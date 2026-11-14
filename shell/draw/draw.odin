@@ -1,13 +1,13 @@
 // Package draw is the renderer seam: a draw list of quads, glyph runs, paths, and images for the damaged region, and the
 // Painter that consumes it. A host adds a backend by implementing Painter; the retained store never knows which one it feeds.
-// Colors are roles, not values, so a painter takes them from the design tokens and the draw list stays platform-free.
+// Colors are roles, not values; each painter resolves them, so the draw list stays platform-free.
 package draw
 
 import "base:builtin"
 import "../layout"
 import "../tokens"
 
-// Fill names the token color a quad, path, or glyph run is painted with.
+// Fill names the color role a quad, path, or glyph run is painted with.
 Fill :: enum u8 {
 	Card,
 	Badge,
@@ -25,10 +25,17 @@ Point :: struct {
 	x, y: f32,
 }
 
-// Quad is a filled rectangle.
+// Quad is a filled rectangle. The zero value of every field after fill is a square quad with no border and no clip.
+// Lengths are in points. A painter rounds the corners by radius, which it limits to half the shorter side, and draws the
+// border inside rect over the fill.
 Quad :: struct {
-	rect: layout.Rect,
-	fill: Fill,
+	rect:        layout.Rect,
+	fill:        Fill,
+	radius:      f32,
+	border:      f32,
+	border_fill: Fill,
+	// clip, when set, cuts the quad to that rectangle on top of the damage region.
+	clip:        Maybe(layout.Rect),
 }
 
 // Glyph_Run is one line of text. text aliases the store's retained tree and is valid until the painter returns.
@@ -64,6 +71,8 @@ Op :: union {
 
 // Draw_List is what one frame paints: ops in paint order and the damage region.
 // Ops may extend outside damage. The painter must clip to damage, leaving everything outside it untouched.
+// Damage must align to the painter's backing-pixel grid, and ops must include every contribution to those pixels;
+// retained.frame prepares both using the painter's scale.
 Draw_List :: struct {
 	damage: [dynamic]layout.Rect,
 	ops:    [dynamic]Op,

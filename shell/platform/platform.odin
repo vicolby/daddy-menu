@@ -9,12 +9,19 @@ import NSF "core:sys/darwin/Foundation"
 import ObjC "core:sys/darwin/ObjectiveC"
 import NS "vendor:darwin/AppKit"
 
+// Object is any Objective-C object the platform layer is handed, such as a Core Animation layer.
+Object :: NS.Object
+
 // Events is what the platform layer reports, always on the main thread.
 // visibility_changed reports every change, whether the shell asked for it or the user closed the window with Escape or an outside click.
+// ready, when set, is called once, when the window exists and window_size and attach_layer work.
+// display_tick, when set, is one display refresh while the display link is started, and never otherwise.
 Events :: struct {
 	data:               rawptr,
+	ready:              proc(data: rawptr),
 	tray_clicked:       proc(data: rawptr),
 	visibility_changed: proc(data: rawptr, visible: bool),
+	display_tick:       proc(data: rawptr),
 }
 
 // POPOVER_SIZE is the popover's size in points.
@@ -40,6 +47,8 @@ State :: struct {
 	panel:           ^NS.Window,
 	monitor:         ^NS.Object,
 	monitor_handler: ^NSF.Block,
+	target:          ^NS.Object,
+	display_link:    ^NS.Object,
 	visible:         bool,
 }
 
@@ -109,6 +118,7 @@ run :: proc(events: Events) -> ! {
 	app->setActivationPolicy(.Accessory)
 
 	target := msg_send(^NS.Object, (^NS.Object)(ObjC.class_createInstance(target_class(), 0)), "init")
+	state.target = target
 
 	item := msg_send(^NS.Object, msg_send(^NS.Object, Status_Bar, "systemStatusBar"), "statusItemWithLength:", SQUARE_STATUS_ITEM_LENGTH)
 	msg_send(^NS.Object, item, "retain")
@@ -129,6 +139,9 @@ run :: proc(events: Events) -> ! {
 		}
 	})
 
+	if state.events.ready != nil {
+		state.events.ready(state.events.data)
+	}
 	app->run()
 	unreachable()
 }
@@ -178,6 +191,33 @@ request_frame :: proc() {
 	}
 	view := msg_send(^NS.View, state.panel, "contentView")
 	msg_send(nil, view, "setNeedsDisplay:", NS.BOOL(true))
+}
+
+// attach_layer puts a Core Animation layer, which a Metal painter presents into, over the popover's content.
+// The layer fills the content and follows its backing scale. Call it on the main thread from ready.
+attach_layer :: proc(layer: ^Object) {
+	background := msg_send(^NS.View, state.panel, "contentView")
+	bounds := msg_send(NS.Rect, background, "bounds")
+	host := msg_send(^NS.View, msg_send(^NS.Object, NS.View, "alloc"), "initWithFrame:", bounds)
+	msg_send(nil, host, "setAutoresizingMask:", NS.UInteger(1 << 1 | 1 << 4))
+	msg_send(nil, host, "setLayer:", layer)
+	msg_send(nil, host, "setWantsLayer:", NS.BOOL(true))
+	msg_send(nil, layer, "setContentsScale:", msg_send(NS.Float, state.panel, "backingScaleFactor"))
+	msg_send(nil, background, "addSubview:", host)
+	// The view that owns the display link must be in a window, so the link is made here, paused until asked.
+	state.display_link = msg_send(^NS.Object, host, "displayLinkWithTarget:selector:", state.target, ObjC.sel_registerName("displayLinkTick:"))
+	msg_send(nil, state.display_link, "setPaused:", NS.BOOL(true))
+	msg_send(nil, state.display_link, "addToRunLoop:forMode:", NSF.RunLoop.mainRunLoop(), NSF.RunLoopCommonModes)
+}
+
+// start_display_link asks for a display_tick on every refresh until stop_display_link. It must be called on the main thread.
+start_display_link :: proc() {
+	msg_send(nil, state.display_link, "setPaused:", NS.BOOL(false))
+}
+
+// stop_display_link stops display ticks, so a link costs nothing while no frame waits. It must be called on the main thread.
+stop_display_link :: proc() {
+	msg_send(nil, state.display_link, "setPaused:", NS.BOOL(true))
 }
 
 // popover_frame centers the popover under the tray icon and keeps it on the icon's screen.
@@ -230,6 +270,7 @@ make_panel :: proc() -> ^NS.Window {
 target_class :: proc() -> ObjC.Class {
 	cls := ObjC.objc_allocateClassPair(ObjC.objc_lookUpClass("NSObject"), "DMPlatformTarget", 0)
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("trayClicked:"), auto_cast tray_clicked, "v@:@")
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("displayLinkTick:"), auto_cast display_link_tick, "v@:@")
 	ObjC.objc_registerClassPair(cls)
 	return cls
 }
@@ -249,6 +290,14 @@ panel_class :: proc() -> ObjC.Class {
 tray_clicked :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
 	context = state.ctx
 	state.events.tray_clicked(state.events.data)
+}
+
+@(private = "file")
+display_link_tick :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
+	context = state.ctx
+	if state.events.display_tick != nil {
+		state.events.display_tick(state.events.data)
+	}
 }
 
 @(private = "file")

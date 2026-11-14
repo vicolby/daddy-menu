@@ -10,8 +10,8 @@ import "../tokens"
 @(private)
 MAX_DAMAGE_RECTS :: 16
 
-// dirty_region returns the region the next frame would repaint, in window coordinates, doing the diff and the layout
-// it needs. It is empty while no window is visible. The slice is valid until the next call into the store.
+// dirty_region returns logical damage in window coordinates, before frame aligns it to backing pixels, doing the
+// diff and layout it needs. It is empty while no window is visible. The slice is valid until the next call into the store.
 dirty_region :: proc(s: ^Store) -> []layout.Rect {
 	prepare(s)
 	return s.damage[:]
@@ -20,16 +20,26 @@ dirty_region :: proc(s: ^Store) -> []layout.Rect {
 // frame builds the draw list for the damage, makes what it describes the painted state, and reports whether there is
 // anything to paint. While no window is visible it does nothing, so trees received then wait for the window.
 // list is cleared first. A painter clears damage to the window background before it paints the ops.
-frame :: proc(s: ^Store, list: ^draw.Draw_List) -> bool {
+// scale must be positive and finite and match the painter's backing pixels per point. Damage rounds outward to that
+// pixel grid before ops are selected, so unchanged neighbors contributing to the rounded region are included.
+frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 	draw.clear(list)
 	if !s.visible {
 		return false
 	}
+	assert(scale > 0 && scale < max(f32))
 	prepare(s)
-	append(&list.damage, ..s.damage[:])
-	if len(s.damage) > 0 {
+	for r in s.damage {
+		x0 := math.floor(r.x * scale) / scale
+		y0 := math.floor(r.y * scale) / scale
+		x1 := math.ceil((r.x + r.w) * scale) / scale
+		y1 := math.ceil((r.y + r.h) * scale) / scale
+		append(&list.damage, layout.Rect{x0, y0, x1 - x0, y1 - y0})
+	}
+	merge_damage(&list.damage)
+	if len(list.damage) > 0 {
 		for e in s.order {
-			emit_entry(e, s.damage[:], list)
+			emit_entry(e, list.damage[:], list)
 		}
 		s.counters.frames += 1
 		s.counters.ops += len(list.ops)
@@ -39,10 +49,10 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List) -> bool {
 }
 
 // paint is frame followed by handing a non-empty draw list to painter.
-paint :: proc(s: ^Store, painter: draw.Painter) -> bool {
+paint :: proc(s: ^Store, painter: draw.Painter, scale: f32 = 1) -> bool {
 	list: draw.Draw_List
 	defer draw.destroy(&list)
-	if !frame(s, &list) {
+	if !frame(s, &list, scale) {
 		return false
 	}
 	painter.paint(painter.data, list)
@@ -413,13 +423,13 @@ emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw
 	switch node.kind {
 	case .Box, .Row, .Column, .Text:
 	case .Card:
-		append(&list.ops, draw.Quad{rect, .Card})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Card})
 	case .Badge:
-		append(&list.ops, draw.Quad{rect, .Badge})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Badge})
 	case .Button:
-		append(&list.ops, draw.Quad{rect, .Button})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Button})
 	case .Progress:
-		append(&list.ops, draw.Quad{rect, .Progress_Track})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Progress_Track})
 		value: f32
 		for prop in abi.node_props(view, node) {
 			if v, ok := prop.value.(f32); ok && prop.id == .Value && !math.is_nan(v) {
@@ -427,7 +437,7 @@ emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw
 			}
 		}
 		if value > 0 {
-			append(&list.ops, draw.Quad{{rect.x, rect.y, rect.w * value, rect.h}, .Progress_Fill})
+			append(&list.ops, draw.Quad{rect = {rect.x, rect.y, rect.w * value, rect.h}, fill = .Progress_Fill})
 		}
 	case .Status:
 		fill := draw.Fill.Status_Ok
@@ -445,7 +455,7 @@ emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw
 			}
 		}
 		dot := min(tokens.STATUS_DOT, rect.w, rect.h)
-		append(&list.ops, draw.Quad{{rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill})
+		append(&list.ops, draw.Quad{rect = {rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill = fill})
 	}
 }
 

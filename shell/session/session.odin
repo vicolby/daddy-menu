@@ -37,7 +37,7 @@ received :: proc(i: ^Inbox) -> int {
 // is_widget_message is whether apply handles msg.
 is_widget_message :: proc(msg: wire.Message) -> bool {
 	#partial switch _ in msg {
-	case wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List:
+	case wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped:
 		return true
 	}
 	return false
@@ -74,6 +74,8 @@ apply :: proc(s: ^retained.Store, msg: wire.Message) -> bool {
 		return result == .Stored
 	case wire.Widget_Removed:
 		return retained.remove(s, m.extension_id)
+	case wire.Widget_Stopped:
+		return retained.set_host_state(s, m.extension_id, .Stopped_Responding)
 	}
 	return false
 }

@@ -129,7 +129,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   [`shell/kit`](shell/kit/kit.odin) lists the kit's nodes in one place (`SURFACE`) and draws them, in light and dark, from one color token table.
   A node added there without reference images in all four variants fails `tests/metal`.
   Host states are the shell's own trees in the same kit: loading, before a listed widget's first tree arrives, and stopped responding, set with `retained.set_host_state` until the widget's next tree.
-  The core has no wire signal yet for a cut-off widget, so only the test driver sets that state.
+  The core sends `widget_stopped` when a widget's render cuts its instance off, and the shell shows the stopped state on it; the test driver sets either state without the core.
   The error card is the core's tree, not a host state.
 - **Root layout composes by reference.**
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
@@ -137,7 +137,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The shell's [`retained` store](shell/retained/store.odin) keeps a tree per widget and defers diffing, layout, and draw-list generation until a window is visible.
   It diffs by key and hash, re-lays out dirty subtrees when their geometry can be spliced safely, and otherwise lays out the affected widget in full.
   The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the test adapter, and the [Metal painter's package comment](shell/metal/painter.odin) documents its supported operations and canvas rendering.
-  The shell feeds it from the core's `widget_list`, `widget_tree`, and `widget_removed` messages, handed from the supervisor's thread to the main thread through a [`session` inbox](shell/session/session.odin); the widget list orders the built-in column.
+  The shell feeds it from the core's `widget_list`, `widget_tree`, `widget_stopped`, and `widget_removed` messages, handed from the supervisor's thread to the main thread through a [`session` inbox](shell/session/session.odin); the widget list orders the built-in column.
   The same pipeline runs in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
   Accepted input is recorded locally there; input over the wire, including core and Wasm integration, remains pending.
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
@@ -166,7 +166,7 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **Launch.**
   After the wire handshake at every core start, including a restart, the [extension registry](core/registry/registry.go) discovers workspace extensions with a `view/` directory, excluding the host-owned SDK and hidden entries. It builds and instantiates each view module and calls its `render` once without waiting for a shell request.
   The registry sends the widget list in extension id order before sending any trees; trees follow as they become ready, independently of list order. The generic messages are defined in the [wire schema](core/wire/schema.go); root-hash deduplication follows [Rendering](#rendering).
-  Build, instantiate, render, and invalid-tree failures produce an error card, the core's own widget tree, carrying the sanitized reason, as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
+  Build, instantiate, and invalid-tree failures, and a render that fails without being cut off, produce an error card, the core's own widget tree, carrying the sanitized reason, as in build and load step 5; a render that is cut off sends `widget_stopped` instead, and the widget's next successful render sends its tree even when it equals the last one sent. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
   Root layout rendering and `shown` delivery remain planned; shell integration status is described under [Rendering](#rendering). In the target flow, the core also renders the root layout with the popover still closed, then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
   The shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**

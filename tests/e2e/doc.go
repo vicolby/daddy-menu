@@ -1,2 +1,34 @@
 // Package e2e is the non-test anchor for the tests that run the real binaries.
+//
+// # Live runs
+//
+// Most tests here run the dev app bundle (`make bundle`) without a display. The live runs need a real, unlocked
+// desktop, Accessibility and event-posting access for the terminal that runs them, and `DM_NATIVE_UI_TEST=1`:
+//
+//	DM_NATIVE_UI_TEST=1 go test ./e2e -run TestNativeTrayClickClosesPopover
+//	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveHostStates -v
+//
+// Run them from the tests module with the pinned toolchain first on PATH.
+//
+// # Loading and stopped-responding host states
+//
+// The core never shows either state on its own in a healthy workspace, so the dev bundle's core is built with the
+// devtrigger tag (`DEV_TAGS` in the Makefile), which a release build does not set. A core built with it and started
+// with DM_DEV_TRIGGER=1 in its environment:
+//
+//   - withholds every widget tree after announcing the widget list, so the popover shows each widget as loading;
+//   - releases the withheld trees on SIGUSR1, which clears loading;
+//   - re-renders every widget on SIGUSR2. The hostdemo fixture (testdata/hostdemo) renders once and then spins, so its
+//     second render runs past the hard deadline, the core cuts the instance off and sends widget_stopped, and the
+//     popover shows it as stopped responding. A third signal renders it on a fresh instance and its tree returns.
+//
+// TestLiveHostStates runs that scenario in light and dark with a real tray click and window screenshots, and leaves the
+// screenshots and the shell and core logs in DM_LIVE_EVIDENCE. To repeat it by hand, copy testdata/hostdemo into a
+// fresh HOME's ~/.daddy-menu/extensions as a view-only extension (see installHostDemo), start the dev bundle's shell
+// with HOME and DM_DEV_TRIGGER=1 set, click the tray button, and send the signals to the pid in the core's
+// "listening" log line. The signal names and their effect are logged by the core as "dev trigger".
+//
+// TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals runs the same sequence on the wire without a display, and
+// TestReleaseCoreIgnoresTheDevTrigger and TestDevCoreCarriesTheTrigger check that the trigger is absent from a core
+// built without the tag.
 package e2e

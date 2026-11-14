@@ -1,0 +1,119 @@
+import AppKit
+import ApplicationServices
+
+// Drives the real popover of a running shell from outside, as a person would: a click on its tray button, and a
+// screenshot of its window.
+//
+//	swift live-popover.swift <shell pid> open            click the tray button if the popover is closed
+//	swift live-popover.swift <shell pid> close           click the tray button if the popover is open
+//	swift live-popover.swift <shell pid> capture <png>   save the popover window, which must be open
+
+func fail(_ message: String) -> Never {
+    fputs("\(message)\n", stderr)
+    exit(1)
+}
+
+guard CommandLine.arguments.count >= 3, let pid = pid_t(CommandLine.arguments[1]) else {
+    fail("usage: live-popover.swift <shell pid> open|close|capture <png>")
+}
+let command = CommandLine.arguments[2]
+
+func popoverWindowID() -> CGWindowID? {
+    guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        fail("Cannot query onscreen windows")
+    }
+    let window = windows.first { $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == 101 }
+    return (window?[kCGWindowNumber as String] as? Int).map { CGWindowID($0) }
+}
+
+func waitForVisibility(_ visible: Bool) {
+    let deadline = Date().addingTimeInterval(3)
+    while (popoverWindowID() != nil) != visible && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.02)
+    }
+    guard (popoverWindowID() != nil) == visible else {
+        fail("popover visible=\(popoverWindowID() != nil), expected \(visible)")
+    }
+}
+
+func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
+        return nil
+    }
+    return value
+}
+
+func trayClick() {
+    guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+        fail("The live run requires Accessibility and event-posting access")
+    }
+    let app = AXUIElementCreateApplication(pid)
+    var button: AXUIElement?
+    let deadline = Date().addingTimeInterval(5)
+    while button == nil && Date() < deadline {
+        if let menu = attribute(app, "AXExtrasMenuBar"),
+           let children = attribute(menu as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] {
+            button = children.first
+        }
+        if button == nil { Thread.sleep(forTimeInterval: 0.01) }
+    }
+    guard let button = button,
+          let position = attribute(button, kAXPositionAttribute),
+          let size = attribute(button, kAXSizeAttribute) else {
+        fail("No accessible tray button for shell pid \(pid)")
+    }
+    var origin = CGPoint.zero
+    var dimensions = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else {
+        fail("Cannot read tray button bounds")
+    }
+    let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
+    // Reveal an automatically hidden menu bar without changing system preferences.
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: point.x, y: 0), mouseButton: .left)!.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 1)
+    let hitDeadline = Date().addingTimeInterval(5)
+    while true {
+        var hit: AXUIElement?
+        if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+           let hit = hit, CFEqual(hit, button) {
+            break
+        }
+        guard Date() < hitDeadline else {
+            fail("Tray button did not become the mouse target at \(point)")
+        }
+        Thread.sleep(forTimeInterval: 0.01)
+    }
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.2)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.05)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+}
+
+switch command {
+case "open":
+    if popoverWindowID() == nil {
+        trayClick()
+    }
+    waitForVisibility(true)
+case "close":
+    if popoverWindowID() != nil {
+        trayClick()
+    }
+    waitForVisibility(false)
+case "capture":
+    guard CommandLine.arguments.count == 4 else { fail("capture needs an output path") }
+    guard let id = popoverWindowID() else { fail("the popover is not open") }
+    // Let the frame the last message asked for reach the screen.
+    Thread.sleep(forTimeInterval: 0.5)
+    let shot = Process()
+    shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    shot.arguments = ["-x", "-o", "-l", String(id), CommandLine.arguments[3]]
+    try shot.run()
+    shot.waitUntilExit()
+    guard shot.terminationStatus == 0 else { fail("screencapture failed") }
+default:
+    fail("unknown command \(command)")
+}

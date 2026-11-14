@@ -9,6 +9,10 @@ GENERATED := wire/codec.odin abi/codec.odin
 TOOLCHAIN := toolchain/toolchain.sh
 export PATH := $(shell $(TOOLCHAIN) bin):$(PATH)
 
+# DEV_TAGS are the Go build tags of the dev app bundle: the development trigger that holds widget trees back and
+# re-renders on a signal. A release build never sets them.
+DEV_TAGS := devtrigger
+
 # BUNDLE is the unsigned dev app bundle. It carries a dev identity and is never installed or set as a login item.
 BUNDLE ?= build/DaddyMenuDev.app
 
@@ -30,6 +34,8 @@ ifeq ($(GO_DIRS),)
 else
 	@test -z "$$(gofmt -l $(GO_DIRS))" || { gofmt -l $(GO_DIRS); echo "gofmt: files above are not formatted" >&2; exit 1; }
 	@for d in $(GO_DIRS); do (cd $$d && go vet ./... && staticcheck ./...) || exit 1; done
+	@# The development trigger only compiles with its tag, so the untagged pass above never sees it.
+	@(cd core && go vet -tags $(DEV_TAGS) ./cmd/core && staticcheck -tags $(DEV_TAGS) ./cmd/core)
 endif
 ifeq ($(ODIN_PKGS),)
 	@echo "odin: no sources, skip"
@@ -69,7 +75,7 @@ bundle: check-toolchain
 	@case "$(BUNDLE)" in *.app) ;; *) echo "BUNDLE must name a .app directory" >&2; exit 1;; esac
 	@rm -rf "$(BUNDLE)" && mkdir -p "$(BUNDLE)/Contents/MacOS"
 	@cp shell/bundle/Info.plist "$(BUNDLE)/Contents/Info.plist"
-	@bundle=$$(cd "$(BUNDLE)" && pwd) && cd core && go build -o "$$bundle/Contents/MacOS/core" ./cmd/core
+	@bundle=$$(cd "$(BUNDLE)" && pwd) && cd core && go build -tags $(DEV_TAGS) -o "$$bundle/Contents/MacOS/core" ./cmd/core
 	@odin build shell $(ODIN_VET) -define:DM_TEST_DRIVER=true -out:"$(BUNDLE)/Contents/MacOS/shell"
 
 generate: check-toolchain

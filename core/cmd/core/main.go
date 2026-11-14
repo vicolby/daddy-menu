@@ -161,10 +161,12 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		}
 	}()
 
+	out, armDevTrigger := devTrigger(ctx, srv, stderr)
+
 	// Every widget's first tree goes out now, before the shell asks for anything.
 	// Without a state directory there is no workspace to discover, so no widgets.
 	if dir != "" {
-		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: srv, Log: stderr})
+		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr})
 		if err != nil {
 			var unavailable *registry.UnavailableError
 			if ctx.Err() != nil || errors.Is(err, wire.ErrClosed) {
@@ -175,6 +177,9 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 				fmt.Fprintf(stderr, "core: launch render: %v\n", err)
 			}
 		}
+	}
+	if reg != nil {
+		armDevTrigger(reg)
 	}
 	<-messagesDone
 	if err := srv.Err(); err != nil {

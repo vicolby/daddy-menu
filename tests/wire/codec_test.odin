@@ -420,6 +420,22 @@ golden_widget_removed :: proc(t: ^testing.T) {
 }
 
 @(test)
+golden_widget_stopped :: proc(t: ^testing.T) {
+	spec := []byte{7, 0, 0, 0, 12, 0, 1, 0, 0, 0, 'a'}
+	got, werr := write_bytes(wire.Widget_Stopped{extension_id = "a"})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec))
+
+	decoded, err := read_bytes(spec)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Widget_Stopped)
+	testing.expect(t, ok)
+	testing.expect(t, value.extension_id == "a")
+}
+
+@(test)
 malformed_widget_payloads :: proc(t: ^testing.T) {
 	cases := [][]byte {
 		{14, 0, 0, 0, 9, 0, 1, 0, 0, 0, 'a', 4, 0, 0, 0, 1, 2, 3}, // tree longer than the frame

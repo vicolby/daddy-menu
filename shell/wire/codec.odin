@@ -26,6 +26,7 @@ KIND_CHANGE_ACTION_RESULT :: u16(8)
 KIND_WIDGET_TREE :: u16(9)
 KIND_WIDGET_REMOVED :: u16(10)
 KIND_WIDGET_LIST :: u16(11)
+KIND_WIDGET_STOPPED :: u16(12)
 PROTOCOL_MAJOR :: u16(1)
 PROTOCOL_MINOR :: u16(0)
 ROLE_SHELL :: u8(1)
@@ -98,6 +99,9 @@ Widget_Removed :: struct {
 Widget_List :: struct {
 	widgets: []Widget_Entry,
 }
+Widget_Stopped :: struct {
+	extension_id: string,
+}
 
 // Message is one typed frame payload.
 Message :: union {
@@ -112,6 +116,7 @@ Message :: union {
 	Widget_Tree,
 	Widget_Removed,
 	Widget_List,
+	Widget_Stopped,
 }
 
 // destroy releases what read allocated for msg: its strings and lists.
@@ -135,6 +140,8 @@ destroy :: proc(msg: Message) {
 		destroy_widget_removed(m)
 	case Widget_List:
 		destroy_widget_list(m)
+	case Widget_Stopped:
+		destroy_widget_stopped(m)
 	}
 }
 
@@ -205,6 +212,8 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 		msg, err = decode_widget_removed(payload)
 	case KIND_WIDGET_LIST:
 		msg, err = decode_widget_list(payload)
+	case KIND_WIDGET_STOPPED:
+		msg, err = decode_widget_stopped(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -239,6 +248,8 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_widget_removed(w, m)
 	case Widget_List:
 		return write_widget_list(w, m)
+	case Widget_Stopped:
+		return write_widget_stopped(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -685,6 +696,40 @@ write_widget_list :: proc(w: io.Writer, m: Widget_List) -> (err: Error) {
 		append_string(&payload, rec.extension_id)
 	}
 	return write_frame(w, KIND_WIDGET_LIST, payload[:])
+}
+
+@(private)
+destroy_widget_stopped :: proc(m: Widget_Stopped) {
+	delete(m.extension_id)
+}
+
+@(private)
+decode_widget_stopped :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Widget_Stopped
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_widget_stopped(m)
+	}
+	m.extension_id, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_widget_stopped :: proc(w: io.Writer, m: Widget_Stopped) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_string(&payload, m.extension_id)
+	return write_frame(w, KIND_WIDGET_STOPPED, payload[:])
 }
 
 @(private)

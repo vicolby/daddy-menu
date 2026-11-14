@@ -37,6 +37,9 @@ func gitFixture(t *testing.T, sub string) (root, workspace string) {
 		t.Fatal(err)
 	}
 	runGit(t, root, "init", "-q", "-b", "main")
+	runGit(t, root, "config", "user.name", "t")
+	runGit(t, root, "config", "user.email", "t@example.com")
+	runGit(t, root, "config", "commit.gpgSign", "false")
 	workspace = filepath.Join(root, sub)
 	if sub != "" {
 		mkdir(t, root, sub, 0o755)
@@ -159,6 +162,121 @@ func TestGitNoChange(t *testing.T) {
 	}
 }
 
+func TestGitChangesIgnoreRestoredIndexEdits(t *testing.T) {
+	for _, sub := range []string{"", "ws"} {
+		for _, path := range []string{"notes.txt", "weather/view/main.go"} {
+			for _, edit := range []string{"contents", "mode", "deletion", "symlink"} {
+				t.Run(sub+"/"+path+"/"+edit, func(t *testing.T) {
+					root, ws := gitFixture(t, sub)
+					original := "original " + path + "\n"
+					if edit == "symlink" {
+						removeAll(t, ws, path)
+						symlink(t, ws, path, "original-target")
+						runGit(t, root, "add", "-A")
+						runGit(t, root, "commit", "-q", "-m", "symlink")
+					}
+					s := beginGit(t, ws)
+					snapshot := begin(t, ws)
+					switch edit {
+					case "contents":
+						write(t, ws, path, "staged edit\n", 0o644)
+					case "mode":
+						chmod(t, ws, path, 0o755)
+					case "deletion":
+						removeAll(t, ws, path)
+					case "symlink":
+						removeAll(t, ws, path)
+						symlink(t, ws, path, "staged-target")
+					}
+					runGit(t, ws, "add", "-A", "--", path)
+					if edit == "symlink" {
+						removeAll(t, ws, path)
+						symlink(t, ws, path, "original-target")
+					} else {
+						write(t, ws, path, original, 0o644)
+						chmod(t, ws, path, 0o644)
+					}
+					if got := changes(t, snapshot); len(got) != 0 {
+						t.Fatalf("snapshot changes %v", got)
+					}
+					if got := changes(t, s); len(got) != 0 {
+						t.Fatalf("git changes %v", got)
+					}
+					write(t, ws, "weather/server/main.go", "real edit\n", 0o644)
+					if got, want := changes(t, s), changes(t, snapshot); !slices.Equal(got, want) {
+						t.Fatalf("git changes %v, snapshot changes %v", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestGitKeepUsesRecordedRepository(t *testing.T) {
+	for _, edit := range []string{"nested repository", "removed workspace"} {
+		t.Run(edit, func(t *testing.T) {
+			root, ws := gitFixture(t, "work [x]")
+			base := runGit(t, root, "rev-parse", "HEAD")
+			s := beginGit(t, ws)
+			write(t, root, "outside.txt", "outside edit\n", 0o644)
+			runGit(t, root, "add", "outside.txt")
+			if edit == "nested repository" {
+				runGit(t, ws, "init", "-q", "-b", "main")
+				runGit(t, ws, "add", "-A")
+				runGit(t, ws, "commit", "-q", "-m", "nested initial")
+				write(t, ws, "notes.txt", "kept edit\n", 0o644)
+			} else {
+				removeAll(t, root, "work [x]")
+			}
+			if err := s.Keep(); err != nil {
+				t.Fatal(err)
+			}
+			if parent := runGit(t, root, "rev-parse", "HEAD^"); parent != base {
+				t.Fatalf("HEAD^ %s, want %s", parent, base)
+			}
+			if got := runGit(t, root, "status", "--porcelain", "--", "work [x]"); got != "" {
+				t.Fatalf("workspace changes remain: %s", got)
+			}
+			if got := runGit(t, root, "show", "HEAD:outside.txt"); got != "outside" {
+				t.Fatalf("committed outside edit: %s", got)
+			}
+			if got := runGit(t, root, "diff", "--cached", "--name-only"); got != "outside.txt" {
+				t.Fatalf("outside index changed: %s", got)
+			}
+		})
+	}
+}
+
+func TestGitChangesIgnoreRevertedRenamesAndAdditions(t *testing.T) {
+	for _, edit := range []string{"addition", "rename within workspace", "rename outside workspace"} {
+		t.Run(edit, func(t *testing.T) {
+			root, ws := gitFixture(t, "ws")
+			s := beginGit(t, ws)
+			snapshot := begin(t, ws)
+			if edit == "addition" {
+				write(t, ws, "scratch.txt", "added\n", 0o644)
+				runGit(t, ws, "add", "scratch.txt")
+				removeAll(t, ws, "scratch.txt")
+			} else {
+				dest := "ws/renamed.txt"
+				if edit == "rename outside workspace" {
+					dest = "renamed.txt"
+				}
+				runGit(t, root, "mv", "ws/notes.txt", dest)
+				if err := os.Rename(filepath.Join(root, dest), filepath.Join(ws, "notes.txt")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := changes(t, snapshot); len(got) != 0 {
+				t.Fatalf("snapshot changes %v", got)
+			}
+			if got := changes(t, s); len(got) != 0 {
+				t.Fatalf("git changes %v", got)
+			}
+		})
+	}
+}
+
 func TestGitUndoRestoresTrackedAndUntracked(t *testing.T) {
 	root, ws := gitFixture(t, "")
 	want := worktree(t, root)
@@ -244,6 +362,19 @@ func TestGitKeepWithoutChangesMakesNoCommit(t *testing.T) {
 	}
 	if err := s.Keep(); !isRefusal(err, cs.ReasonCompleted) {
 		t.Fatalf("second keep: %v", err)
+	}
+}
+
+func TestGitKeepUsesFixtureIdentity(t *testing.T) {
+	root, ws := gitFixture(t, "")
+	runGit(t, root, "config", "user.useConfigOnly", "true")
+	s := beginGit(t, ws)
+	write(t, ws, "notes.txt", "kept\n", 0o644)
+	if err := s.Keep(); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, root, "show", "-s", "--format=%an <%ae>|%cn <%ce>"); got != "t <t@example.com>|t <t@example.com>" {
+		t.Fatalf("commit identity %q", got)
 	}
 }
 

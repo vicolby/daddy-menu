@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/vicolby/daddy-menu/core/changesession"
 )
@@ -125,17 +126,20 @@ func (s *session) Keep() error {
 		return err
 	}
 	// Stage and commit only the workspace, the part of the repository the session reports.
-	dir := filepath.Join(s.root, filepath.FromSlash(s.prefix))
-	if _, err := git(dir, "add", "-A", "--", "."); err != nil {
+	pathspec := strings.TrimSuffix(s.prefix, "/")
+	if pathspec == "" {
+		pathspec = "."
+	}
+	if _, err := git(s.root, "add", "-A", "--", pathspec); err != nil {
 		return fmt.Errorf("keep: stage changes: %w", err)
 	}
-	if _, err := git(dir, "diff", "--cached", "--quiet", "--", "."); err == nil {
+	if _, err := git(s.root, "diff", "--cached", "--quiet", "--", pathspec); err == nil {
 		s.completed = true
 		return nil
 	} else if !isExit(err, 1) {
 		return fmt.Errorf("keep: check staged changes: %w", err)
 	}
-	if _, err := git(dir, "commit", "-m", "daddy-menu: keep turn changes", "--", "."); err != nil {
+	if _, err := git(s.root, "commit", "-m", "daddy-menu: keep turn changes", "--", pathspec); err != nil {
 		return fmt.Errorf("keep: commit: %w", err)
 	}
 	s.completed = true
@@ -243,26 +247,34 @@ func parseStatus(out []byte) ([]statusEntry, error) {
 // matching what the snapshot adapter reports for the same change.
 func (s *session) pathChanges(entries []statusEntry) ([]changesession.PathChange, error) {
 	var tops []string
-	nested := map[string]bool{}
 	seen := map[string]bool{}
-	add := func(repoPath string) {
+	add := func(repoPath string) error {
 		rel, ok := strings.CutPrefix(repoPath, s.prefix)
 		if !ok || rel == "" {
-			return
+			return nil
 		}
-		top, rest, isNested := strings.Cut(rel, "/")
+		differs, err := s.differsFromHead(repoPath)
+		if err != nil {
+			return err
+		}
+		if !differs {
+			return nil
+		}
+		top, _, _ := strings.Cut(rel, "/")
 		if !seen[top] {
 			seen[top] = true
 			tops = append(tops, top)
 		}
-		if isNested && rest != "" {
-			nested[top] = true
-		}
+		return nil
 	}
 	for _, e := range entries {
-		add(e.path)
+		if err := add(e.path); err != nil {
+			return nil, err
+		}
 		if e.from != "" && !strings.HasPrefix(e.path, s.prefix) {
-			add(e.from)
+			if err := add(e.from); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -289,6 +301,48 @@ func (s *session) pathChanges(entries []statusEntry) ([]changesession.PathChange
 		paths = append(paths, p)
 	}
 	return paths, nil
+}
+
+func (s *session) differsFromHead(repoPath string) (bool, error) {
+	out, err := git(s.root, "ls-tree", "-z", s.base, "--", repoPath)
+	if err != nil {
+		return false, fmt.Errorf("read HEAD entry: %w", err)
+	}
+	full := filepath.Join(s.root, filepath.FromSlash(repoPath))
+	info, err := os.Lstat(full)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return len(out) != 0, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read workspace entry: %w", err)
+	}
+	metadata, _, _ := strings.Cut(string(out), "\t")
+	fields := strings.Fields(metadata)
+	if len(fields) != 3 || fields[1] != "blob" {
+		return true, nil
+	}
+	var contents []byte
+	switch {
+	case fields[0] == "120000" && info.Mode()&os.ModeSymlink != 0:
+		var target string
+		target, err = os.Readlink(full)
+		contents = []byte(target)
+	case (fields[0] == "100644" || fields[0] == "100755") && info.Mode().IsRegular():
+		if (fields[0] == "100755") != (info.Mode()&0o111 != 0) {
+			return true, nil
+		}
+		contents, err = os.ReadFile(full)
+	default:
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read workspace contents: %w", err)
+	}
+	before, err := git(s.root, "cat-file", "blob", fields[2])
+	if err != nil {
+		return false, fmt.Errorf("read HEAD contents: %w", err)
+	}
+	return !bytes.Equal(before, contents), nil
 }
 
 // inHead reports whether repoPath exists in the recorded HEAD, and whether it is a directory there.

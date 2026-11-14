@@ -14,6 +14,9 @@ BUNDLE ?= build/DaddyMenuDev.app
 
 .PHONY: setup check-toolchain build bundle test lint generate check-codegen
 
+# Bare make lints. setup must be asked for by name.
+.DEFAULT_GOAL := lint
+
 # setup installs the pinned toolchain under ~/.local/share/daddy-menu/toolchain; run it once per machine and again after a pin changes.
 setup:
 	@$(TOOLCHAIN) install

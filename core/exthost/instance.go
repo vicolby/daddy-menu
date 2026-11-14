@@ -58,10 +58,16 @@ type waiter struct {
 }
 
 func (in *Instance) write(stream Stream, p []byte) {
+	if in.callCtx.Err() != nil {
+		return
+	}
 	if stream == Stdout || stream == Stderr {
 		const fatal = "fatal error: out of memory\n"
 		matched := &in.diagnostics[int(stream)-1]
-		for _, b := range p {
+		for i, b := range p {
+			if i%4096 == 0 && in.callCtx.Err() != nil {
+				return
+			}
 			if b == fatal[*matched] {
 				*matched++
 			} else {
@@ -77,7 +83,7 @@ func (in *Instance) write(stream Stream, p []byte) {
 		}
 	}
 
-	if in.log != nil && len(p) > 0 {
+	if in.log != nil && len(p) > 0 && in.callCtx.Err() == nil {
 		in.log(stream, p)
 	}
 }

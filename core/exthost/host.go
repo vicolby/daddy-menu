@@ -408,5 +408,8 @@ var _ io.Writer = streamWriter{}
 
 func (w streamWriter) Write(p []byte) (int, error) {
 	w.in.write(w.stream, p)
+	if err := w.in.callCtx.Err(); err != nil {
+		return 0, err
+	}
 	return len(p), nil
 }

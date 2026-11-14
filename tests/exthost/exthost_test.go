@@ -861,3 +861,111 @@ func TestGuestExitsAreCutOff(t *testing.T) {
 		assertClosed(t, in)
 	}
 }
+
+func TestOutputBurstRespectsHardDeadline(t *testing.T) {
+	for _, logging := range []bool{false, true} {
+		for _, input := range [][]byte{nil, {2}} {
+			name := "stdout"
+			if len(input) > 0 {
+				name = "stderr"
+			}
+			if logging {
+				name += "/logging"
+			} else {
+				name += "/discard"
+			}
+			t.Run(name, func(t *testing.T) {
+				h, _ := newHost(t, exthost.Config{Deadlines: deadlines(100 * time.Millisecond)})
+				var opts []exthost.LoadOption
+				if logging {
+					opts = append(opts, exthost.WithLog(func(exthost.Stream, []byte) {}))
+				}
+				in := load(t, h, "writeburst", opts...)
+				start := time.Now()
+				_, err := in.Call(context.Background(), exthost.Render, input)
+				if elapsed := time.Since(start); elapsed > 2*time.Second {
+					t.Fatalf("output burst held Call for %v", elapsed)
+				}
+				if cut := asCutOff(t, err); cut.Reason != exthost.ReasonDeadline || cut.Dropped {
+					t.Fatalf("output cut-off = %+v", cut)
+				}
+				assertClosed(t, in)
+			})
+		}
+	}
+}
+
+func TestOutputBurstDuringInitializationRespectsDeadline(t *testing.T) {
+	for _, name := range []string{"writeinit", "writeinitstderr"} {
+		t.Run(name, func(t *testing.T) {
+			wasm := fixture(t, name)
+			h, _ := newHost(t, exthost.Config{Deadlines: deadlines(100 * time.Millisecond)})
+			start := time.Now()
+			in, err := h.Load(context.Background(), wasm, exthost.KindView)
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Fatalf("output burst held Load for %v", elapsed)
+			}
+			if in != nil {
+				in.Close(context.Background())
+				t.Fatal("initialization output burst succeeded")
+			}
+			if cut := asCutOff(t, err); cut.Reason != exthost.ReasonDeadline || cut.Export != exthost.Instantiate {
+				t.Fatalf("initialization cut-off = %+v", cut)
+			}
+		})
+	}
+}
+
+func TestOutputBurstReleasesQueuedCallsAndClose(t *testing.T) {
+	for _, action := range []string{"deadline", "instance close", "host close"} {
+		t.Run(action, func(t *testing.T) {
+			hard := time.Hour
+			if action == "deadline" {
+				hard = 100 * time.Millisecond
+			}
+			h, _ := newHost(t, exthost.Config{Deadlines: deadlines(hard)})
+			started, resume := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			release := func() { once.Do(func() { close(resume) }) }
+			in := load(t, h, "writeburst", exthost.WithLog(func(stream exthost.Stream, p []byte) {
+				if stream == exthost.HostLog {
+					close(started)
+					<-resume
+				}
+			}))
+			t.Cleanup(release)
+			active := make(chan error, 1)
+			go func() { _, err := in.Call(context.Background(), exthost.Render, nil); active <- err }()
+			select {
+			case <-started:
+			case err := <-active:
+				t.Fatalf("burst ended before starting: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("burst never started")
+			}
+			_, queued := queueCall(t, in, context.Background(), exthost.Render, nil)
+			start := time.Now()
+			release()
+			switch action {
+			case "instance close":
+				in.Close(context.Background())
+			case "host close":
+				h.Close(context.Background())
+			}
+			if err := <-active; err == nil {
+				t.Fatal("output burst succeeded")
+			}
+			err := <-queued
+			if action == "deadline" {
+				if cut := asCutOff(t, err); !cut.Dropped || cut.Reason != exthost.ReasonDeadline {
+					t.Fatalf("queued cut-off = %+v", cut)
+				}
+			} else if !errors.Is(err, exthost.ErrClosed) {
+				t.Fatalf("queued call = %v, want ErrClosed", err)
+			}
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Fatalf("burst held %s and queued caller for %v", action, elapsed)
+			}
+		})
+	}
+}

@@ -15,10 +15,8 @@ import (
 	"github.com/vicolby/daddy-menu/core/agent"
 )
 
-// Adapter runs the helper at Command with Args, in the request's workspace.
 type Adapter struct {
 	Command string
-	Args    []string
 }
 
 var _ agent.Agent = Adapter{}
@@ -45,7 +43,7 @@ const maxLine = 1 << 20
 func (a Adapter) Run(ctx context.Context, req agent.Request, updates func(agent.Update)) agent.End {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, a.Command, a.Args...)
+	cmd := exec.CommandContext(runCtx, a.Command)
 	cmd.Dir = req.Workspace
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

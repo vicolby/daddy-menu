@@ -220,8 +220,7 @@ resize :: proc(p: ^Painter, width, height: f32, scale: f32) {
 	p.height = max(int(math.ceil(height * scale)), 1)
 	descriptor := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(PIXEL_FORMAT, NS.UInteger(p.width), NS.UInteger(p.height), false)
 	descriptor->setUsage({.RenderTarget, .ShaderRead})
-	// Shared, not Managed: replaceRegion alone never reaches a discrete GPU, and the binding has no didModifyRange.
-			descriptor->setStorageMode(.Shared)
+	descriptor->setStorageMode(.Shared)
 	p.canvas = p.device->newTextureWithDescriptor(descriptor)
 	if p.canvas != nil {
 		command := p.queue->commandBuffer()

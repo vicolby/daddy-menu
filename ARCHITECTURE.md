@@ -143,7 +143,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   Shaping and fallback go through Core Text; rasterized glyphs live in a shared atlas that survives popover close, so reopening never re-rasterizes.
   The [`shell/atlas`](shell/atlas/atlas.odin) module owns the CPU bitmaps: `slot(key)` rasterizes a glyph once per font, glyph, size, backing scale, and quarter-pixel offset, and `take_changes` reports the page regions to upload.
   Coverage pages are alpha tinted by the text color and color pages hold premultiplied BGRA for emoji.
-  The memory bound (4 MiB: 8 coverage pages and 2 color pages of 512 px) and the page-granular least-recently-used eviction are stated once, in the header of [`atlas.odin`](shell/atlas/atlas.odin).
+  The memory bound and the page-granular least-recently-used eviction are stated once, in the header of [`atlas.odin`](shell/atlas/atlas.odin).
   The Metal painter only mirrors pages into textures, so a painter made at reopen uploads what the atlas holds and rasterizes nothing; the test driver reports the atlas's rasterization counter.
 - **Animation is host-owned.**
   Transitions (value tweens, appear/disappear) are declared on nodes and run in the shell, so smooth motion never requires calling into Wasm per frame.

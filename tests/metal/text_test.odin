@@ -85,7 +85,7 @@ expect_readable :: proc(t: ^testing.T, pixels: []byte, width: int, scale: f32) {
 			v := f32(c) / 255
 			return v / 12.92 if v <= 0.03928 else math.pow((v + 0.055) / 1.055, 2.4)
 		}
-		// Premultiplied BGRA over an opaque card, so the pixel is its own color.
+		// Premultiplied BGRA of the card and the text already composited, compared as stored.
 		return 0.2126 * linear(px[2]) + 0.7152 * linear(px[1]) + 0.0722 * linear(px[0])
 	}
 	lo, hi := f32(1), f32(0)

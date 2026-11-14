@@ -38,7 +38,7 @@ Limits :: struct {
 }
 
 // LIMITS is the memory bound of the shell's atlas: 8 coverage pages of 256 KiB and 2 color pages of 1 MiB, 4 MiB in all.
-// The closed-popover memory budget in ARCHITECTURE.md is sized with this number.
+// The closed-popover resident budget this has to fit is in ARCHITECTURE.md.
 LIMITS :: Limits {
 	page_size = 512,
 	max_pages = {.Coverage = 8, .Color = 2},

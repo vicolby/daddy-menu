@@ -143,8 +143,10 @@ shape :: proc(s: ^Shaper, text: string, style: tokens.Text_Style, out: ^[dynamic
 		if count == 0 {
 			continue
 		}
-		glyphs := make([]u16, count, context.temp_allocator)
-		positions := make([]CG_Point, count, context.temp_allocator)
+		glyphs := make([]u16, count)
+		defer delete(glyphs)
+		positions := make([]CG_Point, count)
+		defer delete(positions)
 		CTRunGetGlyphs(run, {}, raw_data(glyphs))
 		CTRunGetPositions(run, {}, raw_data(positions))
 		font := CFDictionaryGetValue(CTRunGetAttributes(run), rawptr(kCTFontAttributeName))
@@ -254,9 +256,13 @@ Placed :: struct {
 place_run :: proc(a: ^Atlas, s: ^Shaper, run: draw.Glyph_Run, scale: f32, out: ^[dynamic]Placed) {
 	text := run.text
 	if run.ellipsis {
-		text = strings.concatenate({text, tokens.ELLIPSIS}, context.temp_allocator)
+		text = strings.concatenate({text, tokens.ELLIPSIS})
 	}
-	shaped := make([dynamic]Shaped, context.temp_allocator)
+	defer if run.ellipsis {
+		delete(text)
+	}
+	shaped := make([dynamic]Shaped)
+	defer delete(shaped)
 	shape(s, text, run.style, &shaped)
 	scale_key := u32(math.round(scale * 1000))
 	for g in shaped {

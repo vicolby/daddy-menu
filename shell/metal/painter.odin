@@ -220,7 +220,8 @@ resize :: proc(p: ^Painter, width, height: f32, scale: f32) {
 	p.height = max(int(math.ceil(height * scale)), 1)
 	descriptor := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(PIXEL_FORMAT, NS.UInteger(p.width), NS.UInteger(p.height), false)
 	descriptor->setUsage({.RenderTarget, .ShaderRead})
-	descriptor->setStorageMode(.Shared if p.device->hasUnifiedMemory() else .Managed)
+	// Shared, not Managed: replaceRegion alone never reaches a discrete GPU, and the binding has no didModifyRange.
+			descriptor->setStorageMode(.Shared)
 	p.canvas = p.device->newTextureWithDescriptor(descriptor)
 	if p.canvas != nil {
 		command := p.queue->commandBuffer()
@@ -478,12 +479,27 @@ add_glyphs :: proc(p: ^Painter, run: draw.Glyph_Run) {
 	atlas.place_run(&p.text.atlas, &p.text.shaper, run, p.scale, &p.placed)
 	color := text_color(p.appearance)
 	for g in p.placed {
+		rect := [4]f32{f32(g.x), f32(g.y), f32(g.slot.w), f32(g.slot.h)}
+		uv := g.slot.uv
+		if c, clipped := run.clip.?; clipped {
+			// Ink outside the node is cropped, with the uv cropped in step.
+			x0, y0 := max(rect[0], c.x * p.scale), max(rect[1], c.y * p.scale)
+			x1, y1 := min(rect[0] + rect[2], (c.x + c.w) * p.scale), min(rect[1] + rect[3], (c.y + c.h) * p.scale)
+			if x1 <= x0 || y1 <= y0 {
+				continue
+			}
+			u0, u1 := (x0 - rect[0]) / rect[2], (x1 - rect[0]) / rect[2]
+			v0, v1 := (y0 - rect[1]) / rect[3], (y1 - rect[1]) / rect[3]
+			uv = {
+				uv[0] + (uv[2] - uv[0]) * u0,
+				uv[1] + (uv[3] - uv[1]) * v0,
+				uv[0] + (uv[2] - uv[0]) * u1,
+				uv[1] + (uv[3] - uv[1]) * v1,
+			}
+			rect = {x0, y0, x1 - x0, y1 - y0}
+		}
 		append(&p.items, Item{glyph = true, index = len(p.glyph_instances), page = g.slot.page})
-		append(&p.glyph_instances, Glyph_Instance {
-			rect  = {f32(g.x), f32(g.y), f32(g.slot.w), f32(g.slot.h)},
-			uv    = g.slot.uv,
-			color = color,
-		})
+		append(&p.glyph_instances, Glyph_Instance{rect = rect, uv = uv, color = color})
 	}
 }
 

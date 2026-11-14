@@ -201,17 +201,18 @@ slot :: proc(a: ^Atlas, key: Key) -> (Slot, bool) {
 		}
 		return found, true
 	}
-	bitmap, ok := a.rasterizer.rasterize(a.rasterizer.data, key, context.temp_allocator)
+	bitmap, ok := a.rasterizer.rasterize(a.rasterizer.data, key, context.allocator)
 	if !ok {
 		a.counters.overflows += 1
 		return {}, false
 	}
-	a.counters.rasterized += 1
+	defer delete(bitmap.pixels)
 	s, placed := place(a, bitmap)
 	if !placed {
 		a.counters.overflows += 1
 		return {}, false
 	}
+	a.counters.rasterized += 1
 	a.entries[key] = s
 	return s, true
 }
@@ -356,7 +357,8 @@ evict :: proc(a: ^Atlas, kind: Page_Kind, index: int) {
 	page.next_y = 0
 	size := a.limits.page_size
 	page.dirty, page.has_dirty = Change{page = {kind, index}, w = size, h = size}, true
-	gone := make([dynamic]Key, context.temp_allocator)
+	gone := make([dynamic]Key)
+	defer delete(gone)
 	for key, s in a.entries {
 		if s.w > 0 && s.page == (Page_Id{kind, index}) {
 			append(&gone, key)

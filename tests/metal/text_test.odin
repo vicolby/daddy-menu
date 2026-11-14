@@ -1,6 +1,7 @@
 #+build darwin
 package metal_test
 
+import "core:math"
 import "core:testing"
 import "../../shell/atlas"
 import "../../shell/draw"
@@ -14,11 +15,14 @@ text_engine :: proc(t: ^testing.T, text: ^atlas.Text) -> bool {
 	return ok
 }
 
-// text_scene is a draw list of text in every style, an ellipsis, a color glyph, and a quad the text sits over.
-text_scene :: proc(list: ^draw.Draw_List) {
+// text_scene is a draw list of text in every style, an ellipsis, a color glyph, and a quad the text sits over. The
+// palette's card is light in both appearances until the dark card tokens exist, so the dark scene draws its card with a
+// fill dark enough for the near-white dark text to read on.
+text_scene :: proc(list: ^draw.Draw_List, appearance := metal.Appearance.Light) {
 	append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
+	card := draw.Fill.Card if appearance == .Light else .Button
 	append(&list.ops,
-		draw.Quad{rect = {8, 8, 144, 84}, fill = .Card, radius = 10},
+		draw.Quad{rect = {8, 8, 144, 84}, fill = card, radius = 10},
 		draw.Glyph_Run{text = "Hello, menu", style = .Title, x = 16, baseline = 28},
 		draw.Glyph_Run{text = "Body text 0123", style = .Body, x = 16, baseline = 48},
 		draw.Glyph_Run{text = "Label ABC xyz", style = .Label, x = 16, baseline = 64},
@@ -61,7 +65,7 @@ expect_text_reference :: proc(t: ^testing.T, scale: f32, appearance: metal.Appea
 	metal.set_appearance(&p, appearance)
 	list: draw.Draw_List
 	defer draw.destroy(&list)
-	text_scene(&list)
+	text_scene(&list, appearance)
 	metal.paint(&p, list)
 	testing.expect(t, p.counters.glyphs > 0)
 	testing.expect_value(t, p.counters.skipped, 0)
@@ -69,7 +73,29 @@ expect_text_reference :: proc(t: ^testing.T, scale: f32, appearance: metal.Appea
 	pixels := make([]byte, p.width * p.height * 4)
 	defer delete(pixels)
 	testing.expect(t, metal.read_pixels(&p, pixels))
+	expect_readable(t, pixels, p.width, scale)
 	compare_reference(t, name, pixels, p.width, p.height, TEXT_TOLERANCE)
+}
+
+// expect_readable checks that the "Hello, menu" band of the text scene reads against the card the scene drew: its
+// brightest and darkest pixels, as relative luminance, are at least 3:1 apart (WCAG's bar for large text).
+expect_readable :: proc(t: ^testing.T, pixels: []byte, width: int, scale: f32) {
+	luminance :: proc(px: [4]u8) -> f32 {
+		linear :: proc(c: u8) -> f32 {
+			v := f32(c) / 255
+			return v / 12.92 if v <= 0.03928 else math.pow((v + 0.055) / 1.055, 2.4)
+		}
+		// Premultiplied BGRA over an opaque card, so the pixel is its own color.
+		return 0.2126 * linear(px[2]) + 0.7152 * linear(px[1]) + 0.0722 * linear(px[0])
+	}
+	lo, hi := f32(1), f32(0)
+	for y in int(14 * scale) ..< int(30 * scale) {
+		for x in int(16 * scale) ..< int(100 * scale) {
+			l := luminance(pixel(pixels, width, x, y))
+			lo, hi = min(lo, l), max(hi, l)
+		}
+	}
+	testing.expectf(t, (hi + 0.05) / (lo + 0.05) >= 3, "text does not read against its card: contrast %v", (hi + 0.05) / (lo + 0.05))
 }
 
 make_text_painter :: proc(t: ^testing.T, scale: f32, text: ^atlas.Text) -> (p: metal.Painter, ok: bool) {
@@ -272,5 +298,44 @@ text_stays_inside_the_damage_region :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, inside > 0)
+	testing.expect_value(t, outside, 0)
+}
+
+@(test)
+a_clipped_run_leaves_no_ink_outside_its_clip :: proc(t: ^testing.T) {
+	text: atlas.Text
+	if !text_engine(t, &text) {
+		return
+	}
+	defer atlas.text_destroy(&text)
+	p, ok := make_text_painter(t, 2, &text)
+	if !ok {
+		return
+	}
+	defer metal.destroy(&p)
+	list: draw.Draw_List
+	defer draw.destroy(&list)
+	append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
+	clip := layout.Rect{20, 20, 30, 12}
+	append(&list.ops, draw.Glyph_Run{text = "HHHHHHHH", style = .Title, x = 10, baseline = 30, clip = clip})
+	metal.paint(&p, list)
+	pixels := make([]byte, p.width * p.height * 4)
+	defer delete(pixels)
+	testing.expect(t, metal.read_pixels(&p, pixels))
+	inside, outside := 0, 0
+	for y in 0 ..< p.height {
+		for x in 0 ..< p.width {
+			if pixel(pixels, p.width, x, y)[3] == 0 {
+				continue
+			}
+			fx, fy := f32(x) / 2, f32(y) / 2
+			if fx >= clip.x && fx < clip.x + clip.w && fy >= clip.y && fy < clip.y + clip.h {
+				inside += 1
+			} else {
+				outside += 1
+			}
+		}
+	}
+	testing.expect(t, inside > 0, "the clip cut all the ink")
 	testing.expect_value(t, outside, 0)
 }

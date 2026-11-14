@@ -15,8 +15,9 @@ REFERENCE_DIR :: #directory + "testdata/"
 // premultiplied to straight round trip and in a GPU's blending, not for a shape that moved.
 TOLERANCE :: 2
 
-// TEXT_TOLERANCE is the same for text, whose antialiasing Core Text may shade a little differently between macOS releases.
-TEXT_TOLERANCE :: 24
+// TEXT_TOLERANCE is the same for text. Core Text shades an antialiased fringe differently between macOS releases:
+// macos-26 CI differed from these references by 61 on a handful of texels.
+TEXT_TOLERANCE :: 64
 
 // compare_reference checks canvas pixels (premultiplied BGRA) against the reference image name. With
 // DM_UPDATE_REFERENCES set it writes the image instead, so a visual change is reviewed as a diff of the PNG.

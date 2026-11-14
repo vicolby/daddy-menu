@@ -10,6 +10,49 @@ import "../../shell/metal"
 WIDTH :: f32(160)
 HEIGHT :: f32(100)
 
+@(test)
+every_fill_role_has_a_renderer_color :: proc(t: ^testing.T) {
+	for fill in draw.Fill {
+		color := metal.fill_color(fill)
+		testing.expectf(t, color.a > 0, "%v has no color", fill)
+	}
+}
+
+@(test)
+borders_cover_the_fill_when_either_inset_dimension_is_nonpositive :: proc(t: ^testing.T) {
+	for scale in ([]f32{1, 2}) {
+		p, ok := make_painter(t, scale)
+		if !ok {
+			return
+		}
+		defer metal.destroy(&p)
+		list: draw.Draw_List
+		defer draw.destroy(&list)
+		pixels := make([]byte, p.width * p.height * 4)
+		defer delete(pixels)
+		rects := [3]layout.Rect{{10, 10, 5, 20}, {30, 10, 20, 5}, {60, 10, 5, 5}}
+		for border in ([]f32{2.5, 3}) {
+			for radius in ([]f32{0, 2.5}) {
+				draw.clear(&list)
+				append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
+				for rect in rects {
+					append(&list.ops, draw.Quad{rect = rect, fill = .Button, radius = radius, border = border, border_fill = .Status_Ok})
+				}
+				append(&list.ops, draw.Quad{rect = {100, 50, 20, 20}, fill = .Button, radius = radius, border = border, border_fill = .Status_Ok})
+				metal.paint(&p, list)
+				testing.expect(t, metal.read_pixels(&p, pixels))
+				for rect in rects {
+					x := int((rect.x + rect.w / 2) * scale)
+					y := int((rect.y + rect.h / 2) * scale)
+					expect_near(t, pixel(pixels, p.width, x, y), {89, 184, 51, 255})
+				}
+				expect_near(t, pixel(pixels, p.width, int(110 * scale), int(60 * scale)), {242, 115, 26, 255})
+				testing.expect_value(t, pixel(pixels, p.width, 5, 5), [4]u8{})
+			}
+		}
+	}
+}
+
 // pixel is the premultiplied BGRA pixel at x, y of a canvas read back at width pixels per row.
 pixel :: proc(pixels: []byte, width, x, y: int) -> [4]u8 {
 	i := (y * width + x) * 4

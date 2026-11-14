@@ -75,10 +75,10 @@ Painter :: struct {
 
 // init makes a painter for a window of width by height points at scale backing pixels per point. It paints into its own
 // canvas and has nothing attached, so it is always visible and presents nowhere; read_pixels reads the canvas back.
-// device is the system default when nil. It reports false when there is no Metal device or the shaders do not build.
-init :: proc(p: ^Painter, width, height: f32, scale: f32, device: ^MTL.Device = nil) -> bool {
+// It reports false when there is no Metal device or the shaders do not build.
+init :: proc(p: ^Painter, width, height: f32, scale: f32) -> bool {
 	p^ = Painter {
-		device  = device if device != nil else MTL.CreateSystemDefaultDevice(),
+		device  = MTL.CreateSystemDefaultDevice(),
 		visible = true,
 	}
 	if p.device == nil {
@@ -337,8 +337,8 @@ build_instances :: proc(p: ^Painter, list: draw.Draw_List) {
 		append(&p.instances, Instance {
 			rect         = {rect.x * s, rect.y * s, rect.w * s, rect.h * s},
 			clip         = clip,
-			fill         = draw.fill_color(quad.fill),
-			border_color = draw.fill_color(quad.border_fill),
+			fill         = fill_color(quad.fill),
+			border_color = fill_color(quad.border_fill),
 			radius       = max(quad.radius, 0) * s,
 			border       = max(quad.border, 0) * s,
 		})

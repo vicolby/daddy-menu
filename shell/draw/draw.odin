@@ -93,28 +93,3 @@ Painter :: struct {
 	data:  rawptr,
 	paint: proc(data: rawptr, list: Draw_List),
 }
-
-// fill_color is the token color of a fill role.
-fill_color :: proc(fill: Fill) -> tokens.Color {
-	switch fill {
-	case .Card:
-		return tokens.CARD_COLOR
-	case .Badge:
-		return tokens.BADGE_COLOR
-	case .Button:
-		return tokens.BUTTON_COLOR
-	case .Progress_Track:
-		return tokens.PROGRESS_TRACK_COLOR
-	case .Progress_Fill:
-		return tokens.PROGRESS_FILL_COLOR
-	case .Status_Ok:
-		return tokens.STATUS_OK_COLOR
-	case .Status_Unavailable:
-		return tokens.STATUS_UNAVAILABLE_COLOR
-	case .Status_Sign_In_Required:
-		return tokens.STATUS_SIGN_IN_REQUIRED_COLOR
-	case .Status_Stale:
-		return tokens.STATUS_STALE_COLOR
-	}
-	return {}
-}

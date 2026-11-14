@@ -76,11 +76,3 @@ a_quad_is_square_unbordered_and_unclipped_until_asked :: proc(t: ^testing.T) {
 	_, clipped := q.clip.?
 	testing.expect(t, !clipped)
 }
-
-@(test)
-every_fill_role_has_a_token_color :: proc(t: ^testing.T) {
-	for fill in draw.Fill {
-		color := draw.fill_color(fill)
-		testing.expectf(t, color.a > 0, "%v has no color", fill)
-	}
-}

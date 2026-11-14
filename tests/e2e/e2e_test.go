@@ -121,6 +121,15 @@ func (l *logs) waitFor(pattern string) []string {
 	}
 }
 
+func (l *logs) waitForAll(patterns ...string) {
+	l.t.Helper()
+	for _, pattern := range patterns {
+		if !containsLine(l.seen, pattern) {
+			l.waitFor(pattern)
+		}
+	}
+}
+
 // waitEnd blocks until every process holding the log pipe has exited.
 func (l *logs) waitEnd(timeout time.Duration) {
 	l.t.Helper()
@@ -473,10 +482,7 @@ func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
 			if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
 				t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
 			}
-			l.waitFor(`^core: popover visible=false$`)
-			if !containsLine(l.seen, `^core: launch render: `) {
-				t.Fatalf("no registry failure reported, saw:\n%s", strings.Join(l.seen, "\n"))
-			}
+			l.waitForAll(`^core: popover visible=false$`, `^core: launch render: `)
 			if containsLine(l.seen, `shell: core restarting`) {
 				t.Fatalf("registry failure restarted the core, saw:\n%s", strings.Join(l.seen, "\n"))
 			}

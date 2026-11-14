@@ -2,6 +2,7 @@ package changesession_test
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,16 +72,37 @@ func beginGit(t *testing.T, workspace string) cs.Session {
 	return s
 }
 
-// worktree is the manifest of root without the .git directory.
+// worktree is the manifest of root without its .git entry.
 func worktree(t *testing.T, root string) map[string]string {
 	t.Helper()
-	m := manifest(t, root)
-	for p := range m {
-		if p == ".git" || strings.HasPrefix(p, ".git/") {
-			delete(m, p)
-		}
+	return manifest(t, root, ".git")
+}
+
+func TestWorktreeManifestExcludesGitMetadata(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires permissions to deny metadata access")
 	}
-	return m
+	for _, directory := range []bool{false, true} {
+		t.Run(fmt.Sprintf("directory=%t", directory), func(t *testing.T) {
+			root := t.TempDir()
+			trackedFixture(t, root)
+			mkdir(t, root, "nested/.git", 0o755)
+			write(t, root, "nested/.git/HEAD", "nested metadata\n", 0o644)
+			want := manifest(t, root)
+			if directory {
+				mkdir(t, root, ".git/objects", 0o755)
+				write(t, root, ".git/objects/maintenance.lock", "transient\n", 0o644)
+				chmod(t, root, ".git", 0o000)
+				t.Cleanup(func() { chmod(t, root, ".git", 0o755) })
+			} else {
+				write(t, root, ".git", "gitdir: elsewhere\n", 0o000)
+			}
+			if got := worktree(t, root); !maps.Equal(got, want) {
+				t.Fatalf("worktree %v, want %v", got, want)
+			}
+			assertManifest(t, root, want, ".git")
+		})
+	}
 }
 
 func TestGitBeginRefusesDirtyTree(t *testing.T) {
@@ -106,23 +128,9 @@ func TestGitBeginRefusesDirtyTree(t *testing.T) {
 			if !strings.Contains(err.Error(), "commit or stash") {
 				t.Fatalf("message is not actionable: %q", err)
 			}
-			assertManifest(t, root, mergeManifest(manifest(t, root), before))
+			assertManifest(t, root, before, ".git")
 		})
 	}
-}
-
-// mergeManifest keeps the .git entries of full and every entry of rest, so assertManifest compares the whole tree.
-func mergeManifest(full, rest map[string]string) map[string]string {
-	out := map[string]string{}
-	for p, v := range full {
-		if p == ".git" || strings.HasPrefix(p, ".git/") {
-			out[p] = v
-		}
-	}
-	for p, v := range rest {
-		out[p] = v
-	}
-	return out
 }
 
 func TestGitBeginRefusals(t *testing.T) {
@@ -419,7 +427,7 @@ func TestGitUndoRestoresTrackedAndUntracked(t *testing.T) {
 	if err := s.Undo(); err != nil {
 		t.Fatal(err)
 	}
-	assertManifest(t, root, mergeManifest(manifest(t, root), want))
+	assertManifest(t, root, want, ".git")
 	if out := runGit(t, root, "status", "--porcelain"); out != "" {
 		t.Fatalf("status after undo:\n%s", out)
 	}
@@ -437,7 +445,7 @@ func TestGitUndoRestoresWholeRepositoryFromSubdirectory(t *testing.T) {
 	if err := s.Undo(); err != nil {
 		t.Fatal(err)
 	}
-	assertManifest(t, root, mergeManifest(manifest(t, root), want))
+	assertManifest(t, root, want, ".git")
 }
 
 func TestGitKeepCommitsWorkspaceChanges(t *testing.T) {
@@ -553,7 +561,7 @@ func TestGitRefusesWhenHeadMoved(t *testing.T) {
 				if got := runGit(t, root, "rev-parse", "HEAD"); got != head {
 					t.Fatalf("HEAD changed to %s", got)
 				}
-				assertManifest(t, root, mergeManifest(manifest(t, root), before))
+				assertManifest(t, root, before, ".git")
 			})
 		}
 	}
@@ -590,7 +598,7 @@ func TestGitRefusesAfterCompletion(t *testing.T) {
 			if got := runGit(t, root, "rev-parse", "HEAD"); got != head {
 				t.Fatalf("HEAD changed to %s", got)
 			}
-			assertManifest(t, root, mergeManifest(manifest(t, root), before))
+			assertManifest(t, root, before, ".git")
 		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -18,6 +19,7 @@ import (
 // devTriggerEnv turns the development trigger on in a build made with the devtrigger tag.
 // With it set, the core withholds every widget tree until SIGUSR1, which shows the loading state in the shell, and
 // re-renders every widget on each SIGUSR2, which cuts off a widget whose view stops responding on a later render.
+// A widget reported stopped or removed while its tree is still held drops that tree, so the release does not restore it.
 const devTriggerEnv = "DM_DEV_TRIGGER"
 
 // devTrigger wraps the registry's output to hold trees back, and returns the hook that arms the signals once the
@@ -55,6 +57,7 @@ func devTrigger(ctx context.Context, out registry.Sender, stderr io.Writer) (reg
 }
 
 // holdingSender passes everything but widget trees through, and keeps each widget's latest tree until released.
+// A stopped or removed widget drops its held tree, so release does not send that tree afterward.
 type holdingSender struct {
 	out registry.Sender
 
@@ -65,6 +68,12 @@ type holdingSender struct {
 }
 
 func (h *holdingSender) Send(msg any) error {
+	switch msg := msg.(type) {
+	case wire.WidgetStopped:
+		h.drop(msg.ExtensionID)
+	case wire.WidgetRemoved:
+		h.drop(msg.ExtensionID)
+	}
 	tree, ok := msg.(wire.WidgetTree)
 	if !ok {
 		return h.out.Send(msg)
@@ -83,6 +92,17 @@ func (h *holdingSender) Send(msg any) error {
 	h.latest[tree.ExtensionID] = tree
 	h.mu.Unlock()
 	return nil
+}
+
+// drop forgets the tree held for id. After release the held set is no longer what goes out.
+func (h *holdingSender) drop(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.released {
+		return
+	}
+	delete(h.latest, id)
+	h.order = slices.DeleteFunc(h.order, func(held string) bool { return held == id })
 }
 
 // release sends the held trees and lets every later one through.

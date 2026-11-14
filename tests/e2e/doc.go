@@ -17,7 +17,8 @@
 // with DM_DEV_TRIGGER=1 in its environment:
 //
 //   - withholds every widget tree after announcing the widget list, so the popover shows each widget as loading;
-//   - releases the withheld trees on SIGUSR1, which clears loading;
+//   - releases the withheld trees on SIGUSR1, which clears loading. A widget reported stopped or removed while its
+//     tree is still held is left out of that release, so the first tree does not replace that state;
 //   - re-renders every widget on SIGUSR2. The hostdemo fixture (testdata/hostdemo) renders once and then spins, so its
 //     second render runs past the hard deadline, the core cuts the instance off and sends widget_stopped, and the
 //     popover shows it as stopped responding. A third signal renders it on a fresh instance and its tree returns.
@@ -28,7 +29,8 @@
 // with HOME and DM_DEV_TRIGGER=1 set, click the tray button, and send the signals to the pid in the core's
 // "listening" log line. The signal names and their effect are logged by the core as "dev trigger".
 //
-// TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals runs the same sequence on the wire without a display, and
-// TestReleaseCoreIgnoresTheDevTrigger and TestDevCoreCarriesTheTrigger check that the trigger is absent from a core
-// built without the tag.
+// TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals runs the same sequence on the wire without a display.
+// TestDevTriggerDropsHeldTreeBeforeRelease checks that a stopped or removed widget's held tree is not released, and
+// that a later render of a stopped widget still is. TestReleaseCoreIgnoresTheDevTrigger and TestDevCoreCarriesTheTrigger
+// check that the trigger is absent from a core built without the tag.
 package e2e

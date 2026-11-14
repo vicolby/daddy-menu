@@ -24,7 +24,8 @@ const (
 )
 
 // buildArgs are the TinyGo flags every module is built with; they are part of the input hash.
-var buildArgs = []string{"build", "-target=wasip1", "-no-debug"}
+// c-shared makes a reactor, whose exports the host can call after `_initialize`; a command module closes when `_start` returns.
+var buildArgs = []string{"build", "-target=wasip1", "-buildmode=c-shared", "-no-debug"}
 
 const (
 	maxOutput = 256 << 10

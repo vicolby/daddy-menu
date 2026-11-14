@@ -61,6 +61,10 @@ It creates a missing workspace and writes through an existing workspace symlink 
 Changed or missing managed files are restored atomically; extra files in host-owned directories are removed, while user extensions outside those directories remain untouched.
 Seeding failures are logged with the affected path and do not stop launch.
 
+The module table below describes the target contract. The current [extension host](core/exthost/host.go)
+supports only view modules, with `dm_view.log` and `dm_view.clock`; `invoke`, server and layout kinds,
+and wiring module loading into core startup remain planned.
+
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
 | `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view`: log, clock, `invoke` (async server-action request, from `on_event` only). Nothing privileged |
@@ -86,14 +90,15 @@ Seeding failures are logged with the affected path and do not stop launch.
   The host ABI, the view tree encoding, and the SDK types are defined once in the Go `sdk/abi` package.
   A generator emits the shell's codecs; the generated files are tracked and CI fails when they are stale, as baby-menu does for `@babymenu/contracts`.
   The wire envelope is host-internal and is defined once in the core wire schema, not in `sdk/abi`; the generator runs on that schema and on the `sdk/abi` view tree encoding.
-  Every module records the ABI version it was built against, and the core refuses to instantiate a module from an unknown major version with a truthful error.
+  Every module records the ABI version it was built against through the [SDK marker contract](sdk/abi/marker.go), and the core refuses to instantiate a module from an unknown major version with a truthful error.
+  Modules are reactors (`-buildmode=c-shared`), and the [extension host](core/exthost/host.go) calls their entry points with the signature and memory protocol it documents.
 - **Module lifetime.**
   An unchanged module instance stays alive across renders, invokes, and background ticks, so module-scope values remain an ephemeral cache that resets on code edits and restarts.
 
 ## Build and load
 
 1. The core watches the workspace (FSEvents through the Go watcher), debounces, and maps changed files to the affected modules.
-2. The builder compiles the changed module with `-target=wasip1 -no-debug`, using the [v1 toolchain policy](docs/adr/0002-extensions-are-tinygo-wasm-modules.md). Output is content-addressed by a hash of the captured input paths, file contents and directory entries, the target package path, the SDK ABI version, the toolchain identity, and the build flags under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); a cache hit skips compilation.
+2. The builder compiles the changed module with `-target=wasip1 -buildmode=c-shared -no-debug`, using the [v1 toolchain policy](docs/adr/0002-extensions-are-tinygo-wasm-modules.md). Output is content-addressed by a hash of the captured input paths, file contents and directory entries, the target package path, the SDK ABI version, the toolchain identity, and the build flags under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); a cache hit skips compilation.
 3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
 4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash and the old instance was not cut off (otherwise the new one starts with fresh state and says so), then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
 5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized build, instantiate, or deadline error to that widget's card; when there is no instance to keep serving, as at launch or for a newly added widget, the core sends a host-generated error card carrying that error as the widget's tree, and a pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
@@ -162,7 +167,7 @@ The first implementation spike either confirms each number or revises it in this
 | Idle CPU, popover closed, no background task due | < 0.1% of one core averaged over 10 min | No render loop, no polling; the shell sleeps on the run loop and the Go scheduler parks when no goroutine is runnable |
 | Host wakeups while idle | at most one per coalesced background tick | All background tasks align to one shared timer grid with the 60-second minimum from baby-menu, so ten extensions wake the machine once a minute, not ten times |
 | Resident memory, shell + core, 10 typical widgets | ≤ 60 MB closed, ≤ 80 MB open | A native Metal shell with no browser engine, one Go runtime, and TinyGo modules of a few hundred KB each |
-| Per-instance linear memory | 16 MiB cap by default | Enforced by wazero's memory page limit; an instance that hits it traps, and a trap is handled as a cut-off |
+| Per-instance linear memory | 16 MiB cap by default | Enforced by wazero's memory page limit; growth beyond it fails, and a resulting guest fault is handled as a cut-off |
 | Launch render, 10 widgets, warm module and compilation caches | ≤ 300 ms from core start to a first tree per widget in the shell, once per core start | One instantiation from the compilation cache plus one `render` per widget and one layout `render`, each a few milliseconds; the instances it creates are the ones that serve afterwards, so it adds no resident memory beyond the closed budget, and once the server results its `shown` events requested have arrived the core is idle. A cold cache adds one TinyGo build per uncached module, as in save to updated widget |
 | Tray click to complete first frame | ≤ 16 ms p95 | The launch render guarantees retained trees, and with a warm atlas the first frame needs no core round trip and lays out only trees that changed while hidden |
 | View tree received to pixels, 10-widget popover | ≤ 4 ms p95 | Key/hash diffing touches only changed nodes; layout and paint are proportional to damage |

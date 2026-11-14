@@ -9,6 +9,11 @@ require (
 
 require golang.org/x/mod v0.43.0
 
+require (
+	github.com/tetratelabs/wazero v1.12.0 // indirect
+	golang.org/x/sys v0.44.0 // indirect
+)
+
 replace (
 	github.com/vicolby/daddy-menu/extensions => ../extensions
 	github.com/vicolby/daddy-menu/sdk => ../sdk

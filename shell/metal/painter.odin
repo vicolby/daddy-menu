@@ -4,7 +4,7 @@
 //
 // The painter keeps a canvas texture of the whole window, so a frame encodes only its damage: one scissored pass per
 // damage rect, which clears the rect and redraws the quads that touch it. A painter attached to a layer then presents
-// the damaged regions of the canvas from a display link that runs only while a frame waits, and draws nothing while the
+// the canvas from a display link that runs only while a frame waits, and draws nothing while the
 // window is hidden. Glyph runs, paths, and images are skipped; text is drawn once the glyph atlas lands.
 package metal
 
@@ -69,8 +69,7 @@ Painter :: struct {
 	attached:      bool,
 	visible:       bool,
 	link_running:  bool,
-	// presenting is the damage, in pixels, painted into the canvas but not yet shown in the layer.
-	presenting:    [dynamic]MTL.ScissorRect,
+	presenting:    bool,
 	instances:     [dynamic]Instance,
 }
 
@@ -117,7 +116,6 @@ destroy :: proc(p: ^Painter) {
 	if p.queue != nil {
 		p.queue->release()
 	}
-	delete(p.presenting)
 	delete(p.instances)
 	p^ = {}
 }
@@ -135,6 +133,7 @@ painter :: proc(p: ^Painter) -> draw.Painter {
 // resize gives the window a new size in points or a new backing scale. The canvas starts empty, so the caller repaints
 // the whole window next.
 resize :: proc(p: ^Painter, width, height: f32, scale: f32) {
+	NS.scoped_autoreleasepool()
 	if p.canvas != nil {
 		p.canvas->release()
 		p.canvas = nil
@@ -146,7 +145,20 @@ resize :: proc(p: ^Painter, width, height: f32, scale: f32) {
 	descriptor->setUsage({.RenderTarget, .ShaderRead})
 	descriptor->setStorageMode(.Shared if p.device->hasUnifiedMemory() else .Managed)
 	p.canvas = p.device->newTextureWithDescriptor(descriptor)
-	clear(&p.presenting)
+	if p.canvas != nil {
+		command := p.queue->commandBuffer()
+		pass := MTL.RenderPassDescriptor.renderPassDescriptor()
+		color := pass->colorAttachments()->object(0)
+		color->setTexture(p.canvas)
+		color->setLoadAction(.Clear)
+		color->setClearColor({0, 0, 0, 0})
+		color->setStoreAction(.Store)
+		encoder := command->renderCommandEncoderWithDescriptor(pass)
+		encoder->endEncoding()
+		command->commit()
+	}
+	p.presenting = false
+	stop_link(p)
 	if p.attached {
 		p.layer->setDrawableSize({NS.Float(p.width), NS.Float(p.height)})
 	}
@@ -171,7 +183,7 @@ set_visible :: proc(p: ^Painter, visible: bool) {
 	}
 	p.visible = visible
 	if !visible {
-		clear(&p.presenting)
+		p.presenting = false
 		stop_link(p)
 	}
 }
@@ -184,13 +196,15 @@ is_link_running :: proc(p: ^Painter) -> bool {
 // on_display_link is the display link's tick: it shows what the canvas holds in the layer, then stops the link, so a
 // link runs only while a frame waits. Call it on the thread that owns the layer.
 on_display_link :: proc(p: ^Painter) {
-	if !p.attached || !p.visible || len(p.presenting) == 0 {
-		clear(&p.presenting)
+	if !p.attached || !p.visible || !p.presenting {
+		p.presenting = false
 		stop_link(p)
 		return
 	}
-	present(p)
-	clear(&p.presenting)
+	if !present(p) {
+		return
+	}
+	p.presenting = false
 	stop_link(p)
 }
 
@@ -275,7 +289,7 @@ paint :: proc(p: ^Painter, list: draw.Draw_List) {
 	p.counters.frames += 1
 
 	if p.attached {
-		append(&p.presenting, ..scissors[:])
+		p.presenting = true
 		start_link(p)
 	}
 }
@@ -313,6 +327,9 @@ build_instances :: proc(p: ^Painter, list: draw.Draw_List) {
 			continue
 		}
 		rect := quad.rect
+		if rect.w <= 0 || rect.h <= 0 {
+			continue
+		}
 		clip := [4]f32{0, 0, f32(p.width), f32(p.height)}
 		if c, clipped := quad.clip.?; clipped {
 			clip = {c.x * s, c.y * s, c.w * s, c.h * s}
@@ -336,24 +353,21 @@ touches :: proc(q: Instance, scissor: MTL.ScissorRect) -> bool {
 	return x0 < f32(scissor.x + scissor.width) && f32(scissor.x) < x1 && y0 < f32(scissor.y + scissor.height) && f32(scissor.y) < y1
 }
 
-// present copies the damaged regions of the canvas into the layer's next drawable.
 @(private)
-present :: proc(p: ^Painter) {
+present :: proc(p: ^Painter) -> bool {
 	NS.scoped_autoreleasepool()
 	drawable := p.layer->nextDrawable()
 	if drawable == nil {
-		return
+		return false
 	}
 	command := p.queue->commandBuffer()
 	blit := command->blitCommandEncoder()
-	for r in p.presenting {
-		origin := MTL.Origin{r.x, r.y, 0}
-		blit->copyFromTexture(p.canvas, 0, 0, origin, MTL.Size{r.width, r.height, 1}, drawable->texture(), 0, 0, origin)
-	}
+	blit->copyFromTexture(p.canvas, 0, 0, {}, MTL.Size{NS.UInteger(p.width), NS.UInteger(p.height), 1}, drawable->texture(), 0, 0, {})
 	blit->endEncoding()
 	command->presentDrawable(drawable)
 	command->commit()
 	p.counters.presents += 1
+	return true
 }
 
 // read_pixels copies the canvas, as premultiplied BGRA rows of width * 4 bytes, into out once the GPU has finished it.

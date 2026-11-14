@@ -55,7 +55,8 @@ fragment float4 quad_fragment(Varying in [[stage_in]], constant Instance *instan
 	if (q.border > 0.0) {
 		float inner = clamp(0.5 - rounded_distance(p, half_size - q.border, max(radius - q.border, 0.0)), 0.0, 1.0);
 		float4 border = float4(q.border_color.rgb * q.border_color.a, q.border_color.a);
-		color = mix(border, fill, inner);
+		border *= 1.0 - inner;
+		color = border + fill * (1.0 - border.a);
 	}
 	return color * outer;
 }

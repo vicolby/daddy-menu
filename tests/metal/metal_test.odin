@@ -201,6 +201,94 @@ glyph_runs_paths_and_images_are_skipped_without_error :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+new_and_resized_canvases_are_transparent_outside_partial_damage :: proc(t: ^testing.T) {
+	for scale in ([]f32{1, 2}) {
+		p, ok := make_painter(t, scale)
+		if !ok {
+			return
+		}
+		defer metal.destroy(&p)
+		backend := metal.painter(&p)
+		list: draw.Draw_List
+		defer draw.destroy(&list)
+		for resized in 0 ..< 2 {
+			if resized == 1 {
+				metal.resize(&p, WIDTH / 2, HEIGHT / 2, scale)
+			}
+			pixels := make([]byte, p.width * p.height * 4)
+			defer delete(pixels)
+			testing.expect(t, metal.read_pixels(&p, pixels))
+			for b in pixels {
+				testing.expect_value(t, b, 0)
+			}
+			draw.clear(&list)
+			small_list(&list)
+			backend.paint(backend.data, list)
+			testing.expect(t, metal.read_pixels(&p, pixels))
+			expect_near(t, pixel(pixels, p.width, 5, 5), {153, 153, 153, 153})
+			for y in 0 ..< p.height {
+				for x in 0 ..< p.width {
+					if x >= int(20 * scale) || y >= int(20 * scale) {
+						testing.expect_value(t, pixel(pixels, p.width, x, y), [4]u8{})
+					}
+				}
+			}
+		}
+	}
+}
+
+@(test)
+translucent_borders_composite_over_the_fill :: proc(t: ^testing.T) {
+	for scale in ([]f32{1, 2}) {
+		p, ok := make_painter(t, scale)
+		if !ok {
+			return
+		}
+		defer metal.destroy(&p)
+		list: draw.Draw_List
+		defer draw.destroy(&list)
+		append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
+		append(&list.ops,
+			draw.Quad{rect = {10, 10, 40, 40}, fill = .Button, radius = 8, border = 2, border_fill = .Badge},
+			draw.Quad{rect = {60, 10, 40, 40}, fill = .Card, border = 2, border_fill = .Badge},
+		)
+		metal.paint(&p, list)
+		pixels := make([]byte, p.width * p.height * 4)
+		defer delete(pixels)
+		testing.expect(t, metal.read_pixels(&p, pixels))
+		expect_near(t, pixel(pixels, p.width, int(30 * scale), int(10 * scale)), {222, 112, 37, 255})
+		expect_near(t, pixel(pixels, p.width, int(30 * scale), int(30 * scale)), {242, 115, 26, 255})
+		expect_near(t, pixel(pixels, p.width, int(80 * scale), int(10 * scale)), {148, 144, 142, 171})
+		expect_near(t, pixel(pixels, p.width, int(80 * scale), int(30 * scale)), {153, 153, 153, 153})
+	}
+}
+
+@(test)
+nonpositive_quad_dimensions_draw_nothing :: proc(t: ^testing.T) {
+	for scale in ([]f32{1, 2}) {
+		p, ok := make_painter(t, scale)
+		if !ok {
+			return
+		}
+		defer metal.destroy(&p)
+		list: draw.Draw_List
+		defer draw.destroy(&list)
+		append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
+		for rect in ([]layout.Rect{{42.5, 12, 0, 18}, {12, 42.5, 18, 0}, {42.5, 12, -0.25, 18}, {12, 42.5, 18, -0.25}}) {
+			append(&list.ops, draw.Quad{rect = rect, fill = .Button, radius = 2, border = 1, border_fill = .Badge})
+		}
+		metal.paint(&p, list)
+		pixels := make([]byte, p.width * p.height * 4)
+		defer delete(pixels)
+		testing.expect(t, metal.read_pixels(&p, pixels))
+		testing.expect_value(t, p.counters.quads, 0)
+		for b in pixels {
+			testing.expect_value(t, b, 0)
+		}
+	}
+}
+
 // Fake_Link is a display link that only counts.
 Fake_Link :: struct {
 	starts, stops: int,

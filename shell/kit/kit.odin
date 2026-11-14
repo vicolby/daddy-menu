@@ -2,7 +2,7 @@
 // a progress bar, or a status and never style it, so every widget matches the host.
 //
 // Spacing, sizes, text styles, and colors come from tokens, and the kit draws only through draw roles, so no literal
-// color lives here. SURFACE is the one list of the kit's nodes, and the reference images in tests/kit are checked
+// color lives here. SURFACE is the one list of the kit's nodes, and the reference images in tests/metal are checked
 // against it.
 package kit
 

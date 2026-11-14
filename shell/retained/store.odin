@@ -3,11 +3,11 @@
 // dirty subtrees when safe, otherwise the whole widget, and produces a draw list for the damaged region.
 // While none is visible it only stores trees.
 //
-// The interface is put, get, the widget list, remove, the dirty-region query, and frame. It hides decoding, key and hash
-// diffing, subtree layout, and damage computation. Widgets stack in one column in the order of the last widget list, the
-// built-in column rule; a widget the list does not name follows the listed ones, ordered by id.
-// A widget the list names before its first tree arrives, or whose instance was cut off, holds a host state tree from the
-// kit, so the column never has a blank where a widget is.
+// The interface is put, get, the widget list, set_host_state, remove, the dirty-region query, and frame. It hides
+// decoding, key and hash diffing, subtree layout, and damage computation. Widgets stack in one column in the order of
+// the last widget list, the built-in column rule; a widget the list does not name follows the listed ones, ordered by id.
+// A widget the list names before its first tree arrives holds the loading tree from the kit, so the column never has a
+// blank where a widget is. set_host_state shows a host state until that widget's next tree.
 // A store is used from one thread.
 package retained
 

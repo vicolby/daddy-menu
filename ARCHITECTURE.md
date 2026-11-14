@@ -144,7 +144,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
   The painter follows the system appearance, read each time the popover opens.
-  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node and host state in light and dark at 1x and 2x.
+  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, and the core's error-card tree in light and dark at 1x and 2x.
   `DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
   How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**
@@ -168,7 +168,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The registry sends the widget list in extension id order before sending any trees; trees follow as they become ready, independently of list order. The generic messages are defined in the [wire schema](core/wire/schema.go); root-hash deduplication follows [Rendering](#rendering).
   Build, instantiate, render, and invalid-tree failures produce a host-generated error card carrying the sanitized reason, as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
   Root layout rendering and `shown` delivery remain planned; shell integration status is described under [Rendering](#rendering). In the target flow, the core also renders the root layout with the popover still closed, then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
-  Once shell integration is connected, the shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
+  The shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
   It then reports visibility, and the core delivers `shown` to each visible widget; a view that wants fresh data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the old one in place.

@@ -14,14 +14,14 @@
 //
 //	open-popover, close-popover   open or close the popover, as a tray click would
 //	put-tree <widget> <hex>       hand the retained store a widget's view tree, in place of the wire
-//	host-state <widget> <state>   draw a host state (loading or stopped) in the widget's place, as the shell does when the core cannot
+//	host-state <widget> <state>   show loading or stopped in the widget's place until its next tree
 //	remove <widget>               drop a widget, as the core's widget-removed message does
 //	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center
 //	type <text>                   record non-empty text while the popover is visible
-//	tree-summary [widget]         one line per widget: nodes, root hash, size, and whether it is pending or painted
+//	tree-summary [widget]         one line per widget: nodes, root hash, size, pending, painted, and host state
 //	tree-bytes <widget>           the retained tree as hex
 //	draw-list                     the last draw list the recording painter was given
-//	counters                      the store's, the painter's, and the glyph atlas's counters, one "name value" line each
+//	counters                      the store's, the painter's, the glyph atlas's, and the inbox's counters, one "name value" line each
 //	events                        the clicks and typed text that were accepted, in order
 package testdriver
 

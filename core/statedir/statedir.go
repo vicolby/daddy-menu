@@ -33,6 +33,10 @@ func Dir(exe string, home string) (string, error) {
 // Workspace returns the extension workspace inside the runtime state directory dir.
 func Workspace(dir string) string { return filepath.Join(dir, "extensions") }
 
+// Snapshots returns where change sessions keep their snapshots inside the runtime state directory dir.
+// It sits beside the workspace, never inside it.
+func Snapshots(dir string) string { return filepath.Join(dir, "snapshots") }
+
 func isCheckout(dir string) bool {
 	for _, marker := range []string{"core/go.mod", "sdk/go.mod"} {
 		if _, err := os.Stat(filepath.Join(dir, marker)); err != nil {

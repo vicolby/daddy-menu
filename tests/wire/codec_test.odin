@@ -1,6 +1,8 @@
 package wire_test
 
 import "core:bytes"
+import "core:encoding/endian"
+import "core:mem"
 import "core:testing"
 import wire "../../shell/wire"
 
@@ -243,4 +245,120 @@ nil_message :: proc(t: ^testing.T) {
 	msg: wire.Message
 	_, err := write_bytes(msg)
 	testing.expect(t, err.kind == .Protocol)
+}
+
+// spec_turn_submit is composer text "hi": length 8, kind 3, text length 2, then the bytes.
+spec_turn_submit := []byte{8, 0, 0, 0, 3, 0, 2, 0, 0, 0, 'h', 'i'}
+
+// spec_turn_result is a changed outcome with one created extension "a", both actions available, and no detail.
+spec_turn_result := []byte{20, 0, 0, 0, 5, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 1, 1, 1, 0, 0, 0, 0}
+
+@(test)
+golden_turn_submit :: proc(t: ^testing.T) {
+	got, werr := write_bytes(wire.Turn_Submit{text = "hi"})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec_turn_submit))
+
+	decoded, err := read_bytes(spec_turn_submit)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Turn_Submit)
+	testing.expect(t, ok)
+	testing.expect(t, value.text == "hi")
+}
+
+@(test)
+golden_turn_result :: proc(t: ^testing.T) {
+	changes := []wire.Change_Entry{{surface = wire.SURFACE_EXTENSION, name = "a", kind = wire.CHANGE_CREATED}}
+	got, werr := write_bytes(wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec_turn_result))
+
+	decoded, err := read_bytes(spec_turn_result)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Turn_Result)
+	testing.expect(t, ok)
+	testing.expect(t, value.outcome == wire.OUTCOME_CHANGED)
+	testing.expect(t, len(value.changes) == 1)
+	testing.expect(t, value.changes[0].name == "a")
+	testing.expect(t, value.can_keep && value.can_undo)
+	testing.expect(t, value.detail == "")
+}
+
+@(test)
+keep_and_undo_carry_no_payload :: proc(t: ^testing.T) {
+	keep, kerr := write_bytes(wire.Keep{})
+	defer delete(keep)
+	testing.expect(t, kerr.kind == .None)
+	testing.expect(t, bytes.equal(keep, []byte{2, 0, 0, 0, 6, 0}))
+	decoded, err := read_bytes(keep)
+	testing.expect(t, err.kind == .None)
+	_, ok := decoded.(wire.Keep)
+	testing.expect(t, ok)
+
+	_, perr := read_bytes([]byte{3, 0, 0, 0, 7, 0, 0})
+	testing.expect(t, perr.kind == .Protocol)
+}
+
+@(test)
+malformed_variable_length_payloads :: proc(t: ^testing.T) {
+	cases := [][]byte {
+		{6, 0, 0, 0, 3, 0, 3, 0, 0, 0, 'h', 'i'}, // string longer than the frame
+		{5, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0xff}, // string that is not utf-8
+		{7, 0, 0, 0, 3, 0, 0, 0, 0, 0, 'x'}, // trailing bytes
+		{12, 0, 0, 0, 5, 0, 1, 0xff, 0xff, 0xff, 0x7f, 1, 1, 0, 0, 0}, // list count past the frame
+		{13, 0, 0, 0, 5, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0}, // non-boolean can keep
+	}
+	for c in cases {
+		msg, err := read_bytes(c)
+		testing.expect(t, err.kind == .Protocol)
+		wire.destroy(msg)
+	}
+}
+
+@(test)
+list_count_is_bounded_before_allocation :: proc(t: ^testing.T) {
+	remaining :: 64 * 1024
+	data := make([]byte, 4 + 2 + 1 + 4 + remaining)
+	defer delete(data)
+	endian.put_u32(data[:4], .Little, u32(len(data) - 4))
+	endian.put_u16(data[4:6], .Little, wire.KIND_TURN_RESULT)
+	data[6] = wire.OUTCOME_CHANGED
+	for count in ([]u32{remaining / 6 + 1, remaining, 0xffffffff}) {
+		endian.put_u32(data[7:11], .Little, count)
+		tracking: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&tracking, context.allocator)
+		defer mem.tracking_allocator_destroy(&tracking)
+		backing := context.allocator
+		context.allocator = mem.tracking_allocator(&tracking)
+		msg, err := read_bytes(data)
+		wire.destroy(msg)
+		context.allocator = backing
+		testing.expect(t, err.kind == .Protocol)
+		testing.expect(t, tracking.total_memory_allocated <= i64(4 * len(data)))
+		testing.expect(t, tracking.current_memory_allocated == 0)
+	}
+}
+
+@(test)
+minimum_size_list_records_round_trip :: proc(t: ^testing.T) {
+	for count in ([]int{0, 1, 2}) {
+		changes := make([]wire.Change_Entry, count)
+		defer delete(changes)
+		encoded, werr := write_bytes(wire.Turn_Result{changes = changes})
+		defer delete(encoded)
+		testing.expect(t, werr.kind == .None)
+		decoded, err := read_bytes(encoded)
+		defer wire.destroy(decoded)
+		testing.expect(t, err.kind == .None)
+		value, ok := decoded.(wire.Turn_Result)
+		testing.expect(t, ok)
+		testing.expect(t, len(value.changes) == count)
+		for change in value.changes {
+			testing.expect(t, change.surface == 0 && change.kind == 0 && change.name == "")
+		}
+	}
 }

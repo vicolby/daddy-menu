@@ -56,7 +56,10 @@ expect_sent :: proc(t: ^testing.T, f: ^Fake, want: ..bool, loc := #caller_locati
 		return
 	}
 	for v, i in want {
-		testing.expect_value(t, f.sent[i], wire.Message(wire.Visibility{visible = v}), loc)
+		visibility, ok := f.sent[i].(wire.Visibility)
+		if testing.expect_value(t, ok, true, loc) {
+			testing.expect_value(t, visibility.visible, v, loc)
+		}
 	}
 }
 

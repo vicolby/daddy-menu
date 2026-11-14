@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"unicode/utf8"
 )
 
 // ErrClosed reports a short read or write, or any transport I/O failure.
@@ -74,14 +75,11 @@ func Read(r io.Reader, p *Prepared) (any, error) {
 	if !ok {
 		return nil, &UnknownKindError{Kind: kind}
 	}
-	if len(payload) != msg.size() {
-		return nil, ErrProtocol
-	}
 	return decode(p.order, msg, payload)
 }
 
 // Write writes one typed message. msg is a schema value, not a pointer.
-// Any other value returns ErrProtocol.
+// Any other value, or a message whose frame would pass the maximum, returns ErrProtocol.
 func Write(w io.Writer, p *Prepared, msg any) error {
 	m, ok := p.byType[reflect.TypeOf(msg)]
 	if !ok {
@@ -89,6 +87,9 @@ func Write(w io.Writer, p *Prepared, msg any) error {
 	}
 	payload := encode(p.order, m, reflect.ValueOf(msg))
 	n := len(payload) + 2
+	if uint64(n) > uint64(p.schema.MaxFrameBytes) {
+		return ErrProtocol
+	}
 	frame := make([]byte, 4+n)
 	p.order.PutUint32(frame[:4], uint32(n))
 	p.order.PutUint16(frame[4:6], m.Kind)
@@ -98,54 +99,138 @@ func Write(w io.Writer, p *Prepared, msg any) error {
 
 func decode(order binary.ByteOrder, m Message, payload []byte) (any, error) {
 	v := reflect.New(m.goType).Elem()
-	off := 0
-	for _, f := range m.Fields {
-		sz := f.Type.size()
-		if err := setScalar(order, v.Field(f.index), f.Type, payload[off:off+sz]); err != nil {
-			return nil, err
-		}
-		off += sz
+	r := &cursor{order: order, buf: payload}
+	if err := r.fields(m.Fields, v); err != nil {
+		return nil, err
+	}
+	if len(r.buf) != 0 {
+		return nil, ErrProtocol
 	}
 	return v.Interface(), nil
 }
 
-func encode(order binary.ByteOrder, m Message, v reflect.Value) []byte {
-	payload := make([]byte, m.size())
-	off := 0
-	for _, f := range m.Fields {
-		sz := f.Type.size()
-		putScalar(order, payload[off:off+sz], v.Field(f.index), f.Type)
-		off += sz
-	}
-	return payload
+// cursor consumes a payload front to back. Every shortfall is a protocol error.
+type cursor struct {
+	order binary.ByteOrder
+	buf   []byte
 }
 
-func putScalar(order binary.ByteOrder, dst []byte, v reflect.Value, sc Scalar) {
-	switch sc {
-	case U8:
-		dst[0] = byte(v.Uint())
-	case U16:
-		order.PutUint16(dst, uint16(v.Uint()))
-	case Bool:
-		if v.Bool() {
-			dst[0] = 1
-		}
+func (r *cursor) take(n uint64) ([]byte, error) {
+	if n > uint64(len(r.buf)) {
+		return nil, ErrProtocol
 	}
+	b := r.buf[:n]
+	r.buf = r.buf[n:]
+	return b, nil
 }
 
-func setScalar(order binary.ByteOrder, dst reflect.Value, sc Scalar, src []byte) error {
-	switch sc {
-	case U8:
-		dst.SetUint(uint64(src[0]))
-	case U16:
-		dst.SetUint(uint64(order.Uint16(src)))
-	case Bool:
-		if src[0] > 1 {
-			return ErrProtocol
+func (r *cursor) fields(fields []Field, v reflect.Value) error {
+	for _, f := range fields {
+		dst := v.Field(f.index)
+		switch f.Type {
+		case U8:
+			b, err := r.take(1)
+			if err != nil {
+				return err
+			}
+			dst.SetUint(uint64(b[0]))
+		case U16:
+			b, err := r.take(2)
+			if err != nil {
+				return err
+			}
+			dst.SetUint(uint64(r.order.Uint16(b)))
+		case Bool:
+			b, err := r.take(1)
+			if err != nil {
+				return err
+			}
+			if b[0] > 1 {
+				return ErrProtocol
+			}
+			dst.SetBool(b[0] == 1)
+		case String:
+			n, err := r.count()
+			if err != nil {
+				return err
+			}
+			b, err := r.take(n)
+			if err != nil {
+				return err
+			}
+			if !utf8.Valid(b) {
+				return ErrProtocol
+			}
+			dst.SetString(string(b))
+		case List:
+			n, err := r.count()
+			if err != nil {
+				return err
+			}
+			if n > uint64(len(r.buf)/f.Record.minBytes()) {
+				return ErrProtocol
+			}
+			list := reflect.MakeSlice(dst.Type(), int(n), int(n))
+			for i := 0; i < int(n); i++ {
+				if err := r.fields(f.Record.Fields, list.Index(i)); err != nil {
+					return err
+				}
+			}
+			dst.Set(list)
 		}
-		dst.SetBool(src[0] == 1)
 	}
 	return nil
+}
+
+func (r *cursor) count() (uint64, error) {
+	b, err := r.take(4)
+	if err != nil {
+		return 0, err
+	}
+	return uint64(r.order.Uint32(b)), nil
+}
+
+func encode(order binary.ByteOrder, m Message, v reflect.Value) []byte {
+	return appendFields(order, nil, m.Fields, v)
+}
+
+func appendFields(order binary.ByteOrder, dst []byte, fields []Field, v reflect.Value) []byte {
+	for _, f := range fields {
+		fv := v.Field(f.index)
+		switch f.Type {
+		case U8:
+			dst = append(dst, byte(fv.Uint()))
+		case U16:
+			dst = appendUint16(order, dst, uint16(fv.Uint()))
+		case Bool:
+			b := byte(0)
+			if fv.Bool() {
+				b = 1
+			}
+			dst = append(dst, b)
+		case String:
+			dst = appendUint32(order, dst, uint32(fv.Len()))
+			dst = append(dst, fv.String()...)
+		case List:
+			dst = appendUint32(order, dst, uint32(fv.Len()))
+			for i := 0; i < fv.Len(); i++ {
+				dst = appendFields(order, dst, f.Record.Fields, fv.Index(i))
+			}
+		}
+	}
+	return dst
+}
+
+func appendUint16(order binary.ByteOrder, dst []byte, v uint16) []byte {
+	var b [2]byte
+	order.PutUint16(b[:], v)
+	return append(dst, b[:]...)
+}
+
+func appendUint32(order binary.ByteOrder, dst []byte, v uint32) []byte {
+	var b [4]byte
+	order.PutUint32(b[:], v)
+	return append(dst, b[:]...)
 }
 
 func readFull(r io.Reader, buf []byte) error {

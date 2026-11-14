@@ -1,0 +1,748 @@
+package turn_test
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/agent/fake"
+	"github.com/vicolby/daddy-menu/core/changesession"
+	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
+	"github.com/vicolby/daddy-menu/core/turn"
+	"github.com/vicolby/daddy-menu/core/wire"
+	"github.com/vicolby/daddy-menu/core/wireserver"
+	"github.com/vicolby/daddy-menu/tests/wireclient"
+)
+
+// hangGuard only fails a test that would otherwise hang; no test waits for it to pass.
+const hangGuard = 60 * time.Second
+
+var fakeAgentBinary string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "dm-fakeagent")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fakeAgentBinary = filepath.Join(dir, "fakeagent")
+	build := exec.Command("go", "build", "-o", fakeAgentBinary, "./testdata/fakeagent")
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build fakeagent: %v\n%s", err, out)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// countingSessions counts the change sessions the runner begins and can refuse the next Begin.
+type countingSessions struct {
+	inner changesession.Adapter
+	begun atomic.Int32
+	// refuse, when set, is returned by the next Begin instead of opening a session.
+	refuse atomic.Pointer[changesession.RefusedError]
+}
+
+func (c *countingSessions) Begin(workspace string) (changesession.Session, error) {
+	if err := c.refuse.Swap(nil); err != nil {
+		return nil, err
+	}
+	c.begun.Add(1)
+	return c.inner.Begin(workspace)
+}
+
+// rig is a core with a turn runner, a workspace, and a wire test client connected to it.
+type rig struct {
+	t         *testing.T
+	workspace string
+	scratch   string
+	sessions  *countingSessions
+	client    *wireclient.Client
+	cancel    context.CancelFunc
+	received  chan any
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	// t.TempDir paths can pass the 104-byte socket path limit.
+	scratch, err := os.MkdirTemp("", "dm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(scratch) })
+	workspace := filepath.Join(scratch, "extensions")
+	writeFile(t, filepath.Join(workspace, "clock", "view", "main.go"), "package main\n")
+	writeFile(t, filepath.Join(workspace, "AGENTS.md"), "# workspace\n")
+
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(scratch, "s"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan *wireserver.Server, 1)
+	go func() {
+		srv, err := wireserver.Serve(context.Background(), ln)
+		if err != nil {
+			t.Error(err)
+		}
+		served <- srv
+	}()
+	client, err := wireclient.Dial(filepath.Join(scratch, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	if _, err := client.Handshake(wireclient.Current()); err != nil {
+		t.Fatal(err)
+	}
+	srv := <-served
+	if srv == nil {
+		t.FailNow()
+	}
+
+	r := &rig{
+		t:         t,
+		workspace: workspace,
+		scratch:   scratch,
+		sessions:  &countingSessions{inner: snapshot.Adapter{Store: filepath.Join(scratch, "snapshots")}},
+		client:    client,
+		received:  make(chan any, 64),
+	}
+	runner := turn.New(turn.Config{
+		Workspace: workspace,
+		Sessions:  r.sessions,
+		Agent:     fake.Adapter{Command: fakeAgentBinary},
+		Out:       srv,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	go func() {
+		for msg := range srv.Messages() {
+			runner.Handle(ctx, msg)
+		}
+	}()
+	go func() {
+		for {
+			msg, err := client.Receive()
+			if err != nil {
+				close(r.received)
+				return
+			}
+			r.received <- msg
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		srv.Close()
+		runner.Wait()
+	})
+	return r
+}
+
+// next returns the next message from the core.
+func (r *rig) next() any {
+	r.t.Helper()
+	select {
+	case msg, ok := <-r.received:
+		if !ok {
+			r.t.Fatal("wire closed")
+		}
+		return msg
+	case <-time.After(hangGuard):
+		r.t.Fatal("no message from the core")
+		return nil
+	}
+}
+
+func (r *rig) nextStatus() wire.TurnStatus {
+	r.t.Helper()
+	msg := r.next()
+	status, ok := msg.(wire.TurnStatus)
+	if !ok {
+		r.t.Fatalf("got %#v, want a turn status", msg)
+	}
+	return status
+}
+
+// result skips status updates and returns the turn result.
+func (r *rig) result() wire.TurnResult {
+	r.t.Helper()
+	for {
+		switch m := r.next().(type) {
+		case wire.TurnStatus:
+			if m.State == wire.TurnRejected || m.State == wire.TurnRefused {
+				r.t.Fatalf("turn not accepted: %+v", m)
+			}
+		case wire.TurnResult:
+			return m
+		default:
+			r.t.Fatalf("got %#v, want a turn result", m)
+		}
+	}
+}
+
+func (r *rig) submit(script ...string) {
+	r.t.Helper()
+	if err := r.client.Send(wire.TurnSubmit{Text: strings.Join(script, "\n")}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// turn submits script and returns its result.
+func (r *rig) turn(script ...string) wire.TurnResult {
+	r.t.Helper()
+	r.submit(script...)
+	return r.result()
+}
+
+func (r *rig) action(msg any) wire.ChangeActionResult {
+	r.t.Helper()
+	if err := r.client.Send(msg); err != nil {
+		r.t.Fatal(err)
+	}
+	got, ok := r.next().(wire.ChangeActionResult)
+	if !ok {
+		r.t.Fatal("want a change action result")
+	}
+	return got
+}
+
+func (r *rig) path(rel string) string { return filepath.Join(r.workspace, filepath.FromSlash(rel)) }
+
+func (r *rig) sentinel(name string) string { return filepath.Join(r.scratch, name) }
+
+// waitFor blocks until path exists. The helper creates it, so this follows the agent and never a clock.
+func (r *rig) waitFor(path string) {
+	r.t.Helper()
+	deadline := time.Now().Add(hangGuard)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("%s never appeared", path)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func extension(name string, kind uint8) wire.ChangeEntry {
+	return wire.ChangeEntry{Surface: wire.SurfaceExtension, Name: name, Kind: kind}
+}
+
+func TestATurnThatCreatesAnExtensionReportsItCreated(t *testing.T) {
+	r := newRig(t)
+	r.submit("write weather/view/main.go package main")
+
+	if got := r.nextStatus(); got.State != wire.TurnAccepted {
+		t.Fatalf("first status %+v", got)
+	}
+	got := r.result()
+	want := wire.TurnResult{
+		Outcome: wire.OutcomeChanged,
+		Changes: []wire.ChangeEntry{extension("weather", wire.ChangeCreated)},
+		CanKeep: true,
+		CanUndo: true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	if data, err := os.ReadFile(r.path("weather/view/main.go")); err != nil || string(data) != "package main" {
+		t.Fatalf("workspace file %q %v", data, err)
+	}
+}
+
+func TestATurnThatChangesNothingSaysSo(t *testing.T) {
+	r := newRig(t)
+	got := r.turn("text I looked and there is nothing to do")
+	want := wire.TurnResult{Outcome: wire.OutcomeChangedNothing, Changes: []wire.ChangeEntry{}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	if res := r.action(wire.Keep{}); res.Ok {
+		t.Fatalf("keep after a no-op turn: %+v", res)
+	}
+	// The no-op turn left no open session, so the next turn is accepted.
+	if got := r.turn("write weather/main.go x"); got.Outcome != wire.OutcomeChanged {
+		t.Fatalf("next turn %+v", got)
+	}
+}
+
+func TestStatusStreamsAgentActivity(t *testing.T) {
+	r := newRig(t)
+	r.submit("text reading the starter", "tool editing clock")
+	var details []string
+	for {
+		switch m := r.next().(type) {
+		case wire.TurnStatus:
+			if m.State == wire.TurnWorking {
+				details = append(details, m.Detail)
+			}
+			continue
+		case wire.TurnResult:
+		default:
+			t.Fatalf("got %#v", m)
+		}
+		break
+	}
+	if !reflect.DeepEqual(details, []string{"reading the starter", "editing clock"}) {
+		t.Fatalf("details %q", details)
+	}
+}
+
+func TestAFailedTurnSaysSoAndKeepsPartialChangesUndoable(t *testing.T) {
+	r := newRig(t)
+	before := tree(t, r.workspace)
+	got := r.turn("write weather/main.go half", "write clock/view/main.go edited", "fail the model ran out of budget")
+	if got.Outcome != wire.OutcomeFailed || !strings.Contains(got.Detail, "the model ran out of budget") {
+		t.Fatalf("got %+v", got)
+	}
+	wantChanges := []wire.ChangeEntry{extension("clock", wire.ChangeUpdated), extension("weather", wire.ChangeCreated)}
+	if !reflect.DeepEqual(got.Changes, wantChanges) || !got.CanKeep || !got.CanUndo {
+		t.Fatalf("partial changes %+v", got)
+	}
+
+	if res := r.action(wire.Undo{}); !res.Ok || res.Action != wire.ActionUndo {
+		t.Fatalf("undo %+v", res)
+	}
+	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+		t.Fatalf("workspace after undo %v want %v", after, before)
+	}
+}
+
+func TestARefusedTurnIsReportedAsFailed(t *testing.T) {
+	r := newRig(t)
+	got := r.turn("refuse I cannot help with that")
+	if got.Outcome != wire.OutcomeFailed || !strings.Contains(got.Detail, "refused") || !strings.Contains(got.Detail, "I cannot help with that") {
+		t.Fatalf("got %+v", got)
+	}
+	if got.CanKeep || got.CanUndo || len(got.Changes) != 0 {
+		t.Fatalf("a refusal that changed nothing has nothing to keep or undo: %+v", got)
+	}
+}
+
+func TestAnAgentThatExitsEarlyFails(t *testing.T) {
+	r := newRig(t)
+	got := r.turn("write weather/main.go x", "exit 3")
+	if got.Outcome != wire.OutcomeFailed || !strings.Contains(got.Detail, "exited early") {
+		t.Fatalf("got %+v", got)
+	}
+	if !got.CanUndo || len(got.Changes) != 1 {
+		t.Fatalf("the partial write stays undoable: %+v", got)
+	}
+}
+
+func TestAnOverlappingSubmitIsRejectedBeforeASessionBegins(t *testing.T) {
+	r := newRig(t)
+	release := r.sentinel("release")
+	r.submit("wait "+release, "write weather/main.go x")
+	if got := r.nextStatus(); got.State != wire.TurnAccepted {
+		t.Fatalf("first status %+v", got)
+	}
+
+	r.submit("write other/main.go y")
+	got := r.nextStatus()
+	if got.State != wire.TurnRejected || got.Detail != "a turn is already running" {
+		t.Fatalf("overlap %+v", got)
+	}
+	if n := r.sessions.begun.Load(); n != 1 {
+		t.Fatalf("%d change sessions began, want only the first turn's", n)
+	}
+	if res := r.action(wire.Undo{}); res.Ok || res.Detail != "a turn is running" {
+		t.Fatalf("undo during a turn %+v", res)
+	}
+
+	writeFile(t, release, "")
+	if got := r.result(); got.Outcome != wire.OutcomeChanged {
+		t.Fatalf("first turn %+v", got)
+	}
+	if _, err := os.Stat(r.path("other")); err == nil {
+		t.Fatal("the rejected turn ran")
+	}
+}
+
+func TestASubmitWhileChangesAreUndecidedIsRejected(t *testing.T) {
+	r := newRig(t)
+	r.turn("write weather/main.go x")
+	r.submit("write other/main.go y")
+	if got := r.nextStatus(); got.State != wire.TurnRejected {
+		t.Fatalf("got %+v", got)
+	}
+	if n := r.sessions.begun.Load(); n != 1 {
+		t.Fatalf("%d change sessions began", n)
+	}
+	if res := r.action(wire.Keep{}); !res.Ok {
+		t.Fatalf("keep %+v", res)
+	}
+	if got := r.turn("write other/main.go y"); got.Outcome != wire.OutcomeChanged {
+		t.Fatalf("turn after keep %+v", got)
+	}
+}
+
+func TestARefusedChangeSessionStartsNoAgent(t *testing.T) {
+	r := newRig(t)
+	ran := r.sentinel("ran")
+	r.sessions.refuse.Store(changesession.Refuse(changesession.ReasonWorkspaceUnusable, "the workspace has uncommitted changes"))
+	r.submit("signal "+ran, "write weather/main.go x")
+	got := r.nextStatus()
+	if got.State != wire.TurnRefused || got.Detail != "the workspace has uncommitted changes" {
+		t.Fatalf("got %+v", got)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the agent started")
+	}
+	if _, err := os.Stat(r.path("weather")); err == nil {
+		t.Fatal("the workspace changed")
+	}
+	// A refusal leaves no turn running.
+	if got := r.turn("write weather/main.go x"); got.Outcome != wire.OutcomeChanged {
+		t.Fatalf("next turn %+v", got)
+	}
+}
+
+func TestUndoAfterATurnRestoresTheWorkspace(t *testing.T) {
+	r := newRig(t)
+	before := tree(t, r.workspace)
+	got := r.turn("write weather/view/main.go package main", "write clock/view/main.go edited", "remove AGENTS.md")
+	wantChanges := []wire.ChangeEntry{
+		extension("clock", wire.ChangeUpdated),
+		extension("weather", wire.ChangeCreated),
+		{Surface: wire.SurfaceInstructions, Name: "AGENTS.md", Kind: wire.ChangeRemoved},
+	}
+	if !reflect.DeepEqual(got.Changes, wantChanges) {
+		t.Fatalf("changes %+v", got.Changes)
+	}
+
+	if res := r.action(wire.Undo{}); !res.Ok || res.Action != wire.ActionUndo || res.Detail != "" {
+		t.Fatalf("undo %+v", res)
+	}
+	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+		t.Fatalf("workspace after undo %v want %v", after, before)
+	}
+	if res := r.action(wire.Undo{}); res.Ok {
+		t.Fatalf("a second undo %+v", res)
+	}
+}
+
+func TestKeepRetainsTheChangesAndCompletesTheSession(t *testing.T) {
+	r := newRig(t)
+	r.turn("write weather/main.go x")
+	if res := r.action(wire.Keep{}); !res.Ok || res.Action != wire.ActionKeep {
+		t.Fatalf("keep %+v", res)
+	}
+	if _, err := os.Stat(r.path("weather/main.go")); err != nil {
+		t.Fatal(err)
+	}
+	if res := r.action(wire.Undo{}); res.Ok {
+		t.Fatalf("undo after keep %+v", res)
+	}
+	if res := r.action(wire.Keep{}); res.Ok {
+		t.Fatalf("keep after keep %+v", res)
+	}
+}
+
+func TestTheAgentProcessExistsOnlyWhileTheTurnRuns(t *testing.T) {
+	r := newRig(t)
+	pidFile, ready, release := r.sentinel("pid"), r.sentinel("ready"), r.sentinel("release")
+	r.submit("pid "+pidFile, "signal "+ready, "wait "+release)
+	r.waitFor(ready)
+	pid := readPid(t, pidFile)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("agent %d is not running during the turn: %v", pid, err)
+	}
+
+	writeFile(t, release, "")
+	r.result()
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Fatalf("agent %d after the turn: %v", pid, err)
+	}
+}
+
+func TestCancelingAHungTurnStopsTheAgent(t *testing.T) {
+	r := newRig(t)
+	pidFile, ready := r.sentinel("pid"), r.sentinel("ready")
+	r.submit("write weather/main.go x", "pid "+pidFile, "signal "+ready, "wait "+r.sentinel("release"))
+	r.waitFor(ready)
+	pid := readPid(t, pidFile)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("agent %d is not running before cancel: %v", pid, err)
+	}
+	if data, err := os.ReadFile(r.path("weather/main.go")); err != nil || string(data) != "x" {
+		t.Fatalf("partial write before cancel: %q, %v", data, err)
+	}
+
+	r.cancel()
+	got := r.result()
+	if got.Outcome != wire.OutcomeFailed || !strings.Contains(got.Detail, "the turn was canceled") || !got.CanUndo || len(got.Changes) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Fatalf("agent %d after cancel: %v", pid, err)
+	}
+}
+
+func TestTerminalMessagesAllowImmediateNextRequests(t *testing.T) {
+	r := newRig(t)
+	for i := range 20 {
+		r.sessions.refuse.Store(changesession.Refuse(changesession.ReasonWorkspaceUnusable, "workspace unavailable"))
+		r.submit("text must not run")
+		if got := r.nextStatus(); got.State != wire.TurnRefused {
+			t.Fatalf("refusal %d: %+v", i, got)
+		}
+		if got := r.turn(); got.Outcome != wire.OutcomeChangedNothing {
+			t.Fatalf("no-op %d: %+v", i, got)
+		}
+		if got := r.turn("write weather/main.go x"); got.Outcome != wire.OutcomeChanged || !got.CanKeep || !got.CanUndo {
+			t.Fatalf("change %d: %+v", i, got)
+		}
+		if got := r.action(wire.Keep{}); !got.Ok {
+			t.Fatalf("keep %d: %+v", i, got)
+		}
+		if got := r.turn("write weather/main.go y", "fail partial edit"); got.Outcome != wire.OutcomeFailed || !got.CanUndo {
+			t.Fatalf("failure %d: %+v", i, got)
+		}
+		if got := r.action(wire.Undo{}); !got.Ok {
+			t.Fatalf("undo %d: %+v", i, got)
+		}
+		if got := r.turn("remove weather"); got.Outcome != wire.OutcomeChanged {
+			t.Fatalf("remove %d: %+v", i, got)
+		}
+		if got := r.action(wire.Keep{}); !got.Ok {
+			t.Fatalf("keep removal %d: %+v", i, got)
+		}
+	}
+}
+
+func TestCleanupFailureDoesNotLeaveCompletedActionsPending(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny cleanup")
+	}
+	for _, action := range []string{"no-op", "keep", "undo"} {
+		t.Run(action, func(t *testing.T) {
+			r := newRig(t)
+			store := filepath.Join(r.scratch, "snapshots")
+			t.Cleanup(func() { _ = os.Chmod(store, 0o700) })
+			before := tree(t, r.workspace)
+			if action == "no-op" {
+				ready, release := r.sentinel("ready"), r.sentinel("release")
+				r.submit("signal "+ready, "wait "+release)
+				r.waitFor(ready)
+				if err := os.Chmod(store, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, release, "")
+				if got := r.result(); got.Outcome != wire.OutcomeChangedNothing || got.CanKeep || got.CanUndo {
+					t.Fatalf("no-op cleanup: %+v", got)
+				}
+			} else {
+				r.turn("write weather/main.go x")
+				if err := os.Chmod(store, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				var msg any = wire.Keep{}
+				if action == "undo" {
+					msg = wire.Undo{}
+				}
+				if got := r.action(msg); got.Ok || !strings.Contains(got.Detail, "discard snapshot") {
+					t.Fatalf("cleanup failure: %+v", got)
+				}
+			}
+			if action == "keep" {
+				if data, err := os.ReadFile(r.path("weather/main.go")); err != nil || string(data) != "x" {
+					t.Fatalf("kept write: %q, %v", data, err)
+				}
+			} else if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+				t.Fatalf("workspace %v want %v", after, before)
+			}
+			if err := os.Chmod(store, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.turn("write next/main.go x"); got.Outcome != wire.OutcomeChanged {
+				t.Fatalf("next turn: %+v", got)
+			}
+		})
+	}
+}
+
+func TestUndoFailureBeforeCompletionRemainsRetryable(t *testing.T) {
+	r := newRig(t)
+	writeFile(t, r.path(".git/HEAD"), "user repository")
+	before := tree(t, r.workspace)
+	r.turn("write weather/main.go x")
+	backup := r.sentinel("git")
+	if err := os.Rename(r.path(".git"), backup); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.action(wire.Undo{}); got.Ok || !strings.Contains(got.Detail, "user .git entry") {
+		t.Fatalf("undo refusal: %+v", got)
+	}
+	r.submit("write other/main.go x")
+	if got := r.nextStatus(); got.State != wire.TurnRejected || got.Detail != "keep or undo the last turn's changes first" {
+		t.Fatalf("submit during incomplete undo: %+v", got)
+	}
+	if err := os.Rename(backup, r.path(".git")); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.action(wire.Undo{}); !got.Ok {
+		t.Fatalf("undo retry: %+v", got)
+	}
+	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+		t.Fatalf("workspace %v want %v", after, before)
+	}
+}
+
+func TestFakeAdapterRequiresExactStopReasons(t *testing.T) {
+	for _, reason := range []agent.StopReason{agent.StopCompleted, agent.StopRefused, agent.StopFailed} {
+		for _, value := range []string{reason.String(), strings.ToUpper(reason.String()), strings.ToUpper(reason.String()[:1]) + reason.String()[1:]} {
+			t.Run(reason.String()+"/"+value, func(t *testing.T) {
+				got := (fake.Adapter{Command: fakeAgentBinary}).Run(context.Background(), agent.Request{
+					Workspace: t.TempDir(), Prompt: "end " + value,
+				}, func(agent.Update) {})
+				if value == reason.String() {
+					if got.Reason != reason || got.Error != "" {
+						t.Fatalf("end: %+v", got)
+					}
+				} else if got.Reason != agent.StopFailed || !strings.Contains(got.Error, "unknown reason") {
+					t.Fatalf("invalid end: %+v", got)
+				}
+			})
+		}
+	}
+}
+
+func TestTheNextTurnResumesTheAgentSession(t *testing.T) {
+	r := newRig(t)
+	seen := r.sentinel("session")
+	r.turn("session " + seen)
+	if data, _ := os.ReadFile(seen); len(data) != 0 {
+		t.Fatalf("first turn resumed session %q", data)
+	}
+	r.turn("session " + seen)
+	if data, _ := os.ReadFile(seen); string(data) != "fake-session" {
+		t.Fatalf("second turn resumed session %q", data)
+	}
+}
+
+func TestFailureTextIsSanitized(t *testing.T) {
+	r := newRig(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	got := r.turn("fail cannot open " + r.workspace + "/weather/main.go or " + home + "/.ssh/id_rsa\x07")
+	want := "the agent failed: cannot open weather/main.go or ~/.ssh/id_rsa"
+	if got.Detail != want {
+		t.Fatalf("detail %q want %q", got.Detail, want)
+	}
+}
+
+func readPid(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(data))
+	if err != nil {
+		t.Fatalf("pid file %q", data)
+	}
+	return pid
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tree maps every path under root to its content, with directories as empty strings.
+func tree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		if d.IsDir() {
+			out[rel+"/"] = ""
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		out[rel] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestTheCoreBinaryRoutesTurnMessages runs the real core. Built outside a checkout it has no workspace,
+// so the turn runner's own refusal is what proves the binary dispatches turn messages to it.
+func TestTheCoreBinaryRoutesTurnMessages(t *testing.T) {
+	dir, err := os.MkdirTemp("", "dm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	bin := filepath.Join(dir, "core")
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/vicolby/daddy-menu/core/cmd/core").CombinedOutput(); err != nil {
+		t.Fatalf("build core: %v\n%s", err, out)
+	}
+	socket := filepath.Join(dir, "s")
+	core := exec.Command(bin, "--socket", socket)
+	if err := core.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Process.Kill(); _ = core.Wait() })
+
+	var client *wireclient.Client
+	deadline := time.Now().Add(hangGuard)
+	for client == nil {
+		if client, err = wireclient.Dial(socket); err != nil {
+			if time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	defer client.Close()
+	if _, err := client.Handshake(wireclient.Current()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Send(wire.TurnSubmit{Text: "make a clock"}); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := client.Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, ok := msg.(wire.TurnStatus); !ok || status.State != wire.TurnRefused {
+		t.Fatalf("got %#v", msg)
+	}
+	if err := client.Send(wire.Undo{}); err != nil {
+		t.Fatal(err)
+	}
+	msg, err = client.Receive()
+	if res, ok := msg.(wire.ChangeActionResult); err != nil || !ok || res.Ok || res.Action != wire.ActionUndo {
+		t.Fatalf("got %#v %v", msg, err)
+	}
+}

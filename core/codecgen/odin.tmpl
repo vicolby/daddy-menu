@@ -4,6 +4,8 @@ package {{.Package}}
 
 import "core:encoding/endian"
 import "core:io"
+import "core:strings"
+import "core:unicode/utf8"
 
 // BYTE_ORDER is the wire byte order.
 @(private)
@@ -16,7 +18,10 @@ MAX_FRAME_BYTES :: u32({{.Max}})
 {{range .Messages}}{{.KindConst}} :: u16({{.Kind}})
 {{end}}{{range .Consts}}{{.Name}} :: {{.Type}}({{.Value}})
 {{end}}
-{{range .Messages}}{{.Name}} :: struct {
+{{range .Records}}{{.Name}} :: struct {
+{{range .Fields}}	{{.Name}}: {{.Type}},
+{{end}}}
+{{end}}{{range .Messages}}{{.Name}} :: struct {
 {{range .Fields}}	{{.Name}}: {{.Type}},
 {{end}}}
 {{end}}
@@ -24,6 +29,14 @@ MAX_FRAME_BYTES :: u32({{.Max}})
 Message :: union {
 {{range .Messages}}	{{.Name}},
 {{end}}}
+
+// destroy releases what read allocated for msg: its strings and lists.
+destroy :: proc(msg: Message) {
+	switch m in msg {
+{{range .Messages}}	case {{.Name}}:
+{{if .Allocates}}		destroy_{{.Snake}}(m)
+{{end}}{{end}}	}
+}
 
 // Error_Kind is the outcome of reading or writing one frame.
 // .Closed means a short read or write: the connection closed.
@@ -45,6 +58,7 @@ Error :: struct {
 
 // read reads one typed message.
 // Callers do not see frame lengths.
+// The caller releases the message with destroy.
 read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	hdr: [4]byte
 	err.kind = read_exact(r, hdr[:])
@@ -80,6 +94,7 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 
 // write writes one typed message.
 // Callers do not see frame lengths.
+// A message whose frame would pass MAX_FRAME_BYTES is a protocol error.
 write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 	switch m in msg {
 {{range .Messages}}	case {{.Name}}:
@@ -89,37 +104,171 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return
 	}
 }
-{{range .Messages}}
+{{range .Records}}{{if .Allocates}}
+@(private)
+destroy_{{.Snake}} :: proc(r: {{.Name}}) {
+{{range .Fields}}{{if eq .Kind "string"}}	delete(r.{{.Name}})
+{{end}}{{end}}}
+{{end}}{{end}}{{range .Messages}}{{if .Allocates}}
+@(private)
+destroy_{{.Snake}} :: proc(m: {{.Name}}) {
+{{range .Fields}}{{if eq .Kind "string"}}	delete(m.{{.Name}})
+{{else if eq .Kind "list"}}{{if .RecordAllocate}}	for rec in m.{{.Name}} {
+		destroy_{{.RecordSnake}}(rec)
+	}
+{{end}}	delete(m.{{.Name}})
+{{end}}{{end}}}
+{{end}}
 @(private)
 decode_{{.Snake}} :: proc(payload: []byte) -> (msg: Message, err: Error) {
-	if len(payload) != {{.Size}} {
+	m: {{.Name}}
+	off := 0
+{{if .Fields}}	ok: bool
+{{end}}{{if .Allocates}}	defer if err.kind != .None {
+		destroy_{{.Snake}}(m)
+	}
+{{end}}{{range .Fields}}{{if eq .Kind "list"}}	count_{{.Name}}: int
+	count_{{.Name}}, ok = read_count(payload, &off)
+	if !ok || count_{{.Name}} > (len(payload) - off) / {{.RecordMinBytes}} {
 		err.kind = .Protocol
 		return
 	}
-{{$name := .Name}}{{range .Fields}}{{if .U8}}	{{.Name}} := payload[{{.Offset}}]
-{{else if .Bool}}	if payload[{{.Offset}}] > 1 {
+	m.{{.Name}} = make([]{{.Record}}, count_{{.Name}})
+	for i_{{.Name}} in 0 ..< count_{{.Name}} {
+{{$list := .}}{{range $.Records}}{{if eq .Name $list.Record}}{{range .Fields}}		m.{{$list.Name}}[i_{{$list.Name}}].{{.Name}}, ok = read_{{.Kind}}(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+{{end}}{{end}}{{end}}	}
+{{else}}	m.{{.Name}}, ok = read_{{.Kind}}(payload, &off)
+	if !ok {
 		err.kind = .Protocol
 		return
 	}
-	{{.Name}} := payload[{{.Offset}}] == 1
-{{else}}	{{.Name}}, _ := endian.get_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER)
-{{end}}{{end}}	msg = {{$name}}{
-{{range .Fields}}		{{.Name}} = {{.Name}},
-{{end}}	}
+{{end}}{{end}}	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
 	return
 }
 
 @(private)
 write_{{.Snake}} :: proc(w: io.Writer, m: {{.Name}}) -> (err: Error) {
-	payload: [{{.Size}}]byte
-{{range .Fields}}{{if .U8}}	payload[{{.Offset}}] = m.{{.Name}}
-{{else if .Bool}}	payload[{{.Offset}}] = 1 if m.{{.Name}} else 0
-{{else}}	endian.put_{{.Type}}(payload[{{.Offset}}:{{.End}}], BYTE_ORDER, m.{{.Name}})
+	payload: [dynamic]byte
+	defer delete(payload)
+{{range .Fields}}{{if eq .Kind "list"}}	append_u32(&payload, u32(len(m.{{.Name}})))
+	for rec in m.{{.Name}} {
+{{$list := .}}{{range $.Records}}{{if eq .Name $list.Record}}{{range .Fields}}		append_{{.Kind}}(&payload, rec.{{.Name}})
+{{end}}{{end}}{{end}}	}
+{{else}}	append_{{.Kind}}(&payload, m.{{.Name}})
 {{end}}{{end}}	return write_frame(w, {{.KindConst}}, payload[:])
 }
 {{end}}
 @(private)
+read_u8 :: proc(payload: []byte, off: ^int) -> (v: u8, ok: bool) {
+	if off^ + 1 > len(payload) {
+		return
+	}
+	v = payload[off^]
+	off^ += 1
+	ok = true
+	return
+}
+
+@(private)
+read_u16 :: proc(payload: []byte, off: ^int) -> (v: u16, ok: bool) {
+	if off^ + 2 > len(payload) {
+		return
+	}
+	v, _ = endian.get_u16(payload[off^:off^ + 2], BYTE_ORDER)
+	off^ += 2
+	ok = true
+	return
+}
+
+@(private)
+read_bool :: proc(payload: []byte, off: ^int) -> (v: bool, ok: bool) {
+	b: u8
+	b, ok = read_u8(payload, off)
+	if !ok || b > 1 {
+		ok = false
+		return
+	}
+	v = b == 1
+	return
+}
+
+// read_count reads a u32 count that every element of is at least one byte, so a count past the bytes left is malformed.
+@(private)
+read_count :: proc(payload: []byte, off: ^int) -> (n: int, ok: bool) {
+	if off^ + 4 > len(payload) {
+		return
+	}
+	v, _ := endian.get_u32(payload[off^:off^ + 4], BYTE_ORDER)
+	off^ += 4
+	if u64(v) > u64(len(payload) - off^) {
+		return
+	}
+	n = int(v)
+	ok = true
+	return
+}
+
+@(private)
+read_string :: proc(payload: []byte, off: ^int) -> (v: string, ok: bool) {
+	n: int
+	n, ok = read_count(payload, off)
+	if !ok {
+		return
+	}
+	raw := payload[off^:off^ + n]
+	if !utf8.valid_string(string(raw)) {
+		ok = false
+		return
+	}
+	off^ += n
+	v = strings.clone_from_bytes(raw)
+	return
+}
+
+@(private)
+append_u8 :: proc(buf: ^[dynamic]byte, v: u8) {
+	append(buf, v)
+}
+
+@(private)
+append_u16 :: proc(buf: ^[dynamic]byte, v: u16) {
+	tmp: [2]byte
+	endian.put_u16(tmp[:], BYTE_ORDER, v)
+	append(buf, ..tmp[:])
+}
+
+@(private)
+append_u32 :: proc(buf: ^[dynamic]byte, v: u32) {
+	tmp: [4]byte
+	endian.put_u32(tmp[:], BYTE_ORDER, v)
+	append(buf, ..tmp[:])
+}
+
+@(private)
+append_bool :: proc(buf: ^[dynamic]byte, v: bool) {
+	append(buf, 1 if v else 0)
+}
+
+@(private)
+append_string :: proc(buf: ^[dynamic]byte, v: string) {
+	append_u32(buf, u32(len(v)))
+	append(buf, ..transmute([]byte)v)
+}
+
+@(private)
 write_frame :: proc(w: io.Writer, kind: u16, payload: []byte) -> (err: Error) {
+	if u64(len(payload)) + 2 > u64(MAX_FRAME_BYTES) {
+		err.kind = .Protocol
+		return
+	}
 	frame := make([]byte, 4 + len(payload) + 2)
 	defer delete(frame)
 	endian.put_u32(frame[0:4], BYTE_ORDER, u32(len(payload) + 2))

@@ -26,7 +26,7 @@ func Read(r io.Reader) (any, error) {
 // Write writes one typed message to w.
 // msg must be a schema value, not a pointer.
 // Any other value, including nil, returns ErrProtocol.
-// See codecgen.ErrClosed for transport failures.
+// See codecgen.Write for frame size limits and transport errors.
 func Write(w io.Writer, msg any) error {
 	return codecgen.Write(w, state, msg)
 }

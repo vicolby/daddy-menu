@@ -11,8 +11,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
+	"github.com/vicolby/daddy-menu/core/turn"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/core/wireserver"
 )
@@ -43,8 +46,8 @@ func run(args []string, stderr io.Writer) int {
 			cancel()
 		}()
 	}
-	seedWorkspace(stderr)
-	if err := serve(ctx, *socket, stderr); err != nil {
+	workspace, store := seedWorkspace(stderr)
+	if err := serve(ctx, *socket, workspace, store, stderr); err != nil {
 		if ctx.Err() != nil {
 			fmt.Fprintln(stderr, "core: shell gone, exiting")
 			return 0
@@ -55,8 +58,9 @@ func run(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// seedWorkspace restores the managed defaults. A failure is logged with its path and never stops launch.
-func seedWorkspace(stderr io.Writer) {
+// seedWorkspace restores the managed defaults and returns the extension workspace and the change session snapshot store.
+// A failure is logged with its path and never stops launch; the paths are empty when the state directory is unknown.
+func seedWorkspace(stderr io.Writer) (workspace, store string) {
 	logErr := func(err error) { logSeedErr(stderr, err) }
 	exe, err := os.Executable()
 	if err == nil {
@@ -64,26 +68,28 @@ func seedWorkspace(stderr io.Writer) {
 	}
 	if err != nil {
 		logErr(err)
-		return
+		return "", ""
 	}
 	home, _ := os.UserHomeDir()
 	dir, err := statedir.Dir(exe, home)
 	if err != nil {
 		logErr(err)
-		return
+		return "", ""
 	}
+	workspace, store = statedir.Workspace(dir), statedir.Snapshots(dir)
 	set, err := seed.Defaults()
 	if err != nil {
 		logErr(err)
-		return
+		return workspace, store
 	}
-	report, err := seed.Seed(statedir.Workspace(dir), set)
+	report, err := seed.Seed(workspace, set)
 	if report.Workspace != "" {
 		fmt.Fprintf(stderr, "core: seeded workspace %s: wrote %d, removed %d\n", report.Workspace, len(report.Written), len(report.Removed))
 	}
 	if err != nil {
 		logErr(err)
 	}
+	return workspace, store
 }
 
 // logSeedErr logs each failure joined into err on its own line.
@@ -97,7 +103,7 @@ func logSeedErr(stderr io.Writer, err error) {
 	fmt.Fprintf(stderr, "core: seed: %v\n", err)
 }
 
-func serve(ctx context.Context, socket string, stderr io.Writer) error {
+func serve(ctx context.Context, socket, workspace, store string, stderr io.Writer) error {
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return err
@@ -118,7 +124,21 @@ func serve(ctx context.Context, socket string, stderr io.Writer) error {
 	defer stopLifetime()
 	fmt.Fprintf(stderr, "core: negotiated protocol %s\n", srv.Version())
 
+	// No agent adapter ships yet, so a turn is accepted, fails, and says so.
+	runner := turn.New(turn.Config{
+		Workspace: workspace,
+		Sessions:  snapshot.Adapter{Store: store},
+		Agent:     agent.Missing{},
+		Out:       srv,
+	})
+	turnCtx, stopTurn := context.WithCancel(ctx)
+	defer runner.Wait()
+	defer stopTurn()
+
 	for msg := range srv.Messages() {
+		if runner.Handle(turnCtx, msg) {
+			continue
+		}
 		switch m := msg.(type) {
 		case wire.Visibility:
 			fmt.Fprintf(stderr, "core: popover visible=%t\n", m.Visible)

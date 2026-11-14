@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/vicolby/daddy-menu/core/agent"
@@ -205,8 +206,10 @@ func actionName(action uint8) string {
 	return "undo"
 }
 
+// entry converts a change for the wire. A name comes from a file name on disk, which need not be valid UTF-8,
+// and the wire carries only valid UTF-8, so invalid bytes become U+FFFD.
 func entry(c changesession.Change) wire.ChangeEntry {
-	return wire.ChangeEntry{Surface: surface(c.Surface), Name: c.Name, Kind: kind(c.Kind)}
+	return wire.ChangeEntry{Surface: surface(c.Surface), Name: strings.ToValidUTF8(c.Name, "\uFFFD"), Kind: kind(c.Kind)}
 }
 
 func surface(s changesession.Surface) uint8 {

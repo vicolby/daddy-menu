@@ -55,6 +55,20 @@ type countingSessions struct {
 	begun atomic.Int32
 	// refuse, when set, is returned by the next Begin instead of opening a session.
 	refuse atomic.Pointer[changesession.RefusedError]
+	// invalidName, when set, makes each session report one more change whose name is not valid UTF-8,
+	// as a file on a filesystem that stores arbitrary name bytes would.
+	invalidName atomic.Bool
+}
+
+// invalidNameSession reports an extra change named by bytes that are not valid UTF-8.
+type invalidNameSession struct{ changesession.Session }
+
+func (s invalidNameSession) Changes() ([]changesession.Change, error) {
+	changes, err := s.Session.Changes()
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, changesession.Change{Surface: changesession.SurfaceExtension, Name: "bad\xffname", Kind: changesession.KindCreated}), nil
 }
 
 func (c *countingSessions) Begin(workspace string) (changesession.Session, error) {
@@ -62,7 +76,11 @@ func (c *countingSessions) Begin(workspace string) (changesession.Session, error
 		return nil, err
 	}
 	c.begun.Add(1)
-	return c.inner.Begin(workspace)
+	session, err := c.inner.Begin(workspace)
+	if err == nil && c.invalidName.Load() {
+		session = invalidNameSession{session}
+	}
+	return session, err
 }
 
 // rig is a core with a turn runner, a workspace, and a wire test client connected to it.
@@ -434,6 +452,27 @@ func TestUndoAfterATurnRestoresTheWorkspace(t *testing.T) {
 	}
 	if res := r.action(wire.Undo{}); res.Ok {
 		t.Fatalf("a second undo %+v", res)
+	}
+}
+
+func TestAChangeNameThatIsNotUTF8StillReachesTheShellAndUndoWorks(t *testing.T) {
+	r := newRig(t)
+	r.sessions.invalidName.Store(true)
+	before := tree(t, r.workspace)
+	// result fails the test if the frame cannot be decoded, which is how the shell would lose the connection.
+	got := r.turn("write weather/view/main.go package main")
+	want := []wire.ChangeEntry{
+		extension("weather", wire.ChangeCreated),
+		{Surface: wire.SurfaceExtension, Name: "bad\uFFFDname", Kind: wire.ChangeCreated},
+	}
+	if !reflect.DeepEqual(got.Changes, want) || !got.CanKeep || !got.CanUndo {
+		t.Fatalf("result %+v", got)
+	}
+	if res := r.action(wire.Undo{}); !res.Ok {
+		t.Fatalf("undo %+v", res)
+	}
+	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+		t.Fatalf("workspace after undo %v want %v", after, before)
 	}
 }
 

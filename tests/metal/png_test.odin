@@ -123,4 +123,3 @@ append_chunk :: proc(out: ^[dynamic]byte, kind: string, data: []byte) {
 	endian.put_u32(crc[:], .Big, hash.crc32(out[start:]))
 	append(out, ..crc[:])
 }
-

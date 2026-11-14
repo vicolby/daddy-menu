@@ -214,8 +214,8 @@ The state of a widget whose running view or server instance was cut off, where a
 _Avoid_: crashed, frozen, hung
 
 **Error card**:
-The host-generated tree shown in place of a widget whose view failed to build or instantiate with no earlier instance to keep serving, carrying the sanitized reason.
-_Avoid_: error boundary, crash screen
+The core's own widget tree shown in place of a widget whose view failed to build or instantiate with no earlier instance to keep serving, carrying the sanitized reason.
+_Avoid_: error boundary, crash screen, host-generated card
 
 ### Resources and limits
 

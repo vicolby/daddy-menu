@@ -1,16 +1,13 @@
 #+build darwin
 package layout
 
+import CF "core:sys/darwin/CoreFoundation"
 import "../tokens"
 
-foreign import core_foundation "system:CoreFoundation.framework"
 foreign import core_text "system:CoreText.framework"
 
 // CF_Type is any Core Foundation or Core Text object.
 CF_Type :: distinct rawptr
-
-@(private = "file")
-CF_STRING_ENCODING_UTF8 :: u32(0x08000100)
 
 // The CTFontUIFontType values the text styles use.
 @(private = "file")
@@ -18,14 +15,27 @@ UI_FONT_SYSTEM :: u32(2)
 @(private = "file")
 UI_FONT_EMPHASIZED_SYSTEM :: u32(3)
 
-@(private = "file", default_calling_convention = "c")
-foreign core_foundation {
-	kCFTypeDictionaryKeyCallBacks:   u8
-	kCFTypeDictionaryValueCallBacks: u8
-	CFStringCreateWithBytes :: proc(alloc: rawptr, bytes: [^]byte, num_bytes: int, encoding: u32, is_external: b8) -> CF_Type ---
-	CFAttributedStringCreate :: proc(alloc: rawptr, str: CF_Type, attributes: CF_Type) -> CF_Type ---
-	CFDictionaryCreate :: proc(alloc: rawptr, keys: [^]rawptr, values: [^]rawptr, count: int, key_callbacks: rawptr, value_callbacks: rawptr) -> CF_Type ---
-	CFRelease :: proc(cf: CF_Type) ---
+// Core Foundation comes from core:sys/darwin/CoreFoundation, not a second declaration here.
+// The shell links the platform layer's use of the same framework, and two declarations of one symbol do not build together.
+@(private = "file")
+CFStringCreateWithBytes :: proc(bytes: string) -> CF_Type {
+	return CF_Type(CF.StringCreateWithBytes(nil, raw_data(bytes), CF.Index(len(bytes)), CF.StringEncoding(CF.StringBuiltInEncodings.UTF8), false))
+}
+
+@(private = "file")
+CFAttributedStringCreate :: proc(str: CF_Type, attributes: CF_Type) -> CF_Type {
+	return CF_Type(CF.AttributedStringCreate(nil, CF.StringRef(str), CF.DictionaryRef(attributes)))
+}
+
+@(private = "file")
+CFDictionaryCreate :: proc(key, value: rawptr) -> CF_Type {
+	key, value := key, value
+	return CF_Type(CF.DictionaryCreate(nil, &key, &value, 1, &CF.kTypeDictionaryKeyCallBacks, &CF.kTypeDictionaryValueCallBacks))
+}
+
+@(private = "file")
+CFRelease :: proc(cf: CF_Type) {
+	CF.Release(CF.TypeRef(cf))
 }
 
 @(private = "file", default_calling_convention = "c")
@@ -58,9 +68,7 @@ core_text_init :: proc(c: ^Core_Text_Measurer) -> bool {
 			return false
 		}
 		c.fonts[style] = font
-		keys := [1]rawptr{rawptr(kCTFontAttributeName)}
-		values := [1]rawptr{rawptr(font)}
-		attributes := CFDictionaryCreate(nil, &keys[0], &values[0], 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)
+		attributes := CFDictionaryCreate(rawptr(kCTFontAttributeName), rawptr(font))
 		if attributes == nil {
 			core_text_destroy(c)
 			return false
@@ -139,12 +147,12 @@ core_text_width :: proc(c: ^Core_Text_Measurer, text: string, style: tokens.Text
 // attributed is text set in style, or nil. The caller releases it.
 @(private = "file")
 attributed :: proc(c: ^Core_Text_Measurer, text: string, style: tokens.Text_Style) -> CF_Type {
-	str := CFStringCreateWithBytes(nil, raw_data(text), len(text), CF_STRING_ENCODING_UTF8, false)
+	str := CFStringCreateWithBytes(text)
 	if str == nil {
 		return nil
 	}
 	defer CFRelease(str)
-	return CFAttributedStringCreate(nil, str, c.attributes[style])
+	return CFAttributedStringCreate(str, c.attributes[style])
 }
 
 // utf16_to_byte_offset is the byte offset in text of its first units UTF-16 code units.

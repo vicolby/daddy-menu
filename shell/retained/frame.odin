@@ -1,0 +1,518 @@
+package retained
+
+import "core:math"
+import abi "../abi"
+import "../draw"
+import "../layout"
+import "../tokens"
+
+// MAX_DAMAGE_RECTS is how many damage rects a frame keeps before it paints their bounding box instead.
+@(private)
+MAX_DAMAGE_RECTS :: 16
+
+// dirty_region returns the region the next frame would repaint, in window coordinates, doing the diff and the layout
+// it needs. It is empty while no window is visible. The slice is valid until the next call into the store.
+dirty_region :: proc(s: ^Store) -> []layout.Rect {
+	prepare(s)
+	return s.damage[:]
+}
+
+// frame builds the draw list for the damage, makes what it describes the painted state, and reports whether there is
+// anything to paint. While no window is visible it does nothing, so trees received then wait for the window.
+// list is cleared first. A painter clears damage to the window background before it paints the ops.
+frame :: proc(s: ^Store, list: ^draw.Draw_List) -> bool {
+	draw.clear(list)
+	if !s.visible {
+		return false
+	}
+	prepare(s)
+	append(&list.damage, ..s.damage[:])
+	if len(s.damage) > 0 {
+		for e in s.order {
+			emit_entry(e, s.damage[:], list)
+		}
+		s.counters.frames += 1
+		s.counters.ops += len(list.ops)
+	}
+	commit(s)
+	return len(list.damage) > 0
+}
+
+// paint is frame followed by handing a non-empty draw list to painter.
+paint :: proc(s: ^Store, painter: draw.Painter) -> bool {
+	list: draw.Draw_List
+	defer draw.destroy(&list)
+	if !frame(s, &list) {
+		return false
+	}
+	painter.paint(painter.data, list)
+	return true
+}
+
+// prepare lays out every widget that needs it and computes the damage, once per change.
+@(private)
+prepare :: proc(s: ^Store) {
+	if s.prepared || !s.visible {
+		return
+	}
+	s.prepared = true
+	clear(&s.damage)
+	y: f32
+	for e, i in s.order {
+		prepare_entry(s, e)
+		h := layout_of(e).nodes[0].rect.h
+		e.next_y = y
+		old_h := e.base_layout.nodes[0].rect.h if e.has_base else 0
+		if s.force_full || !e.painted || e.next_y != e.y || h != old_h {
+			if e.has_base {
+				old_rect := e.base_layout.nodes[0].rect
+				old_rect.y += e.y
+				append(&s.damage, old_rect)
+			}
+			append(&s.damage, layout.Rect{0, e.next_y, s.width, h})
+		} else {
+			for r in e.damage {
+				append(&s.damage, layout.Rect{r.x, r.y + e.next_y, r.w, r.h})
+			}
+		}
+		y += h
+		if i < len(s.order) - 1 {
+			y += tokens.GAP
+		}
+	}
+	merge_damage(&s.damage)
+}
+
+@(private)
+layout_of :: proc(e: ^Entry) -> layout.Tree {
+	return e.next_layout if e.next_ready else e.base_layout
+}
+
+// prepare_entry gives e its next layout, and its damage in its own coordinates, when it changed.
+@(private)
+prepare_entry :: proc(s: ^Store, e: ^Entry) {
+	if e.next_ready || (e.painted && !e.pending) {
+		return
+	}
+	clear(&e.damage)
+	view := current(e).view
+	if !(e.painted && e.pending) {
+		full_layout(s, e, view)
+		append(&e.damage, layout.Rect{0, 0, s.width, e.next_layout.nodes[0].rect.h})
+		return
+	}
+	d := diff_trees(e.base.view, view)
+	defer diff_destroy(&d)
+	if next, ok := splice_layout(s, e, &d); ok {
+		e.next_layout, e.next_ready = next, true
+	} else {
+		full_layout(s, e, view)
+	}
+	damage_of(e, &d)
+}
+
+@(private)
+full_layout :: proc(s: ^Store, e: ^Entry, view: abi.Tree) {
+	next, err := layout.layout(view, s.width, s.m)
+	if err != nil {
+		panic("retained: out of memory laying out a tree")
+	}
+	e.next_layout, e.next_ready = next, true
+	s.counters.full_layouts += 1
+	s.counters.nodes_laid_out += len(view.nodes)
+}
+
+// can_splice is whether a dirty root's new layout can replace its old one without moving anything else.
+// A box, column, or card gives its children their width, so a subtree that keeps its height moves nothing, unless an
+// ancestor is a row, which shares its width by what its children ask for.
+@(private)
+can_splice :: proc(d: ^Diff, old, new: abi.Tree, root: int) -> bool {
+	if root == 0 {
+		return false
+	}
+	o, found := d.old[new.nodes[root].key]
+	if !found || o != root || subtree_end(old, o) != subtree_end(new, root) {
+		return false
+	}
+	for p := new.nodes[root].parent; p != abi.ROOT_PARENT; p = new.nodes[p].parent {
+		if new.nodes[p].kind == .Row {
+			return false
+		}
+	}
+	return true
+}
+
+// splice_layout lays out only the dirty subtrees and carries every other node over from the painted layout.
+// It reports false when that would be wrong, and the caller lays the whole tree out.
+@(private)
+splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: bool) {
+	old, new := e.base.view, e.latest.view
+	base := e.base_layout
+	if len(old.nodes) != len(new.nodes) || len(base.nodes) != len(new.nodes) {
+		return
+	}
+	n := len(new.nodes)
+	subs := make([]layout.Tree, len(d.dirty))
+	defer {
+		for sub in subs {
+			layout.destroy(sub)
+		}
+		delete(subs)
+	}
+	owner := make([]int, n)
+	defer delete(owner)
+	for i in 0 ..< n {
+		owner[i] = -1
+	}
+	for root, k in d.dirty {
+		if !can_splice(d, old, new, root) || base.nodes[root].rect.w <= 0 {
+			return
+		}
+		end := subtree_end(new, root)
+		view := sub_view(new, root, end)
+		sub, err := layout.layout(view, base.nodes[root].rect.w, s.m)
+		delete(view.nodes)
+		if err != nil {
+			panic("retained: out of memory laying out a subtree")
+		}
+		s.counters.subtree_layouts += 1
+		s.counters.nodes_laid_out += len(sub.nodes)
+		subs[k] = sub
+		if sub.nodes[0].rect.h != base.nodes[root].rect.h {
+			return
+		}
+		for i in root ..< end {
+			owner[i] = k
+		}
+	}
+
+	nodes := make([]layout.Node, n)
+	runs := make([dynamic]layout.Text_Run, 0, len(base.runs))
+	defer if !ok {
+		delete(nodes)
+		delete(runs)
+	}
+	for i in 0 ..< n {
+		nodes[i] = base.nodes[i]
+		nodes[i].first_run = len(runs)
+		if owner[i] >= 0 {
+			root := d.dirty[owner[i]]
+			sub := subs[owner[i]]
+			sn := sub.nodes[i - root]
+			origin := base.nodes[root].rect
+			nodes[i].rect = {sn.rect.x + origin.x, sn.rect.y + origin.y, sn.rect.w, sn.rect.h}
+			nodes[i].run_count = sn.run_count
+			for run in sub.runs[sn.first_run:][:sn.run_count] {
+				moved := run
+				moved.node = i
+				moved.x += origin.x
+				moved.y += origin.y
+				moved.baseline += origin.y
+				append(&runs, moved)
+			}
+			continue
+		}
+		for run in base.runs[base.nodes[i].first_run:][:base.nodes[i].run_count] {
+			moved := run
+			moved.text = rebase_text(old, run.text, new, i) or_return
+			append(&runs, moved)
+		}
+	}
+	if _, err := shrink(&runs); err != nil {
+		return
+	}
+	return layout.Tree{nodes = nodes, runs = runs[:]}, true
+}
+
+// rebase_text finds in the new tree the text a run of node i showed in the old one. A clean node has the same text, at
+// another address, so the run keeps its place in the node's text.
+@(private)
+rebase_text :: proc(old: abi.Tree, text: string, new: abi.Tree, i: int) -> (out: string, ok: bool) {
+	if text == "" {
+		return "", true
+	}
+	was, now := text_of(old, i), text_of(new, i)
+	offset := int(uintptr(raw_data(text)) - uintptr(raw_data(was)))
+	if offset < 0 || offset + len(text) > len(now) {
+		return
+	}
+	return now[offset:][:len(text)], true
+}
+
+@(private)
+text_of :: proc(tree: abi.Tree, i: int) -> string {
+	for prop in abi.node_props(tree, tree.nodes[i]) {
+		if prop.id == .Text {
+			if text, ok := prop.value.(string); ok {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+// sub_view is the subtree of tree[root:end] as a tree of its own. It shares props with tree; the caller frees nodes.
+@(private)
+sub_view :: proc(tree: abi.Tree, root, end: int) -> abi.Tree {
+	nodes := make([]abi.Node, end - root)
+	for &node, k in nodes {
+		node = tree.nodes[root + k]
+		node.parent = abi.ROOT_PARENT if k == 0 else node.parent - u32(root)
+	}
+	return abi.Tree{major = tree.major, minor = tree.minor, nodes = nodes, props = tree.props}
+}
+
+// damage_of sets e's damage from the old and new layouts: the topmost nodes that are new, have dirty content, or moved.
+// A removed node's parent has a different child list, so the parent is dirty and its old rect covers the node.
+@(private)
+damage_of :: proc(e: ^Entry, d: ^Diff) {
+	new := e.latest.view
+	next, base := e.next_layout, e.base_layout
+	n := len(new.nodes)
+	covered := make([]bool, n)
+	defer delete(covered)
+	dirty := make([]bool, n)
+	defer delete(dirty)
+	for i in d.dirty {
+		dirty[i] = true
+	}
+	for i in 0 ..< n {
+		if i > 0 && covered[new.nodes[i].parent] {
+			covered[i] = true
+			continue
+		}
+		rect := next.nodes[i].rect
+		o, found := d.old[new.nodes[i].key]
+		if found && !dirty[i] && base.nodes[o].rect == rect {
+			continue
+		}
+		covered[i] = true
+		if found {
+			rect = union_rect(rect, base.nodes[o].rect)
+		}
+		append(&e.damage, rect)
+	}
+}
+
+@(private)
+union_rect :: proc(a, b: layout.Rect) -> layout.Rect {
+	x0, y0 := min(a.x, b.x), min(a.y, b.y)
+	x1, y1 := max(a.x + a.w, b.x + b.w), max(a.y + a.h, b.y + b.h)
+	return {x0, y0, x1 - x0, y1 - y0}
+}
+
+@(private)
+contains_rect :: proc(outer, inner: layout.Rect) -> bool {
+	return outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h
+}
+
+@(private)
+overlaps :: proc(a, b: layout.Rect) -> bool {
+	return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+// merge_damage drops empty rects and rects inside another, and past MAX_DAMAGE_RECTS keeps only the bounding box.
+@(private)
+merge_damage :: proc(rects: ^[dynamic]layout.Rect) {
+	kept := 0
+	for r in rects {
+		if r.w <= 0 || r.h <= 0 {
+			continue
+		}
+		rects[kept] = r
+		kept += 1
+	}
+	resize(rects, kept)
+	if kept > MAX_DAMAGE_RECTS {
+		all := rects[0]
+		for r in rects[1:] {
+			all = union_rect(all, r)
+		}
+		clear(rects)
+		append(rects, all)
+		return
+	}
+	kept = 0
+	for r, i in rects {
+		inside := false
+		for q, j in rects {
+			if i != j && contains_rect(q, r) && (q != r || j < i) {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			rects[kept] = r
+			kept += 1
+		}
+	}
+	resize(rects, kept)
+}
+
+// commit makes the prepared frame the painted state.
+@(private)
+commit :: proc(s: ^Store) {
+	for e in s.order {
+		if e.next_ready {
+			layout.destroy(e.base_layout)
+			e.base_layout, e.next_layout, e.next_ready = e.next_layout, {}, false
+		}
+		if e.pending {
+			release(&e.base)
+			e.base, e.latest, e.pending = e.latest, {}, false
+		}
+		if len(e.base.view.nodes) > 0 && len(e.base_layout.nodes) > 0 {
+			e.has_base, e.painted = true, true
+		}
+		e.y = e.next_y
+		clear(&e.damage)
+	}
+	s.force_full = false
+	s.prepared = false
+	clear(&s.damage)
+}
+
+// emit_entry appends the ops of every node of e that touches damage.
+@(private)
+emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
+	view := current(e).view
+	tree := layout_of(e)
+	for node, i in view.nodes {
+		placed := tree.nodes[i]
+		rect := layout.Rect{placed.rect.x, placed.rect.y + e.next_y, placed.rect.w, placed.rect.h}
+		if !touches(rect, damage) {
+			continue
+		}
+		emit_node(view, node, rect, list)
+		for run in tree.runs[placed.first_run:][:placed.run_count] {
+			append(&list.ops, draw.Glyph_Run {
+				text     = run.text,
+				style    = run.style,
+				ellipsis = run.ellipsis,
+				x        = run.x,
+				baseline = run.baseline + e.next_y,
+				width    = run.width,
+			})
+		}
+	}
+}
+
+@(private)
+touches :: proc(rect: layout.Rect, damage: []layout.Rect) -> bool {
+	for r in damage {
+		if overlaps(rect, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// emit_node appends the quads of one node. Its text is drawn from its runs.
+@(private)
+emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw_List) {
+	switch node.kind {
+	case .Box, .Row, .Column, .Text:
+	case .Card:
+		append(&list.ops, draw.Quad{rect, .Card})
+	case .Badge:
+		append(&list.ops, draw.Quad{rect, .Badge})
+	case .Button:
+		append(&list.ops, draw.Quad{rect, .Button})
+	case .Progress:
+		append(&list.ops, draw.Quad{rect, .Progress_Track})
+		value: f32
+		for prop in abi.node_props(view, node) {
+			if v, ok := prop.value.(f32); ok && prop.id == .Value && !math.is_nan(v) {
+				value = clamp(v, 0, 1)
+			}
+		}
+		if value > 0 {
+			append(&list.ops, draw.Quad{{rect.x, rect.y, rect.w * value, rect.h}, .Progress_Fill})
+		}
+	case .Status:
+		fill := draw.Fill.Status_Ok
+		for prop in abi.node_props(view, node) {
+			if state, ok := prop.value.(u32); ok && prop.id == .State {
+				switch abi.Status_State(state) {
+				case .Ok:
+				case .Unavailable:
+					fill = .Status_Unavailable
+				case .Sign_In_Required:
+					fill = .Status_Sign_In_Required
+				case .Stale:
+					fill = .Status_Stale
+				}
+			}
+		}
+		dot := min(tokens.STATUS_DOT, rect.w, rect.h)
+		append(&list.ops, draw.Quad{{rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill})
+	}
+}
+
+// Hit is the node under a point, or a node found by key.
+Hit :: struct {
+	widget:  string,
+	key:     u64,
+	kind:    abi.Node_Kind,
+	rect:    layout.Rect,
+	// handler and payload are set for a node that takes input.
+	handler: Maybe(u32),
+	payload: []byte,
+}
+
+// find returns the node with key in widget's painted tree.
+find :: proc(s: ^Store, widget: string, key: u64) -> (hit: Hit, ok: bool) {
+	e := s.entries[widget] or_return
+	if !e.painted {
+		return
+	}
+	for node, i in e.base.view.nodes {
+		if node.key == key {
+			return hit_of(e, i), true
+		}
+	}
+	return
+}
+
+// hit_test returns the topmost painted node at a point of the window, where a later node in tree order is above an
+// earlier one. A node that takes no space is never hit.
+hit_test :: proc(s: ^Store, x, y: f32) -> (hit: Hit, ok: bool) {
+	for e in s.order {
+		if !e.painted {
+			continue
+		}
+		for i := len(e.base.view.nodes) - 1; i >= 0; i -= 1 {
+			rect := e.base_layout.nodes[i].rect
+			rect.y += e.y
+			if rect.w > 0 && rect.h > 0 && x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h {
+				return hit_of(e, i), true
+			}
+		}
+	}
+	return
+}
+
+@(private)
+hit_of :: proc(e: ^Entry, i: int) -> Hit {
+	node := e.base.view.nodes[i]
+	hit := Hit {
+		widget = e.id,
+		key    = node.key,
+		kind   = node.kind,
+		rect   = e.base_layout.nodes[i].rect,
+	}
+	hit.rect.y += e.y
+	for prop in abi.node_props(e.base.view, node) {
+		#partial switch v in prop.value {
+		case u32:
+			if prop.id == .Handler {
+				hit.handler = v
+			}
+		case []byte:
+			if prop.id == .Payload {
+				hit.payload = v
+			}
+		}
+	}
+	return hit
+}

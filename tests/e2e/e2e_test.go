@@ -20,6 +20,8 @@ import (
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/wire"
+	"github.com/vicolby/daddy-menu/sdk/abi"
+	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/tests/wireclient"
 )
 
@@ -502,7 +504,9 @@ func startDriver(t *testing.T) (*exec.Cmd, *logs, *driver) {
 	}
 	closeWrite()
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	return cmd, l, &driver{t: t, stdin: stdin, replies: bufio.NewScanner(stdout)}
+	replies := bufio.NewScanner(stdout)
+	replies.Buffer(nil, int(^uint(0)>>1))
+	return cmd, l, &driver{t: t, stdin: stdin, replies: replies}
 }
 
 // do sends one command and returns its reply.
@@ -528,6 +532,24 @@ func (d *driver) do(command string) string {
 		d.t.Fatalf("no reply to %q", command)
 	}
 	return ""
+}
+
+// query sends a query and returns the lines of its answer, which "ok <n>" announces.
+func (d *driver) query(command string) []string {
+	d.t.Helper()
+	head := d.do(command)
+	var n int
+	if _, err := fmt.Sscanf(head, "ok %d", &n); err != nil {
+		d.t.Fatalf("query %q answered %q", command, head)
+	}
+	lines := make([]string, n)
+	for i := range lines {
+		if !d.replies.Scan() {
+			d.t.Fatalf("query %q ended after %d of %d lines: %v", command, i, n, d.replies.Err())
+		}
+		lines[i] = d.replies.Text()
+	}
+	return lines
 }
 
 func TestTheBundleTellsTheCoreEachTimeThePopoverOpensAndCloses(t *testing.T) {
@@ -589,6 +611,46 @@ func TestTheTestDriverEndsTheShellAndTheCoreWhenStdinCloses(t *testing.T) {
 	}
 	if !containsLine(l.seen, `core: shell gone, exiting`) {
 		t.Fatalf("core did not exit, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+}
+
+func TestTheTestDriverRetainsLargeTrees(t *testing.T) {
+	_, l, d := startDriver(t)
+	l.waitFor(`shell: connected to core`)
+	tree, err := view.Finish(view.Text(strings.Repeat("x", 40*1024)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := fmt.Sprintf("%x", tree)
+	if reply := d.do("put-tree large " + encoded); reply != "ok stored" {
+		t.Fatalf("put-tree answered %q", reply)
+	}
+	if got := d.query("tree-bytes large"); len(got) != 1 || got[0] != encoded {
+		t.Fatal("large tree did not round-trip")
+	}
+	if reply := d.do("put-tree large " + encoded); reply != "ok unchanged" {
+		t.Fatalf("repeated put-tree answered %q", reply)
+	}
+}
+
+func TestTheTestDriverReportsInputErrors(t *testing.T) {
+	input, err := os.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(binaries(t), "shell"), "--test-driver")
+	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
+	cmd.Stdin = input
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("shell exit: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "shell: test driver input:") {
+		t.Fatalf("input error was not reported:\n%s", out)
 	}
 }
 
@@ -659,4 +721,63 @@ func containsLine(lines []string, pattern string) bool {
 		}
 	}
 	return false
+}
+
+func TestTheTestDriverKeepsTreesWhileClosedAndDrawsThemOnOpen(t *testing.T) {
+	_, l, d := startDriver(t)
+	l.waitFor(`shell: connected to core`)
+
+	build := func(text string) []byte {
+		tree, err := view.Finish(view.Card("Build", view.Text(text), view.Progress(0.5), view.Status(abi.StateOK, "ok")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tree
+	}
+	tree := build("passing")
+	if reply := d.do(fmt.Sprintf("put-tree ci %x", tree)); reply != "ok stored" {
+		t.Fatalf("put-tree answered %q", reply)
+	}
+	if reply := d.do(fmt.Sprintf("put-tree ci %x", tree)); reply != "ok unchanged" {
+		t.Fatalf("the same tree again answered %q", reply)
+	}
+	summary := d.query("tree-summary")
+	if len(summary) != 1 || !strings.Contains(summary[0], "widget=ci") || !strings.Contains(summary[0], "painted=false") {
+		t.Fatalf("summary %q", summary)
+	}
+	if got := d.query("tree-bytes ci"); len(got) != 1 || got[0] != fmt.Sprintf("%x", tree) {
+		t.Fatalf("the retained tree is not the one that was put: %q", got)
+	}
+	if list := d.query("draw-list"); len(list) != 0 {
+		t.Fatalf("a closed popover drew %q", list)
+	}
+	counters := strings.Join(d.query("counters"), "\n") + "\n"
+	for _, want := range []string{"puts 2\n", "unchanged 1\n", "full_layouts 0\n", "painted_frames 0\n"} {
+		if !strings.Contains(counters, want) {
+			t.Fatalf("counters while closed lack %q:\n%s", want, counters)
+		}
+	}
+
+	if reply := d.do("open-popover"); reply != "ok" {
+		t.Fatalf("open-popover answered %q", reply)
+	}
+	list := strings.Join(d.query("draw-list"), "\n")
+	for _, want := range []string{"damage ", "quad ", `"passing"`} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("draw list after open lacks %q:\n%s", want, list)
+		}
+	}
+	counters = strings.Join(d.query("counters"), "\n") + "\n"
+	if !strings.Contains(counters, "full_layouts 1\n") || !strings.Contains(counters, "painted_frames 1\n") {
+		t.Fatalf("counters after open:\n%s", counters)
+	}
+
+	if reply := d.do("close-popover"); reply != "ok" {
+		t.Fatalf("close-popover answered %q", reply)
+	}
+	d.do(fmt.Sprintf("put-tree ci %x", build("failing")))
+	counters = strings.Join(d.query("counters"), "\n") + "\n"
+	if !strings.Contains(counters, "painted_frames 1\n") {
+		t.Fatalf("a closed popover painted:\n%s", counters)
+	}
 }

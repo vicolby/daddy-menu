@@ -120,7 +120,7 @@ make_painter :: proc(t: ^testing.T, scale: f32) -> (p: metal.Painter, ok: bool) 
 }
 
 // scene is a fixed draw list that uses every quad feature: rounded corners, borders, clips, translucent overlap, and
-// rects off the pixel grid. It lists a glyph run too, which the painter must skip.
+// rects off the pixel grid. It lists a glyph run too, which a painter with no text engine skips.
 scene :: proc(list: ^draw.Draw_List) {
 	append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
 	append(&list.ops,

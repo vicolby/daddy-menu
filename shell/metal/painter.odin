@@ -1,9 +1,9 @@
 #+build darwin
 // Package metal is the Metal adapter of the draw-list seam: a draw.Painter that draws quads, with rounded corners,
-// borders, and clip rectangles, at the window's backing scale. Callers hand it draw lists and never see Metal.
+// borders, and clip rectangles, and glyph runs, at the window's backing scale. Callers hand it draw lists and never see Metal.
 //
 // The painter keeps a canvas texture of the whole window, so a frame encodes only its damage: one scissored pass per
-// damage rect, which clears the rect and redraws the quads that touch it. A painter attached to a layer then presents
+// damage rect, which clears the rect and redraws the quads and glyphs that touch it. A painter attached to a layer then presents
 // the canvas from a display link that runs only while a frame waits, and draws nothing while the
 // window is hidden.
 //

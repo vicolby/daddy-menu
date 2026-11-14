@@ -16,9 +16,9 @@ REFERENCE_DIR :: #directory + "testdata/"
 TOLERANCE :: 2
 
 // TEXT_TOLERANCE is how far, per premultiplied channel, a text pixel may differ from its reference.
-// TEXT_OUTLIERS is how many pixels may exceed it. Core Text's fringe on macos-26 is a handful of texels, and the
-// worst channel delta is not stable across runners: 61 on one, then 96 on a single pixel. Four is below the smallest
-// mark in these references, which differs from its card on at least five pixels by more than TEXT_TOLERANCE.
+// TEXT_OUTLIERS is how many pixels may exceed it. On macos-26, Core Text shades a few antialiased fringe texels
+// differently from these references: 2 to 14 pixels, with a worst channel delta of 58 to 96. Four is below the
+// smallest mark, which differs from its card on at least five pixels by more than TEXT_TOLERANCE.
 TEXT_TOLERANCE :: 64
 TEXT_OUTLIERS :: 4
 

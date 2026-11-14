@@ -130,8 +130,14 @@ func (s *session) Keep() error {
 	if pathspec == "" {
 		pathspec = "."
 	}
-	if _, err := git(s.root, "add", "-A", "--", pathspec); err != nil {
-		return fmt.Errorf("keep: stage changes: %w", err)
+	stageable, err := git(s.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", pathspec)
+	if err != nil {
+		return fmt.Errorf("keep: list workspace files: %w", err)
+	}
+	if len(stageable) > 0 {
+		if _, err := git(s.root, "add", "-A", "--", pathspec); err != nil {
+			return fmt.Errorf("keep: stage changes: %w", err)
+		}
 	}
 	if _, err := git(s.root, "diff", "--cached", "--quiet", "--", pathspec); err == nil {
 		s.completed = true
@@ -327,9 +333,24 @@ func (s *session) differsFromHead(repoPath string) (bool, error) {
 		var target string
 		target, err = os.Readlink(full)
 		contents = []byte(target)
+	case fields[0] == "120000" && info.Mode().IsRegular():
+		symlinks, configErr := s.boolConfig("core.symlinks")
+		if configErr != nil {
+			return false, configErr
+		}
+		if symlinks {
+			return true, nil
+		}
+		contents, err = os.ReadFile(full)
 	case (fields[0] == "100644" || fields[0] == "100755") && info.Mode().IsRegular():
 		if (fields[0] == "100755") != (info.Mode()&0o111 != 0) {
-			return true, nil
+			fileMode, configErr := s.boolConfig("core.fileMode")
+			if configErr != nil {
+				return false, configErr
+			}
+			if fileMode {
+				return true, nil
+			}
 		}
 		contents, err = os.ReadFile(full)
 	default:
@@ -338,11 +359,24 @@ func (s *session) differsFromHead(repoPath string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read workspace contents: %w", err)
 	}
-	before, err := git(s.root, "cat-file", "blob", fields[2])
+	var before []byte
+	if fields[0] == "120000" {
+		before, err = git(s.root, "cat-file", "blob", fields[2])
+	} else {
+		before, err = git(s.root, "cat-file", "--filters", "--path="+repoPath, fields[2])
+	}
 	if err != nil {
 		return false, fmt.Errorf("read HEAD contents: %w", err)
 	}
 	return !bytes.Equal(before, contents), nil
+}
+
+func (s *session) boolConfig(name string) (bool, error) {
+	out, err := git(s.root, "config", "--type=bool", "--default=true", "--get", name)
+	if err != nil {
+		return false, fmt.Errorf("read git config %s: %w", name, err)
+	}
+	return strings.TrimSpace(string(out)) == "true", nil
 }
 
 // inHead reports whether repoPath exists in the recorded HEAD, and whether it is a directory there.

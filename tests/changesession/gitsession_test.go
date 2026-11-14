@@ -213,7 +213,7 @@ func TestGitChangesIgnoreRestoredIndexEdits(t *testing.T) {
 }
 
 func TestGitKeepUsesRecordedRepository(t *testing.T) {
-	for _, edit := range []string{"nested repository", "removed workspace"} {
+	for _, edit := range []string{"nested repository", "removed workspace", "staged workspace removal"} {
 		t.Run(edit, func(t *testing.T) {
 			root, ws := gitFixture(t, "work [x]")
 			base := runGit(t, root, "rev-parse", "HEAD")
@@ -225,6 +225,8 @@ func TestGitKeepUsesRecordedRepository(t *testing.T) {
 				runGit(t, ws, "add", "-A")
 				runGit(t, ws, "commit", "-q", "-m", "nested initial")
 				write(t, ws, "notes.txt", "kept edit\n", 0o644)
+			} else if edit == "staged workspace removal" {
+				runGit(t, root, "rm", "-r", "--", "work [x]")
 			} else {
 				removeAll(t, root, "work [x]")
 			}
@@ -244,6 +246,90 @@ func TestGitKeepUsesRecordedRepository(t *testing.T) {
 				t.Fatalf("outside index changed: %s", got)
 			}
 		})
+	}
+}
+
+func TestGitKeepCommitsStagedRootDeletion(t *testing.T) {
+	root, ws := gitFixture(t, "")
+	base := runGit(t, root, "rev-parse", "HEAD")
+	s := beginGit(t, ws)
+	runGit(t, root, "rm", "-r", "--", ".")
+	if err := s.Keep(); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, root, "rev-parse", "HEAD^"); got != base {
+		t.Fatalf("HEAD^ %s, want %s", got, base)
+	}
+	if got := runGit(t, root, "ls-tree", "HEAD"); got != "" {
+		t.Fatalf("committed files remain: %s", got)
+	}
+	if got := runGit(t, root, "status", "--porcelain"); got != "" {
+		t.Fatalf("uncommitted changes remain: %s", got)
+	}
+}
+
+func TestGitChangesUseCheckoutRepresentation(t *testing.T) {
+	for _, sub := range []string{"", "ws"} {
+		for _, path := range []string{"notes.txt", "weather/view/main.go"} {
+			for _, representation := range []string{"crlf", "ident", "emulated symlink", "ignored executable bit"} {
+				t.Run(sub+"/"+path+"/"+representation, func(t *testing.T) {
+					root, ws := gitFixture(t, sub)
+					var stored, checkout string
+					switch representation {
+					case "crlf":
+						write(t, ws, ".gitattributes", "* text eol=crlf\n", 0o644)
+						stored, checkout = "original\n", "original\r\n"
+					case "ident":
+						write(t, ws, ".gitattributes", "* ident\n", 0o644)
+						stored = "$Id$\n"
+					case "emulated symlink":
+						removeAll(t, ws, path)
+						symlink(t, ws, path, "original-target")
+					case "ignored executable bit":
+						runGit(t, root, "config", "core.fileMode", "false")
+						stored, checkout = "original\n", "original\n"
+					}
+					if representation != "emulated symlink" {
+						write(t, ws, path, stored, 0o644)
+					}
+					runGit(t, root, "add", "-A")
+					runGit(t, root, "commit", "-q", "-m", "checkout representation")
+					if representation == "ident" {
+						oid := runGit(t, ws, "rev-parse", "HEAD:./"+path)
+						checkout = "$Id: " + oid + " $\n"
+					}
+					if representation == "emulated symlink" {
+						runGit(t, root, "config", "core.symlinks", "false")
+						checkout = "original-target"
+					}
+					removeAll(t, ws, path)
+					runGit(t, ws, "checkout", "--", path)
+					if got, err := os.ReadFile(filepath.Join(ws, path)); err != nil || string(got) != checkout {
+						t.Fatalf("checkout %q, want %q: %v", got, checkout, err)
+					}
+					s := beginGit(t, ws)
+					snapshot := begin(t, ws)
+					write(t, ws, path, "staged\n", 0o644)
+					runGit(t, ws, "add", "--", path)
+					write(t, ws, path, checkout, 0o644)
+					if representation == "ignored executable bit" {
+						chmod(t, ws, path, 0o755)
+					}
+					if got := changes(t, s); len(got) != 0 {
+						t.Fatalf("restored checkout changes %v", got)
+					}
+					if representation != "ignored executable bit" {
+						if got := changes(t, snapshot); len(got) != 0 {
+							t.Fatalf("snapshot changes %v", got)
+						}
+					}
+					write(t, ws, path, "real edit\n", 0o644)
+					if got, want := changes(t, s), changes(t, snapshot); !slices.Equal(got, want) {
+						t.Fatalf("git changes %v, snapshot changes %v", got, want)
+					}
+				})
+			}
+		}
 	}
 }
 

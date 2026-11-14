@@ -1,46 +1,298 @@
 // Package testdriver is a development and test entrypoint, compiled only into dev builds.
 // It drives the popover in place of the platform layer, through the same show, hide, and visibility inputs, so it needs no window server.
-// Commands arrive one per line on stdin and each is answered on stdout with "ok" or "error: <why>".
+// It paints with the recording painter, so a test reads what would have been drawn instead of looking at pixels.
+//
+// Commands arrive one per line on stdin and each is answered on stdout.
+// A command is answered "ok", or "error: <why>". A query is answered "ok <n>" followed by n lines.
+//
+//	open-popover, close-popover   open or close the popover, as a tray click would
+//	put-tree <widget> <hex>       hand the retained store a widget's view tree, in place of the wire
+//	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center
+//	type <text>                   type text into the popover
+//	tree-summary [widget]         one line per widget: nodes, root hash, size, and whether it is pending or painted
+//	tree-bytes <widget>           the retained tree as hex
+//	draw-list                     the last draw list the recording painter was given
+//	counters                      the store's counters and the painter's, one "name value" line each
+//	events                        the clicks and typed text that were accepted, in order
 package testdriver
 
 import "core:bufio"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
+import "../draw"
+import "../layout"
 import "../popover"
+import "../retained"
+
+// Driver is the test driver's state: the popover it drives, the retained store it feeds, and the painter that records.
+Driver :: struct {
+	popover:      ^popover.Popover,
+	store:        retained.Store,
+	recording:    draw.Recording_Painter,
+	measurer:     layout.Fixed_Measurer,
+	events:       [dynamic]string,
+	// frame_wanted is the popover asking its window for a frame, which the driver paints once the command is done.
+	frame_wanted: bool,
+}
+
+// init makes a driver of p. Text is measured at a fixed advance, so layouts are exact on every machine.
+init :: proc(d: ^Driver, p: ^popover.Popover) {
+	d^ = Driver {
+		popover  = p,
+		measurer = {advance = 7, metrics = {ascent = 10, descent = 3}},
+	}
+	retained.init(&d.store, layout.fixed_measurer(&d.measurer), 0)
+}
+
+destroy :: proc(d: ^Driver) {
+	retained.destroy(&d.store)
+	draw.destroy_recording(&d.recording)
+	for event in d.events {
+		delete(event)
+	}
+	delete(d.events)
+}
 
 // window is a popover window that has no pixels and does at once what it is asked.
-window :: proc(p: ^popover.Popover) -> popover.Window {
+window :: proc(d: ^Driver) -> popover.Window {
 	return {
-		data = p,
+		data = d,
 		show = proc(data: rawptr) {
-			popover.visibility_changed((^popover.Popover)(data), true)
+			d := (^Driver)(data)
+			width, _, _ := d.popover.window.size(d)
+			retained.set_width(&d.store, f32(width))
+			retained.set_visible(&d.store, true)
+			popover.visibility_changed(d.popover, true)
 		},
 		hide = proc(data: rawptr) {
-			popover.visibility_changed((^popover.Popover)(data), false)
+			d := (^Driver)(data)
+			retained.set_visible(&d.store, false)
+			popover.visibility_changed(d.popover, false)
 		},
 		size = proc(_: rawptr) -> (width, height, scale: f64) {
 			return 360, 480, 1
 		},
-		request_frame = proc(_: rawptr) {},
+		request_frame = proc(data: rawptr) {
+			(^Driver)(data).frame_wanted = true
+		},
 	}
 }
 
 // run answers commands until stdin closes.
-run :: proc(p: ^popover.Popover) {
+run :: proc(d: ^Driver) {
 	scanner: bufio.Scanner
 	bufio.scanner_init(&scanner, os.to_stream(os.stdin))
 	defer bufio.scanner_destroy(&scanner)
 	for bufio.scanner_scan(&scanner) {
-		switch command := strings.trim_space(bufio.scanner_text(&scanner)); command {
-		case "open-popover":
-			popover.open(p)
-			fmt.println("ok")
-		case "close-popover":
-			popover.close(p)
-			fmt.println("ok")
-		case:
-			fmt.printfln("error: unknown command %q", command)
+		reply := execute(d, strings.trim_space(bufio.scanner_text(&scanner)), context.temp_allocator)
+		paint_wanted(d)
+		print(reply)
+		free_all(context.temp_allocator)
+	}
+}
+
+// paint_wanted paints the frame the popover or a command asked for, if one is pending.
+paint_wanted :: proc(d: ^Driver) {
+	if d.frame_wanted {
+		d.frame_wanted = false
+		_ = retained.paint(&d.store, draw.recording_painter(&d.recording))
+	}
+}
+
+// Reply is the answer to one command: a head line, then body lines for a query.
+Reply :: struct {
+	head: string,
+	body: []string,
+	err:  string,
+}
+
+print :: proc(reply: Reply) {
+	if reply.err != "" {
+		fmt.printfln("error: %s", reply.err)
+		return
+	}
+	fmt.println(reply.head)
+	for line in reply.body {
+		fmt.println(line)
+	}
+}
+
+// execute runs one command. It never leaves a frame unpainted: a command that wants one sets frame_wanted.
+execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
+	name, rest := split_word(command)
+	switch name {
+	case "open-popover":
+		popover.open(d.popover)
+		return {head = "ok"}
+	case "close-popover":
+		popover.close(d.popover)
+		return {head = "ok"}
+	case "put-tree":
+		return put_tree(d, rest)
+	case "click":
+		return click(d, rest, allocator)
+	case "type":
+		return type_text(d, rest, allocator)
+	case "tree-summary":
+		return tree_summary(d, rest, allocator)
+	case "tree-bytes":
+		return tree_bytes(d, rest, allocator)
+	case "draw-list":
+		return draw_list(d, allocator)
+	case "counters":
+		return counters(d, allocator)
+	case "events":
+		return {head = fmt.aprintf("ok %d", len(d.events), allocator = allocator), body = d.events[:]}
+	}
+	return {err = fmt.aprintf("unknown command %q", command, allocator = allocator)}
+}
+
+// split_word cuts s at its first run of spaces.
+split_word :: proc(text: string) -> (word, rest: string) {
+	s := strings.trim_left_space(text)
+	end := strings.index_any(s, " \t")
+	if end < 0 {
+		return s, ""
+	}
+	return s[:end], strings.trim_left_space(s[end:])
+}
+
+put_tree :: proc(d: ^Driver, args: string) -> Reply {
+	widget, digits := split_word(args)
+	if widget == "" || digits == "" {
+		return {err = "usage: put-tree <widget> <hex>"}
+	}
+	data, ok := hex.decode(transmute([]byte)digits, context.temp_allocator)
+	if !ok {
+		return {err = "tree is not hex"}
+	}
+	result, err := retained.put(&d.store, widget, data)
+	switch result {
+	case .Stored:
+		if popover.is_visible(d.popover) {
+			d.frame_wanted = true
+		}
+		return {head = "ok stored"}
+	case .Unchanged:
+		return {head = "ok unchanged"}
+	case .Rejected:
+		return {err = fmt.aprintf("tree rejected: %v", err.kind, allocator = context.temp_allocator)}
+	}
+	return {}
+}
+
+click :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
+	widget, rest := split_word(args)
+	key, key_ok := strconv.parse_u64(strings.trim_space(rest))
+	if widget == "" || !key_ok {
+		return {err = "usage: click <widget> <key>"}
+	}
+	if !popover.is_visible(d.popover) {
+		return {err = "the popover is not visible"}
+	}
+	node, found := retained.find(&d.store, widget, key)
+	if !found {
+		return {err = fmt.aprintf("no painted node with key %d in widget %q", key, widget, allocator = allocator)}
+	}
+	if node.rect.w <= 0 || node.rect.h <= 0 {
+		return {err = fmt.aprintf("node %d of widget %q takes no space", key, widget, allocator = allocator)}
+	}
+	top, hit := retained.hit_test(&d.store, node.rect.x + node.rect.w / 2, node.rect.y + node.rect.h / 2)
+	if !hit || top.widget != widget || top.key != key {
+		return {err = fmt.aprintf("node %d of widget %q is covered by node %d of widget %q", key, widget, top.key, top.widget, allocator = allocator)}
+	}
+	handler, takes_input := node.handler.?
+	if !takes_input {
+		return {err = fmt.aprintf("node %d of widget %q does not take input", key, widget, allocator = allocator)}
+	}
+	payload := hex.encode(node.payload, context.temp_allocator)
+	append(&d.events, fmt.aprintf("click widget=%s key=%d handler=%d payload=%s", widget, key, handler, string(payload)))
+	return {head = "ok"}
+}
+
+type_text :: proc(d: ^Driver, text: string, allocator := context.allocator) -> Reply {
+	if text == "" {
+		return {err = "usage: type <text>"}
+	}
+	if !popover.is_visible(d.popover) {
+		return {err = "the popover is not visible"}
+	}
+	append(&d.events, fmt.aprintf("type text=%q", text))
+	return {head = "ok"}
+}
+
+tree_summary :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
+	ids := retained.widgets(&d.store, allocator)
+	if widget, _ := split_word(args); widget != "" {
+		if _, found := retained.summary(&d.store, widget); !found {
+			return {err = fmt.aprintf("no tree for widget %q", widget, allocator = allocator)}
+		}
+		ids = {widget}
+	}
+	lines := make([]string, len(ids), allocator)
+	for id, i in ids {
+		sum, _ := retained.summary(&d.store, id)
+		lines[i] = fmt.aprintf(
+			"widget=%s nodes=%d root_hash=%016x bytes=%d pending=%t painted=%t",
+			id,
+			sum.nodes,
+			sum.root_hash,
+			sum.bytes,
+			sum.pending,
+			sum.painted,
+			allocator = allocator,
+		)
+	}
+	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines}
+}
+
+tree_bytes :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
+	widget, _ := split_word(args)
+	data, found := retained.get(&d.store, widget)
+	if !found {
+		return {err = fmt.aprintf("no tree for widget %q", widget, allocator = allocator)}
+	}
+	body := make([]string, 1, allocator)
+	body[0] = string(hex.encode(data, allocator))
+	return {head = "ok 1", body = body}
+}
+
+draw_list :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
+	list := d.recording.last.list
+	lines := make([dynamic]string, allocator)
+	for r in list.damage {
+		append(&lines, fmt.aprintf("damage %v %v %v %v", r.x, r.y, r.w, r.h, allocator = allocator))
+	}
+	for op in list.ops {
+		switch o in op {
+		case draw.Quad:
+			append(&lines, fmt.aprintf("quad %v %v %v %v %v", o.rect.x, o.rect.y, o.rect.w, o.rect.h, o.fill, allocator = allocator))
+		case draw.Glyph_Run:
+			append(&lines, fmt.aprintf("glyphs %v %v %v %v ellipsis=%t %q", o.x, o.baseline, o.width, o.style, o.ellipsis, o.text, allocator = allocator))
+		case draw.Path:
+			append(&lines, fmt.aprintf("path points=%d closed=%t %v", len(o.points), o.closed, o.fill, allocator = allocator))
+		case draw.Image:
+			append(&lines, fmt.aprintf("image %v %v %v %v id=%d", o.rect.x, o.rect.y, o.rect.w, o.rect.h, o.id, allocator = allocator))
 		}
 	}
+	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines[:]}
+}
+
+counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
+	c := d.store.counters
+	lines := make([]string, 10, allocator)
+	lines[0] = fmt.aprintf("puts %d", c.puts, allocator = allocator)
+	lines[1] = fmt.aprintf("unchanged %d", c.unchanged, allocator = allocator)
+	lines[2] = fmt.aprintf("rejected %d", c.rejected, allocator = allocator)
+	lines[3] = fmt.aprintf("full_layouts %d", c.full_layouts, allocator = allocator)
+	lines[4] = fmt.aprintf("subtree_layouts %d", c.subtree_layouts, allocator = allocator)
+	lines[5] = fmt.aprintf("nodes_laid_out %d", c.nodes_laid_out, allocator = allocator)
+	lines[6] = fmt.aprintf("frames %d", c.frames, allocator = allocator)
+	lines[7] = fmt.aprintf("ops %d", c.ops, allocator = allocator)
+	lines[8] = fmt.aprintf("painted_frames %d", d.recording.frames, allocator = allocator)
+	lines[9] = fmt.aprintf("painted_ops %d", d.recording.ops, allocator = allocator)
+	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines}
 }

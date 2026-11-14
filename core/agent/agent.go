@@ -69,7 +69,7 @@ type End struct {
 	Reason StopReason
 	// SessionID names the agent session to resume on the next turn. It is empty when the agent has none.
 	SessionID string
-	// Error is sanitized text for a refusal or failure. It is empty after StopCompleted.
+	// Error is refusal or failure detail for the turn runner to sanitize before display.
 	Error string
 }
 

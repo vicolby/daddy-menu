@@ -29,7 +29,7 @@ Extensions never reach the filesystem, network, or a process except through host
  │                                                    │ SQLite, git   │ │
  │                                                    └──────┬────────┘ │
  └───────────────────────────────────────────────────────────┼──────────┘
-                                    stdio ACP, only during a turn │
+                                    stdio via adapter, per turn   │
                                                   ┌──────────────▼──┐
                                                   │ agent CLI       │
                                                   │ claude/codex/...│
@@ -46,10 +46,12 @@ Extensions never reach the filesystem, network, or a process except through host
 - **Shell survives core restarts.**
   The shell keeps the last view tree per widget, so a core restart shows the last real render plus an explicit "core restarting" state, never a blank popover.
 - **Agent CLI only during a turn.**
-  The core starts the agent subprocess when a turn is accepted and lets it exit when the turn ends; the conversation resumes from the core's session store.
+  With a CLI adapter, the core starts the agent subprocess when a turn is accepted and reaps it before reporting the result.
+  The runner retains the returned agent session ID in memory for later turns; durable conversation storage remains planned.
   Built-in agent adapters are Go packages in the core, so no Node runtime ships with the app.
   ACP is the shape of the core's agent seam, `core/agent`: a prompt in, a stream of updates out, then one end with a stop reason.
   Each built-in adapter translates its CLI's own protocol to that seam, so a native ACP adapter can be added without changing the turn runner.
+  The current [core entry point](core/cmd/core/main.go) uses `agent.Missing`, which reports that no embedded agent is installed; the [fake adapter](core/agent/fake/fake.go) runs the scripted helper in wire-level tests.
 - **All extensions in one core.**
   Every extension module runs as its own wazero module instance inside the core, not as its own process.
   Wasm already gives each instance separate linear memory and a separate import list, so per-process isolation would multiply memory for no extra boundary.
@@ -147,7 +149,8 @@ The rendering decision that matters most: **extension code produces a view tree,
   A `background` tick writes to the shared store and posts an update, which the core delivers through `on_message` to the views whose data that tick changed, each followed by a `render`, even while the popover is closed, so the retained frame stays the last real render.
   With the popover closed nothing paints and nothing polls: the tick and that re-render are the only work, and while no window is visible the shell only stores the new trees; it diffs, lays out, and paints them when a window next becomes visible.
 - **Agent turn.**
-  Composer text goes to the core; the core rejects an overlapping turn, opens a change session, runs the agent, rebuilds changed modules as files land (each swapped or new widget receives `shown` and fetches its data), and on turn end derives Keep/Undo from the actual diff and sends it to the shell.
+  Composer text goes to the core; the [turn runner](core/turn/turn.go) rejects an overlapping submit or one awaiting Keep/Undo before opening another change session.
+  It runs the agent while changed modules rebuild as files land (each swapped or new widget receives `shown` and fetches its data), then derives the reported changes and available actions from the change session, using the [wire schema](core/wire/schema.go) for status, result, and Keep/Undo messages.
 
 ## Budgets
 

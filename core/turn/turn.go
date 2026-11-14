@@ -1,6 +1,6 @@
 // Package turn is the turn runner: submit text, receive status and one result, keep, undo.
 // It hides the one-turn lock, the change session lifecycle, the agent lifecycle, refusal as failure, and result derivation.
-// Every outcome is derived from the change session's diff on disk, never from what the agent said.
+// Reported changes come from the change session's diff on disk, never from agent prose.
 package turn
 
 import (

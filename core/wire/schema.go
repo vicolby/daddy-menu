@@ -77,12 +77,12 @@ const (
 
 // Turn outcomes a TurnResult reports.
 const (
-	// OutcomeChanged is a turn that changed the workspace on disk.
+	// OutcomeChanged is a successful turn that changed the workspace on disk.
 	OutcomeChanged uint8 = 1
-	// OutcomeChangedNothing is a turn that left the workspace as it found it.
+	// OutcomeChangedNothing is a successful turn that left the workspace as it found it.
 	OutcomeChangedNothing uint8 = 2
-	// OutcomeFailed is a turn whose agent failed or refused, with sanitized text as detail.
-	// Any partial changes stay listed and available for Keep or Undo.
+	// OutcomeFailed is a turn whose agent failed or refused, or whose diff could not be read, with sanitized detail.
+	// Partial changes stay listed when the diff is available; see TurnResult for action availability.
 	OutcomeFailed uint8 = 3
 )
 

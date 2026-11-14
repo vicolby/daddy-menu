@@ -5,7 +5,7 @@ ODIN_PKGS := $(sort $(patsubst %/,%,$(dir $(shell find shell tests -name '*.odin
 ODIN_VET := -vet -strict-style
 GENERATED := wire/codec.odin abi/codec.odin
 
-# The pinned toolchain (toolchain/pins.txt) is put first on PATH. Every target except setup runs the version check first.
+# The pinned toolchain (toolchain/pins.txt) is put first on PATH. Every target except setup runs the toolchain check first.
 TOOLCHAIN := toolchain/toolchain.sh
 export PATH := $(shell $(TOOLCHAIN) bin):$(PATH)
 

@@ -1,4 +1,4 @@
-# The pinned build toolchain, read by toolchain/toolchain.sh, which CI, `make setup`, and the Makefile version check all use.
+# The pinned build toolchain, read by toolchain/toolchain.sh, which CI, `make setup`, and the Makefile toolchain check all use.
 # Columns: name, version, the text the tool's version command must print, sha256 of the archive, archive url.
 # Every archive is the macOS arm64 release; the archive's top directory is stripped on install.
 #

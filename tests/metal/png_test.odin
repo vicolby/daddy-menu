@@ -15,10 +15,13 @@ REFERENCE_DIR :: #directory + "testdata/"
 // premultiplied to straight round trip and in a GPU's blending, not for a shape that moved.
 TOLERANCE :: 2
 
+// TEXT_TOLERANCE is the same for text, whose antialiasing Core Text may shade a little differently between macOS releases.
+TEXT_TOLERANCE :: 24
+
 // compare_reference checks canvas pixels (premultiplied BGRA) against the reference image name. With
 // DM_UPDATE_REFERENCES set it writes the image instead, so a visual change is reviewed as a diff of the PNG.
 // DM_METAL_EVIDENCE_DIR also saves actual rendered PNGs there without changing the references.
-compare_reference :: proc(t: ^testing.T, name: string, pixels: []byte, width, height: int) {
+compare_reference :: proc(t: ^testing.T, name: string, pixels: []byte, width, height: int, tolerance := TOLERANCE) {
 	path := fmt.tprintf("%s%s", REFERENCE_DIR, name)
 	if dir, found := os.lookup_env_alloc("DM_METAL_EVIDENCE_DIR", context.temp_allocator); found && dir != "" {
 		encoded := encode_png(pixels, width, height)
@@ -58,13 +61,13 @@ compare_reference :: proc(t: ^testing.T, name: string, pixels: []byte, width, he
 		for c in 0 ..< 4 {
 			diff := abs(int(pixels[i * 4 + c]) - want[c])
 			worst = max(worst, diff)
-			if diff > TOLERANCE {
+			if diff > tolerance {
 				bad += 1
 				break
 			}
 		}
 	}
-	testing.expectf(t, bad == 0, "%s: %d pixels differ from the reference by more than %d (worst %d)", name, bad, TOLERANCE, worst)
+	testing.expectf(t, bad == 0, "%s: %d pixels differ from the reference by more than %d (worst %d)", name, bad, tolerance, worst)
 }
 
 // encode_png writes canvas pixels as a straight RGBA PNG, using stored (uncompressed) deflate blocks.

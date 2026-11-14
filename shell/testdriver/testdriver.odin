@@ -1,6 +1,8 @@
 // Package testdriver is a development and test entrypoint, compiled only into dev builds.
 // It drives the popover in place of the platform layer, through the same show, hide, and visibility inputs, so it needs no window server.
 // It paints with the recording painter, so a test reads what would have been drawn instead of looking at pixels.
+// Every painted glyph run also goes through the glyph atlas, which lives as long as the driver and so survives the
+// popover closing, so a test can count the glyphs rasterized across a close and reopen.
 //
 // Commands arrive one per line on stdin and each is answered on stdout.
 // A command is answered "ok", except put-tree returns "ok stored" or "ok unchanged".
@@ -14,7 +16,7 @@
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, and whether it is pending or painted
 //	tree-bytes <widget>           the retained tree as hex
 //	draw-list                     the last draw list the recording painter was given
-//	counters                      the store's counters and the painter's, one "name value" line each
+//	counters                      the store's, the painter's, and the glyph atlas's counters, one "name value" line each
 //	events                        the clicks and typed text that were accepted, in order
 package testdriver
 
@@ -24,13 +26,20 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "../atlas"
 import "../draw"
 import "../layout"
 import "../popover"
 import "../retained"
 
-// Driver is the test driver's state: the popover it drives, the retained store it feeds, and the painter that records.
+// SCALE is the backing scale of the driver's window.
+SCALE :: 1
+
+// Driver is the test driver's state: the popover it drives, the retained store it feeds, the painter that records,
+// and the text engine glyph runs are placed with. It must not move after init, which the engine's atlas relies on.
 Driver :: struct {
+	text:         atlas.Text,
+	text_ready:   bool,
 	popover:      ^popover.Popover,
 	store:        retained.Store,
 	recording:    draw.Recording_Painter,
@@ -47,9 +56,13 @@ init :: proc(d: ^Driver, p: ^popover.Popover) {
 		measurer = {advance = 7, metrics = {ascent = 10, descent = 3}},
 	}
 	retained.init(&d.store, layout.fixed_measurer(&d.measurer), 0)
+	d.text_ready = atlas.text_init(&d.text)
 }
 
 destroy :: proc(d: ^Driver) {
+	if d.text_ready {
+		atlas.text_destroy(&d.text)
+	}
 	retained.destroy(&d.store)
 	draw.destroy_recording(&d.recording)
 	for event in d.events {
@@ -75,7 +88,7 @@ window :: proc(d: ^Driver) -> popover.Window {
 			popover.visibility_changed(d.popover, false)
 		},
 		size = proc(_: rawptr) -> (width, height, scale: f64) {
-			return 360, 480, 1
+			return 360, 480, SCALE
 		},
 		request_frame = proc(data: rawptr) {
 			(^Driver)(data).frame_wanted = true
@@ -102,7 +115,29 @@ run :: proc(d: ^Driver) -> bufio.Scanner_Error {
 paint_wanted :: proc(d: ^Driver) {
 	if d.frame_wanted {
 		d.frame_wanted = false
-		_ = retained.paint(&d.store, draw.recording_painter(&d.recording))
+		_ = retained.paint(&d.store, painter(d))
+	}
+}
+
+// painter records each draw list and places its glyph runs in the atlas, as a window's painter would.
+painter :: proc(d: ^Driver) -> draw.Painter {
+	return draw.Painter {
+		data = d,
+		paint = proc(data: rawptr, list: draw.Draw_List) {
+			d := (^Driver)(data)
+			draw.record(&d.recording, list)
+			if !d.text_ready {
+				return
+			}
+			atlas.begin_frame(&d.text.atlas)
+			placed := make([dynamic]atlas.Placed, context.temp_allocator)
+			for op in list.ops {
+				if run, ok := op.(draw.Glyph_Run); ok {
+					clear(&placed)
+					atlas.place_run(&d.text.atlas, &d.text.shaper, run, SCALE, &placed)
+				}
+			}
+		},
 	}
 }
 
@@ -287,7 +322,7 @@ draw_list :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 
 counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	c := d.store.counters
-	lines := make([]string, 10, allocator)
+	lines := make([]string, 13, allocator)
 	lines[0] = fmt.aprintf("puts %d", c.puts, allocator = allocator)
 	lines[1] = fmt.aprintf("unchanged %d", c.unchanged, allocator = allocator)
 	lines[2] = fmt.aprintf("rejected %d", c.rejected, allocator = allocator)
@@ -298,5 +333,8 @@ counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	lines[7] = fmt.aprintf("ops %d", c.ops, allocator = allocator)
 	lines[8] = fmt.aprintf("painted_frames %d", d.recording.frames, allocator = allocator)
 	lines[9] = fmt.aprintf("painted_ops %d", d.recording.ops, allocator = allocator)
+	lines[10] = fmt.aprintf("glyphs_rasterized %d", d.text.atlas.counters.rasterized, allocator = allocator)
+	lines[11] = fmt.aprintf("glyph_hits %d", d.text.atlas.counters.hits, allocator = allocator)
+	lines[12] = fmt.aprintf("atlas_bytes %d", atlas.bytes(&d.text.atlas), allocator = allocator)
 	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines}
 }

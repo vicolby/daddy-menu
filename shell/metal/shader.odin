@@ -61,6 +61,44 @@ fragment float4 quad_fragment(Varying in [[stage_in]], constant Instance *instan
 	return color * outer;
 }
 
+struct Glyph {
+	float4 rect;
+	float4 uv;
+	float4 color;
+};
+
+struct Glyph_Varying {
+	float4 position [[position]];
+	float2 uv;
+	float4 color;
+};
+
+// A glyph is its atlas rect drawn on whole backing pixels, so nearest sampling reads each texel as it was rasterized.
+vertex Glyph_Varying glyph_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                  constant Glyph *glyphs [[buffer(0)]], constant float2 &viewport [[buffer(1)]]) {
+	Glyph g = glyphs[iid];
+	float2 corner = float2(vid & 1, vid >> 1);
+	float2 pixel = mix(g.rect.xy, g.rect.xy + g.rect.zw, corner);
+	Glyph_Varying out;
+	out.position = float4(pixel.x / viewport.x * 2.0 - 1.0, 1.0 - pixel.y / viewport.y * 2.0, 0.0, 1.0);
+	out.uv = mix(g.uv.xy, g.uv.zw, corner);
+	out.color = g.color;
+	return out;
+}
+
+constexpr sampler atlas_sampler(filter::nearest, address::clamp_to_edge);
+
+// A coverage page holds alpha, which the text color is scaled by.
+fragment float4 glyph_coverage_fragment(Glyph_Varying in [[stage_in]], texture2d<float> page [[texture(0)]]) {
+	float coverage = page.sample(atlas_sampler, in.uv).r;
+	return float4(in.color.rgb * in.color.a, in.color.a) * coverage;
+}
+
+// A color page holds premultiplied BGRA, drawn as it is.
+fragment float4 glyph_color_fragment(Glyph_Varying in [[stage_in]], texture2d<float> page [[texture(0)]]) {
+	return page.sample(atlas_sampler, in.uv);
+}
+
 fragment float4 clear_fragment() {
 	return float4(0.0);
 }

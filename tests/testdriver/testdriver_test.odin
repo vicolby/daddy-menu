@@ -1,6 +1,7 @@
 package testdriver_test
 
 import "core:encoding/hex"
+import "core:strconv"
 import "core:strings"
 import "core:testing"
 import "../../shell/popover"
@@ -137,9 +138,43 @@ counters_report_the_store_and_the_painter :: proc(t: ^testing.T) {
 	say(&r, "open-popover")
 	say(&r, strings.concatenate({"put-tree w ", column("hi")}, context.temp_allocator))
 	got := say(&r, "counters")
-	testing.expect_value(t, got.head, "ok 10")
+	testing.expect_value(t, got.head, "ok 13")
 	joined := strings.join(got.body, "\n", context.temp_allocator)
 	testing.expect(t, strings.contains(joined, "puts 1\n"))
 	testing.expect(t, strings.contains(joined, "full_layouts 1\n"))
 	testing.expect(t, strings.contains(joined, "painted_frames 1\n"))
+	testing.expect(t, strings.contains(joined, "glyphs_rasterized "))
+}
+
+@(test)
+reopening_the_popover_rasterizes_no_glyph_again :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	say(&r, strings.concatenate({"put-tree w ", column("hi there")}, context.temp_allocator))
+	say(&r, "open-popover")
+	first := counter(&r, "glyphs_rasterized")
+	testing.expect(t, first > 0, "the first open rasterized no glyph")
+	for _ in 0 ..< 3 {
+		say(&r, "close-popover")
+		say(&r, "open-popover")
+	}
+	testing.expect_value(t, counter(&r, "painted_frames"), 4)
+	testing.expect_value(t, counter(&r, "glyphs_rasterized"), first)
+	testing.expect(t, counter(&r, "glyph_hits") > 0)
+	testing.expect(t, counter(&r, "atlas_bytes") > 0)
+}
+
+// counter is the value of one line of the counters reply.
+counter :: proc(r: ^Rig, name: string) -> int {
+	got := say(r, "counters")
+	prefix := strings.concatenate({name, " "}, context.temp_allocator)
+	for line in got.body {
+		if strings.has_prefix(line, prefix) {
+			value, _ := strconv.parse_int(line[len(prefix):])
+			return value
+		}
+	}
+	return -1
 }

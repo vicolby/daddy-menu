@@ -38,3 +38,22 @@ fill_color :: proc(fill: draw.Fill) -> Color {
 	}
 	return {}
 }
+
+// Appearance is the system's light or dark mode, which only the text color follows.
+Appearance :: enum u8 {
+	Light,
+	Dark,
+}
+
+TEXT_LIGHT_COLOR :: Color{0, 0, 0, 0.88}
+TEXT_DARK_COLOR :: Color{1, 1, 1, 0.92}
+
+text_color :: proc(appearance: Appearance) -> Color {
+	switch appearance {
+	case .Light:
+		return TEXT_LIGHT_COLOR
+	case .Dark:
+		return TEXT_DARK_COLOR
+	}
+	return {}
+}

@@ -781,3 +781,52 @@ func TestTheTestDriverKeepsTreesWhileClosedAndDrawsThemOnOpen(t *testing.T) {
 		t.Fatalf("a closed popover painted:\n%s", counters)
 	}
 }
+
+func TestTheTestDriverRasterizesNoGlyphWhenThePopoverReopens(t *testing.T) {
+	_, l, d := startDriver(t)
+	l.waitFor(`shell: connected to core`)
+
+	tree, err := view.Finish(view.Card("Build", view.Text("passing"), view.Status(abi.StateOK, "ok")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := d.do(fmt.Sprintf("put-tree ci %x", tree)); reply != "ok stored" {
+		t.Fatalf("put-tree answered %q", reply)
+	}
+	counter := func(name string) int {
+		t.Helper()
+		for _, line := range d.query("counters") {
+			if rest, ok := strings.CutPrefix(line, name+" "); ok {
+				n, err := strconv.Atoi(rest)
+				if err != nil {
+					t.Fatalf("counter %q is %q", name, rest)
+				}
+				return n
+			}
+		}
+		t.Fatalf("no counter %q", name)
+		return 0
+	}
+
+	if got := counter("glyphs_rasterized"); got != 0 {
+		t.Fatalf("a closed popover rasterized %d glyphs", got)
+	}
+	d.do("open-popover")
+	first := counter("glyphs_rasterized")
+	if first == 0 {
+		t.Fatal("opening the popover rasterized no glyph")
+	}
+	for range 3 {
+		d.do("close-popover")
+		d.do("open-popover")
+	}
+	if got := counter("painted_frames"); got != 4 {
+		t.Fatalf("painted_frames %d, want 4: the reopens did not paint", got)
+	}
+	if got := counter("glyphs_rasterized"); got != first {
+		t.Fatalf("glyphs rasterized went from %d to %d across reopens", first, got)
+	}
+	if counter("glyph_hits") == 0 {
+		t.Fatal("the reopened popover did not draw from the atlas")
+	}
+}

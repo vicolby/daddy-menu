@@ -6,6 +6,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:thread"
 import CA "vendor:darwin/QuartzCore"
+import "atlas"
 import "metal"
 import "platform"
 import "popover"
@@ -15,6 +16,9 @@ import wire "wire"
 Core :: struct {
 	supervisor: supervisor.Supervisor,
 	popover:    popover.Popover,
+	// text outlives every painter: the atlas it holds is what lets the popover reopen without rasterizing a glyph.
+	text:       atlas.Text,
+	text_ready: bool,
 	painter:    metal.Painter,
 	socket:     string,
 	dir:        string,
@@ -78,7 +82,11 @@ main :: proc() {
 		ready = proc(data: rawptr) {
 			core := (^Core)(data)
 			width, height, scale := platform.window_size()
-			if !metal.init(&core.painter, f32(width), f32(height), f32(scale)) {
+			core.text_ready = atlas.text_init(&core.text)
+			if !core.text_ready {
+				fmt.eprintln("shell: no system font, the popover will paint no text")
+			}
+			if !metal.init(&core.painter, f32(width), f32(height), f32(scale), &core.text if core.text_ready else nil) {
 				fmt.eprintln("shell: no Metal device, the popover will not paint")
 				return
 			}

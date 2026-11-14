@@ -29,9 +29,9 @@ func TestCoreLaunchRendersAllWidgetsWithoutInputAndResendsOnRestart(t *testing.T
 		t.Fatal(err)
 	}
 	for id, source := range map[string]string{
-		"alpha":    strings.ReplaceAll(string(defaults.Files["starter/view/main.go"]), "Ask for a widget", "Alpha ready"),
-		"zulu":     strings.ReplaceAll(string(defaults.Files["starter/view/main.go"]), "Ask for a widget", "Zulu ready"),
-		"broken":   "package main\nfunc main() { undefinedName() }\n",
+		"alpha":  strings.ReplaceAll(string(defaults.Files["starter/view/main.go"]), "Ask for a widget", "Alpha ready"),
+		"zulu":   strings.ReplaceAll(string(defaults.Files["starter/view/main.go"]), "Ask for a widget", "Zulu ready"),
+		"broken": "package main\nfunc main() { undefinedName() }\n",
 		"initfail": fmt.Sprintf(`package main
 import "github.com/vicolby/daddy-menu/sdk/abi"
 var _ = abi.ABIMajor

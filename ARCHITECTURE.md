@@ -48,6 +48,8 @@ Extensions never reach the filesystem, network, or a process except through host
 - **Agent CLI only during a turn.**
   The core starts the agent subprocess when a turn is accepted and lets it exit when the turn ends; the conversation resumes from the core's session store.
   Built-in agent adapters are Go packages in the core, so no Node runtime ships with the app.
+  ACP is the shape of the core's agent seam, `core/agent`: a prompt in, a stream of updates out, then one end with a stop reason.
+  Each built-in adapter translates its CLI's own protocol to that seam, so a native ACP adapter can be added without changing the turn runner.
 - **All extensions in one core.**
   Every extension module runs as its own wazero module instance inside the core, not as its own process.
   Wasm already gives each instance separate linear memory and a separate import list, so per-process isolation would multiply memory for no extra boundary.

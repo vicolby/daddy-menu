@@ -25,6 +25,10 @@ const (
 	U16
 	// Bool is one byte, 0 or 1. Any other byte is a protocol error.
 	Bool
+	// String is a u32 byte count and then that many bytes of valid UTF-8. Anything else is a protocol error.
+	String
+	// List is a u32 record count and then that many records, each its Record's fields in order.
+	List
 )
 
 // Const is an integer constant the shell codec must see.
@@ -35,10 +39,19 @@ type Const struct {
 }
 
 // Field is one message field, in wire order.
+// Record is set for a List field.
 type Field struct {
-	Name  string
-	Type  Scalar
-	index int
+	Name   string
+	Type   Scalar
+	Record *Record
+	index  int
+}
+
+// Record is the element of a List field: scalar and string fields only, at least one, in wire order.
+type Record struct {
+	Name   string
+	Fields []Field
+	goType reflect.Type
 }
 
 // Message is one framed message. Kind comes from the Go value's Kind method.
@@ -60,27 +73,35 @@ type Schema struct {
 	Messages      []Message
 }
 
-// Describe reads exported uint8, uint16, and bool fields in source order.
+// Describe reads exported uint8, uint16, bool, and string fields in source order.
+// A slice of structs of those types is a List.
 func Describe(values ...interface{ Kind() uint16 }) []Message {
 	out := make([]Message, 0, len(values))
 	for _, val := range values {
 		t := reflect.TypeOf(val)
-		msg := Message{Name: t.Name(), Kind: val.Kind(), goType: t}
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			msg.Fields = append(msg.Fields, Field{Name: f.Name, Type: scalarOf(f.Type), index: i})
-		}
-		out = append(out, msg)
+		out = append(out, Message{Name: t.Name(), Kind: val.Kind(), Fields: describeFields(t, true), goType: t})
 	}
 	return out
 }
 
-func (m Message) size() int {
-	n := 0
-	for _, f := range m.Fields {
-		n += f.Type.size()
+func describeFields(t reflect.Type, lists bool) []Field {
+	fields := make([]Field, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		field := Field{Name: f.Name, index: i}
+		if f.Type.Kind() == reflect.Slice {
+			if !lists || f.Type.Elem().Kind() != reflect.Struct || f.Type.Elem().NumField() == 0 {
+				panic("codecgen: unsupported field type " + f.Type.String())
+			}
+			elem := f.Type.Elem()
+			field.Type = List
+			field.Record = &Record{Name: elem.Name(), Fields: describeFields(elem, false), goType: elem}
+		} else {
+			field.Type = scalarOf(f.Type)
+		}
+		fields = append(fields, field)
 	}
-	return n
+	return fields
 }
 
 func scalarOf(t reflect.Type) Scalar {
@@ -91,16 +112,11 @@ func scalarOf(t reflect.Type) Scalar {
 		return U16
 	case reflect.Bool:
 		return Bool
+	case reflect.String:
+		return String
 	default:
 		panic("codecgen: unsupported field type " + t.String())
 	}
-}
-
-func (s Scalar) size() int {
-	if s == U16 {
-		return 2
-	}
-	return 1
 }
 
 func (s Scalar) odin() string {
@@ -109,8 +125,24 @@ func (s Scalar) odin() string {
 		return "u8"
 	case Bool:
 		return "bool"
+	case String:
+		return "string"
 	}
 	return "u16"
+}
+
+func (s Scalar) kind() string {
+	switch s {
+	case U8:
+		return "u8"
+	case U16:
+		return "u16"
+	case Bool:
+		return "bool"
+	case String:
+		return "string"
+	}
+	return "list"
 }
 
 func snake(name string) string {

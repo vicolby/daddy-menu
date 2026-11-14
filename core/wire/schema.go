@@ -15,6 +15,18 @@ const (
 	KindHello uint16 = 1
 	// KindVisibility is the shell reporting that the popover became visible or hidden.
 	KindVisibility uint16 = 2
+	// KindTurnSubmit is the shell sending composer text to start a turn.
+	KindTurnSubmit uint16 = 3
+	// KindTurnStatus is the core reporting how a submitted turn is going.
+	KindTurnStatus uint16 = 4
+	// KindTurnResult is the core reporting what an accepted turn changed on disk.
+	KindTurnResult uint16 = 5
+	// KindKeep is the shell asking to keep a turn's changes.
+	KindKeep uint16 = 6
+	// KindUndo is the shell asking to undo a turn's changes.
+	KindUndo uint16 = 7
+	// KindChangeActionResult is the core reporting what happened to a Keep or an Undo.
+	KindChangeActionResult uint16 = 8
 )
 
 // ProtocolMajor and ProtocolMinor are the protocol version this host speaks.
@@ -49,6 +61,113 @@ type Visibility struct {
 // Kind reports the visibility frame kind.
 func (Visibility) Kind() uint16 { return KindVisibility }
 
+// Turn states a TurnStatus reports.
+const (
+	// TurnAccepted is a turn whose change session began and whose agent is starting.
+	TurnAccepted uint8 = 1
+	// TurnWorking is the agent reporting activity, with the sanitized activity as detail.
+	TurnWorking uint8 = 2
+	// TurnRejected is a submit refused because another turn is running or its changes are undecided.
+	// No change session began and no result follows.
+	TurnRejected uint8 = 3
+	// TurnRefused is a submit whose change session refused to begin, with its message as detail.
+	// No agent started and no result follows.
+	TurnRefused uint8 = 4
+)
+
+// Turn outcomes a TurnResult reports.
+const (
+	// OutcomeChanged is a turn that changed the workspace on disk.
+	OutcomeChanged uint8 = 1
+	// OutcomeChangedNothing is a turn that left the workspace as it found it.
+	OutcomeChangedNothing uint8 = 2
+	// OutcomeFailed is a turn whose agent failed or refused, with sanitized text as detail.
+	// Any partial changes stay listed and available for Keep or Undo.
+	OutcomeFailed uint8 = 3
+)
+
+// Workspace surfaces and change kinds a ChangeEntry reports.
+const (
+	SurfaceExtension    uint8 = 1
+	SurfaceLayout       uint8 = 2
+	SurfaceSDK          uint8 = 3
+	SurfaceInstructions uint8 = 4
+	SurfaceRecipes      uint8 = 5
+	SurfaceOther        uint8 = 6
+
+	ChangeCreated uint8 = 1
+	ChangeUpdated uint8 = 2
+	ChangeRemoved uint8 = 3
+)
+
+// Change actions a ChangeActionResult reports.
+const (
+	ActionKeep uint8 = 1
+	ActionUndo uint8 = 2
+)
+
+// TurnSubmit is the shell sending composer text to start a turn.
+type TurnSubmit struct {
+	Text string
+}
+
+// Kind reports the turn submit frame kind.
+func (TurnSubmit) Kind() uint16 { return KindTurnSubmit }
+
+// TurnStatus is the core reporting how a submitted turn is going.
+// Detail is sanitized text and may be empty.
+type TurnStatus struct {
+	State  uint8
+	Detail string
+}
+
+// Kind reports the turn status frame kind.
+func (TurnStatus) Kind() uint16 { return KindTurnStatus }
+
+// ChangeEntry is one workspace surface a turn changed.
+// Name is the extension id for SurfaceExtension and the top-level entry name for every other surface.
+type ChangeEntry struct {
+	Surface uint8
+	Name    string
+	Kind    uint8
+}
+
+// TurnResult is the core reporting what an accepted turn changed, derived from the change session's diff on disk.
+// CanKeep and CanUndo are true while the change session is open.
+type TurnResult struct {
+	Outcome uint8
+	Changes []ChangeEntry
+	CanKeep bool
+	CanUndo bool
+	Detail  string
+}
+
+// Kind reports the turn result frame kind.
+func (TurnResult) Kind() uint16 { return KindTurnResult }
+
+// Keep is the shell asking to keep a turn's changes.
+type Keep struct{}
+
+// Kind reports the keep frame kind.
+func (Keep) Kind() uint16 { return KindKeep }
+
+// Undo is the shell asking to undo a turn's changes.
+type Undo struct{}
+
+// Kind reports the undo frame kind.
+func (Undo) Kind() uint16 { return KindUndo }
+
+// ChangeActionResult is the core reporting what happened to a Keep or an Undo.
+// Detail is sanitized text and may be empty.
+type ChangeActionResult struct {
+	Action uint8
+	Ok     bool
+	Detail string
+}
+
+// Kind reports the change action result frame kind.
+func (ChangeActionResult) Kind() uint16 { return KindChangeActionResult }
+
 // Schema is the wire contract the generator and the Go codec share.
 func Schema() codecgen.Schema {
 	return codecgen.Schema{
@@ -61,7 +180,25 @@ func Schema() codecgen.Schema {
 			{Name: "ProtocolMinor", Type: codecgen.U16, Value: uint64(ProtocolMinor)},
 			{Name: "RoleShell", Type: codecgen.U8, Value: uint64(RoleShell)},
 			{Name: "RoleCore", Type: codecgen.U8, Value: uint64(RoleCore)},
+			{Name: "TurnAccepted", Type: codecgen.U8, Value: uint64(TurnAccepted)},
+			{Name: "TurnWorking", Type: codecgen.U8, Value: uint64(TurnWorking)},
+			{Name: "TurnRejected", Type: codecgen.U8, Value: uint64(TurnRejected)},
+			{Name: "TurnRefused", Type: codecgen.U8, Value: uint64(TurnRefused)},
+			{Name: "OutcomeChanged", Type: codecgen.U8, Value: uint64(OutcomeChanged)},
+			{Name: "OutcomeChangedNothing", Type: codecgen.U8, Value: uint64(OutcomeChangedNothing)},
+			{Name: "OutcomeFailed", Type: codecgen.U8, Value: uint64(OutcomeFailed)},
+			{Name: "SurfaceExtension", Type: codecgen.U8, Value: uint64(SurfaceExtension)},
+			{Name: "SurfaceLayout", Type: codecgen.U8, Value: uint64(SurfaceLayout)},
+			{Name: "SurfaceSDK", Type: codecgen.U8, Value: uint64(SurfaceSDK)},
+			{Name: "SurfaceInstructions", Type: codecgen.U8, Value: uint64(SurfaceInstructions)},
+			{Name: "SurfaceRecipes", Type: codecgen.U8, Value: uint64(SurfaceRecipes)},
+			{Name: "SurfaceOther", Type: codecgen.U8, Value: uint64(SurfaceOther)},
+			{Name: "ChangeCreated", Type: codecgen.U8, Value: uint64(ChangeCreated)},
+			{Name: "ChangeUpdated", Type: codecgen.U8, Value: uint64(ChangeUpdated)},
+			{Name: "ChangeRemoved", Type: codecgen.U8, Value: uint64(ChangeRemoved)},
+			{Name: "ActionKeep", Type: codecgen.U8, Value: uint64(ActionKeep)},
+			{Name: "ActionUndo", Type: codecgen.U8, Value: uint64(ActionUndo)},
 		},
-		Messages: codecgen.Describe(Hello{}, Visibility{}),
+		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}),
 	}
 }

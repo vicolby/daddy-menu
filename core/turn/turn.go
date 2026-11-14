@@ -1,0 +1,231 @@
+// Package turn is the turn runner: submit text, receive status and one result, keep, undo.
+// It hides the one-turn lock, the change session lifecycle, the agent lifecycle, refusal as failure, and result derivation.
+// Every outcome is derived from the change session's diff on disk, never from what the agent said.
+package turn
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/changesession"
+	"github.com/vicolby/daddy-menu/core/wire"
+)
+
+// Sender delivers messages to the shell. A *wireserver.Server is one.
+type Sender interface {
+	Send(msg any) error
+}
+
+// Config is what a Runner needs.
+type Config struct {
+	// Workspace is the extension workspace: the change session's subject and the agent's working directory.
+	Workspace string
+	Sessions  changesession.Adapter
+	Agent     agent.Agent
+	Out       Sender
+}
+
+// Runner runs at most one turn at a time on one workspace.
+type Runner struct {
+	cfg   Config
+	clean sanitizer
+	wg    sync.WaitGroup
+
+	mu        sync.Mutex
+	running   bool
+	pending   changesession.Session
+	sessionID string
+}
+
+// New returns a Runner with no turn running.
+func New(cfg Config) *Runner {
+	home, _ := os.UserHomeDir()
+	resolved, _ := filepath.EvalSymlinks(cfg.Workspace)
+	return &Runner{cfg: cfg, clean: newSanitizer(home, cfg.Workspace, resolved)}
+}
+
+// Handle acts on a message from the shell and reports whether it was a turn message.
+// A submit is decided before Handle returns, and an accepted turn then runs in the background until its result is sent.
+// ctx bounds the agent: canceling it stops a running turn.
+func (r *Runner) Handle(ctx context.Context, msg any) bool {
+	switch m := msg.(type) {
+	case wire.TurnSubmit:
+		r.submit(ctx, m.Text)
+	case wire.Keep:
+		r.change(wire.ActionKeep)
+	case wire.Undo:
+		r.change(wire.ActionUndo)
+	default:
+		return false
+	}
+	return true
+}
+
+// Wait blocks until no turn is running.
+func (r *Runner) Wait() { r.wg.Wait() }
+
+func (r *Runner) submit(ctx context.Context, text string) {
+	r.mu.Lock()
+	reject := ""
+	switch {
+	case r.running:
+		reject = "a turn is already running"
+	case r.pending != nil:
+		reject = "keep or undo the last turn's changes first"
+	default:
+		r.running = true
+		r.wg.Add(1)
+	}
+	r.mu.Unlock()
+	if reject != "" {
+		r.send(wire.TurnStatus{State: wire.TurnRejected, Detail: reject})
+		return
+	}
+	go r.run(ctx, text)
+}
+
+func (r *Runner) run(ctx context.Context, text string) {
+	defer r.wg.Done()
+	defer func() {
+		r.mu.Lock()
+		r.running = false
+		r.mu.Unlock()
+	}()
+
+	session, err := r.cfg.Sessions.Begin(r.cfg.Workspace)
+	if err != nil {
+		r.send(wire.TurnStatus{State: wire.TurnRefused, Detail: r.clean.clean(err.Error())})
+		return
+	}
+	r.send(wire.TurnStatus{State: wire.TurnAccepted})
+
+	r.mu.Lock()
+	sessionID := r.sessionID
+	r.mu.Unlock()
+	end := r.cfg.Agent.Run(ctx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text}, func(u agent.Update) {
+		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
+	})
+
+	result := wire.TurnResult{Outcome: wire.OutcomeChangedNothing, Changes: []wire.ChangeEntry{}}
+	changes, changesErr := session.Changes()
+	for _, c := range changes {
+		result.Changes = append(result.Changes, entry(c))
+	}
+	switch {
+	case changesErr != nil:
+		// The session cannot say what changed, so the turn says nothing about it and leaves the user the choice.
+		result.Outcome = wire.OutcomeFailed
+		result.Detail = "could not read the changes: " + r.clean.clean(changesErr.Error())
+	case end.Reason != agent.StopCompleted:
+		result.Outcome = wire.OutcomeFailed
+		result.Detail = r.failureDetail(end)
+	case len(changes) > 0:
+		result.Outcome = wire.OutcomeChanged
+	}
+
+	open := changesErr != nil || len(changes) > 0
+	if !open {
+		// Nothing to keep or undo: complete the session. A cleanup failure leaves it open so Keep can retry.
+		open = session.Keep() != nil
+	}
+	r.mu.Lock()
+	if open {
+		r.pending = session
+	}
+	if end.SessionID != "" {
+		r.sessionID = end.SessionID
+	}
+	r.mu.Unlock()
+	result.CanKeep, result.CanUndo = open, open
+	r.send(result)
+}
+
+func (r *Runner) failureDetail(end agent.End) string {
+	detail := "the agent failed"
+	if end.Reason == agent.StopRefused {
+		detail = "the agent refused the request"
+	}
+	if text := r.clean.clean(end.Error); text != "" {
+		detail += ": " + text
+	}
+	return detail
+}
+
+func (r *Runner) change(action uint8) {
+	r.mu.Lock()
+	session, running := r.pending, r.running
+	r.mu.Unlock()
+
+	result := wire.ChangeActionResult{Action: action}
+	switch {
+	case running:
+		result.Detail = "a turn is running"
+	case session == nil:
+		result.Detail = "there are no changes to " + actionName(action)
+	default:
+		var err error
+		if action == wire.ActionKeep {
+			err = session.Keep()
+		} else {
+			err = session.Undo()
+		}
+		result.Ok = err == nil
+		if err != nil {
+			result.Detail = r.clean.clean(err.Error())
+		}
+		var refused *changesession.RefusedError
+		// A session that completed is done whatever the error says; any other failure leaves it open to retry.
+		if err == nil || (errors.As(err, &refused) && refused.Reason == changesession.ReasonCompleted) {
+			r.mu.Lock()
+			r.pending = nil
+			r.mu.Unlock()
+		}
+	}
+	r.send(result)
+}
+
+func (r *Runner) send(msg any) {
+	// A failed send means the shell is gone; the wire's own done signal ends the core.
+	_ = r.cfg.Out.Send(msg)
+}
+
+func actionName(action uint8) string {
+	if action == wire.ActionKeep {
+		return "keep"
+	}
+	return "undo"
+}
+
+func entry(c changesession.Change) wire.ChangeEntry {
+	return wire.ChangeEntry{Surface: surface(c.Surface), Name: c.Name, Kind: kind(c.Kind)}
+}
+
+func surface(s changesession.Surface) uint8 {
+	switch s {
+	case changesession.SurfaceExtension:
+		return wire.SurfaceExtension
+	case changesession.SurfaceLayout:
+		return wire.SurfaceLayout
+	case changesession.SurfaceSDK:
+		return wire.SurfaceSDK
+	case changesession.SurfaceInstructions:
+		return wire.SurfaceInstructions
+	case changesession.SurfaceRecipes:
+		return wire.SurfaceRecipes
+	}
+	return wire.SurfaceOther
+}
+
+func kind(k changesession.Kind) uint8 {
+	switch k {
+	case changesession.KindCreated:
+		return wire.ChangeCreated
+	case changesession.KindRemoved:
+		return wire.ChangeRemoved
+	}
+	return wire.ChangeUpdated
+}

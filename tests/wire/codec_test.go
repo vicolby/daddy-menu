@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"testing"
 
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -61,7 +62,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 2 {
+	if len(s.Messages) != 8 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -391,4 +392,127 @@ func (r *pastReader) Read(p []byte) (int, error) {
 	n := copy(p, r.b[r.off:])
 	r.off += n
 	return n, nil
+}
+
+// specTurnSubmit is composer text "hi": length 8, kind 3, text length 2, then the bytes.
+var specTurnSubmit = []byte{
+	8, 0, 0, 0,
+	3, 0,
+	2, 0, 0, 0, 'h', 'i',
+}
+
+// specTurnResult is a changed outcome with one created extension "a", both actions available, and no detail:
+// length 20, kind 5, outcome 1, one change (surface 1, name length 1 and "a", kind 1), can keep 1, can undo 1, detail length 0.
+var specTurnResult = []byte{
+	20, 0, 0, 0,
+	5, 0,
+	1,
+	1, 0, 0, 0,
+	1, 1, 0, 0, 0, 'a', 1,
+	1, 1,
+	0, 0, 0, 0,
+}
+
+func TestGoldenTurnMessages(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		msg  any
+		want []byte
+	}{
+		{"turn submit", wire.TurnSubmit{Text: "hi"}, specTurnSubmit},
+		{"turn result", wire.TurnResult{
+			Outcome: wire.OutcomeChanged,
+			Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Kind: wire.ChangeCreated}},
+			CanKeep: true,
+			CanUndo: true,
+		}, specTurnResult},
+		{"keep", wire.Keep{}, frame(wire.KindKeep, nil)},
+		{"undo", wire.Undo{}, frame(wire.KindUndo, nil)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := wire.Write(&buf, c.msg); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(buf.Bytes(), c.want) {
+				t.Fatalf("encoded %x want %x", buf.Bytes(), c.want)
+			}
+			msg, err := wire.Read(bytes.NewReader(c.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(msg, c.msg) {
+				t.Fatalf("decoded %#v", msg)
+			}
+		})
+	}
+}
+
+func TestVariableLengthRoundTrip(t *testing.T) {
+	for _, msg := range []any{
+		wire.TurnSubmit{},
+		wire.TurnSubmit{Text: "make a clock ☃ widget"},
+		wire.TurnStatus{State: wire.TurnWorking, Detail: "editing main.go"},
+		wire.TurnResult{Outcome: wire.OutcomeChangedNothing, Changes: []wire.ChangeEntry{}},
+		wire.TurnResult{
+			Outcome: wire.OutcomeFailed,
+			Changes: []wire.ChangeEntry{
+				{Surface: wire.SurfaceExtension, Name: "clock", Kind: wire.ChangeUpdated},
+				{Surface: wire.SurfaceLayout, Name: "layout", Kind: wire.ChangeRemoved},
+			},
+			CanKeep: true,
+			CanUndo: true,
+			Detail:  "agent failed",
+		},
+		wire.ChangeActionResult{Action: wire.ActionUndo, Ok: false, Detail: "nothing to undo"},
+	} {
+		var buf bytes.Buffer
+		if err := wire.Write(&buf, msg); err != nil {
+			t.Fatal(err)
+		}
+		got, err := wire.Read(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, msg) {
+			t.Fatalf("got %#v want %#v", got, msg)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("%d bytes left", buf.Len())
+		}
+	}
+}
+
+func TestMalformedVariableLengthPayloads(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		kind    uint16
+		payload []byte
+	}{
+		{"string longer than the frame", wire.KindTurnSubmit, []byte{3, 0, 0, 0, 'h', 'i'}},
+		{"string with no length", wire.KindTurnSubmit, []byte{1, 0}},
+		{"string that is not utf-8", wire.KindTurnSubmit, []byte{1, 0, 0, 0, 0xff}},
+		{"trailing bytes", wire.KindTurnSubmit, []byte{0, 0, 0, 0, 'x'}},
+		{"empty payload", wire.KindTurnStatus, nil},
+		{"list count past the frame", wire.KindTurnResult, []byte{1, 0xff, 0xff, 0xff, 0x7f, 1, 1, 0, 0, 0}},
+		{"list record cut short", wire.KindTurnResult, []byte{1, 1, 0, 0, 0, 1, 1, 0, 0, 0}},
+		{"non-boolean can keep", wire.KindTurnResult, []byte{1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0}},
+		{"keep with a payload", wire.KindKeep, []byte{0}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := wire.Read(bytes.NewReader(frame(c.kind, c.payload)))
+			requireProtocol(t, err)
+		})
+	}
+}
+
+func TestWriteRefusesAFrameOverTheMaximum(t *testing.T) {
+	var buf bytes.Buffer
+	err := wire.Write(&buf, wire.TurnSubmit{Text: string(make([]byte, wire.MaxFrameBytes))})
+	if !errors.Is(err, wire.ErrProtocol) {
+		t.Fatalf("got %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("wrote %d bytes", buf.Len())
+	}
 }

@@ -4,6 +4,8 @@ package wire
 
 import "core:encoding/endian"
 import "core:io"
+import "core:strings"
+import "core:unicode/utf8"
 
 // BYTE_ORDER is the wire byte order.
 @(private)
@@ -15,11 +17,40 @@ BYTE_ORDER :: endian.Byte_Order.Little
 MAX_FRAME_BYTES :: u32(16777216)
 KIND_HELLO :: u16(1)
 KIND_VISIBILITY :: u16(2)
+KIND_TURN_SUBMIT :: u16(3)
+KIND_TURN_STATUS :: u16(4)
+KIND_TURN_RESULT :: u16(5)
+KIND_KEEP :: u16(6)
+KIND_UNDO :: u16(7)
+KIND_CHANGE_ACTION_RESULT :: u16(8)
 PROTOCOL_MAJOR :: u16(1)
 PROTOCOL_MINOR :: u16(0)
 ROLE_SHELL :: u8(1)
 ROLE_CORE :: u8(2)
+TURN_ACCEPTED :: u8(1)
+TURN_WORKING :: u8(2)
+TURN_REJECTED :: u8(3)
+TURN_REFUSED :: u8(4)
+OUTCOME_CHANGED :: u8(1)
+OUTCOME_CHANGED_NOTHING :: u8(2)
+OUTCOME_FAILED :: u8(3)
+SURFACE_EXTENSION :: u8(1)
+SURFACE_LAYOUT :: u8(2)
+SURFACE_S_D_K :: u8(3)
+SURFACE_INSTRUCTIONS :: u8(4)
+SURFACE_RECIPES :: u8(5)
+SURFACE_OTHER :: u8(6)
+CHANGE_CREATED :: u8(1)
+CHANGE_UPDATED :: u8(2)
+CHANGE_REMOVED :: u8(3)
+ACTION_KEEP :: u8(1)
+ACTION_UNDO :: u8(2)
 
+Change_Entry :: struct {
+	surface: u8,
+	name: string,
+	kind: u8,
+}
 Hello :: struct {
 	protocol_major: u16,
 	protocol_minor: u16,
@@ -28,11 +59,58 @@ Hello :: struct {
 Visibility :: struct {
 	visible: bool,
 }
+Turn_Submit :: struct {
+	text: string,
+}
+Turn_Status :: struct {
+	state: u8,
+	detail: string,
+}
+Turn_Result :: struct {
+	outcome: u8,
+	changes: []Change_Entry,
+	can_keep: bool,
+	can_undo: bool,
+	detail: string,
+}
+Keep :: struct {
+}
+Undo :: struct {
+}
+Change_Action_Result :: struct {
+	action: u8,
+	ok: bool,
+	detail: string,
+}
 
 // Message is one typed frame payload.
 Message :: union {
 	Hello,
 	Visibility,
+	Turn_Submit,
+	Turn_Status,
+	Turn_Result,
+	Keep,
+	Undo,
+	Change_Action_Result,
+}
+
+// destroy releases what read allocated for msg: its strings and lists.
+destroy :: proc(msg: Message) {
+	switch m in msg {
+	case Hello:
+	case Visibility:
+	case Turn_Submit:
+		destroy_turn_submit(m)
+	case Turn_Status:
+		destroy_turn_status(m)
+	case Turn_Result:
+		destroy_turn_result(m)
+	case Keep:
+	case Undo:
+	case Change_Action_Result:
+		destroy_change_action_result(m)
+	}
 }
 
 // Error_Kind is the outcome of reading or writing one frame.
@@ -55,6 +133,7 @@ Error :: struct {
 
 // read reads one typed message.
 // Callers do not see frame lengths.
+// The caller releases the message with destroy.
 read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 	hdr: [4]byte
 	err.kind = read_exact(r, hdr[:])
@@ -83,6 +162,18 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 		msg, err = decode_hello(payload)
 	case KIND_VISIBILITY:
 		msg, err = decode_visibility(payload)
+	case KIND_TURN_SUBMIT:
+		msg, err = decode_turn_submit(payload)
+	case KIND_TURN_STATUS:
+		msg, err = decode_turn_status(payload)
+	case KIND_TURN_RESULT:
+		msg, err = decode_turn_result(payload)
+	case KIND_KEEP:
+		msg, err = decode_keep(payload)
+	case KIND_UNDO:
+		msg, err = decode_undo(payload)
+	case KIND_CHANGE_ACTION_RESULT:
+		msg, err = decode_change_action_result(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -92,12 +183,25 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 
 // write writes one typed message.
 // Callers do not see frame lengths.
+// A message whose frame would pass MAX_FRAME_BYTES is a protocol error.
 write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 	switch m in msg {
 	case Hello:
 		return write_hello(w, m)
 	case Visibility:
 		return write_visibility(w, m)
+	case Turn_Submit:
+		return write_turn_submit(w, m)
+	case Turn_Status:
+		return write_turn_status(w, m)
+	case Turn_Result:
+		return write_turn_result(w, m)
+	case Keep:
+		return write_keep(w, m)
+	case Undo:
+		return write_undo(w, m)
+	case Change_Action_Result:
+		return write_change_action_result(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -105,57 +209,421 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 }
 
 @(private)
+destroy_change_entry :: proc(r: Change_Entry) {
+	delete(r.name)
+}
+
+@(private)
 decode_hello :: proc(payload: []byte) -> (msg: Message, err: Error) {
-	if len(payload) != 5 {
+	m: Hello
+	off := 0
+	ok: bool
+	m.protocol_major, ok = read_u16(payload, &off)
+	if !ok {
 		err.kind = .Protocol
 		return
 	}
-	protocol_major, _ := endian.get_u16(payload[0:2], BYTE_ORDER)
-	protocol_minor, _ := endian.get_u16(payload[2:4], BYTE_ORDER)
-	role := payload[4]
-	msg = Hello{
-		protocol_major = protocol_major,
-		protocol_minor = protocol_minor,
-		role = role,
+	m.protocol_minor, ok = read_u16(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
 	}
+	m.role, ok = read_u8(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
 	return
 }
 
 @(private)
 write_hello :: proc(w: io.Writer, m: Hello) -> (err: Error) {
-	payload: [5]byte
-	endian.put_u16(payload[0:2], BYTE_ORDER, m.protocol_major)
-	endian.put_u16(payload[2:4], BYTE_ORDER, m.protocol_minor)
-	payload[4] = m.role
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_u16(&payload, m.protocol_major)
+	append_u16(&payload, m.protocol_minor)
+	append_u8(&payload, m.role)
 	return write_frame(w, KIND_HELLO, payload[:])
 }
 
 @(private)
 decode_visibility :: proc(payload: []byte) -> (msg: Message, err: Error) {
-	if len(payload) != 1 {
+	m: Visibility
+	off := 0
+	ok: bool
+	m.visible, ok = read_bool(payload, &off)
+	if !ok {
 		err.kind = .Protocol
 		return
 	}
-	if payload[0] > 1 {
+	if off != len(payload) {
 		err.kind = .Protocol
 		return
 	}
-	visible := payload[0] == 1
-	msg = Visibility{
-		visible = visible,
-	}
+	msg = m
 	return
 }
 
 @(private)
 write_visibility :: proc(w: io.Writer, m: Visibility) -> (err: Error) {
-	payload: [1]byte
-	payload[0] = 1 if m.visible else 0
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_bool(&payload, m.visible)
 	return write_frame(w, KIND_VISIBILITY, payload[:])
 }
 
 @(private)
+destroy_turn_submit :: proc(m: Turn_Submit) {
+	delete(m.text)
+}
+
+@(private)
+decode_turn_submit :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Turn_Submit
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_turn_submit(m)
+	}
+	m.text, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_turn_submit :: proc(w: io.Writer, m: Turn_Submit) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_string(&payload, m.text)
+	return write_frame(w, KIND_TURN_SUBMIT, payload[:])
+}
+
+@(private)
+destroy_turn_status :: proc(m: Turn_Status) {
+	delete(m.detail)
+}
+
+@(private)
+decode_turn_status :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Turn_Status
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_turn_status(m)
+	}
+	m.state, ok = read_u8(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.detail, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_turn_status :: proc(w: io.Writer, m: Turn_Status) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_u8(&payload, m.state)
+	append_string(&payload, m.detail)
+	return write_frame(w, KIND_TURN_STATUS, payload[:])
+}
+
+@(private)
+destroy_turn_result :: proc(m: Turn_Result) {
+	for rec in m.changes {
+		destroy_change_entry(rec)
+	}
+	delete(m.changes)
+	delete(m.detail)
+}
+
+@(private)
+decode_turn_result :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Turn_Result
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_turn_result(m)
+	}
+	m.outcome, ok = read_u8(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	count_changes: int
+	count_changes, ok = read_count(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.changes = make([]Change_Entry, count_changes)
+	for i_changes in 0 ..< count_changes {
+		m.changes[i_changes].surface, ok = read_u8(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+		m.changes[i_changes].name, ok = read_string(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+		m.changes[i_changes].kind, ok = read_u8(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+	}
+	m.can_keep, ok = read_bool(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.can_undo, ok = read_bool(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.detail, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_turn_result :: proc(w: io.Writer, m: Turn_Result) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_u8(&payload, m.outcome)
+	append_u32(&payload, u32(len(m.changes)))
+	for rec in m.changes {
+		append_u8(&payload, rec.surface)
+		append_string(&payload, rec.name)
+		append_u8(&payload, rec.kind)
+	}
+	append_bool(&payload, m.can_keep)
+	append_bool(&payload, m.can_undo)
+	append_string(&payload, m.detail)
+	return write_frame(w, KIND_TURN_RESULT, payload[:])
+}
+
+@(private)
+decode_keep :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Keep
+	off := 0
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_keep :: proc(w: io.Writer, m: Keep) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	return write_frame(w, KIND_KEEP, payload[:])
+}
+
+@(private)
+decode_undo :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Undo
+	off := 0
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_undo :: proc(w: io.Writer, m: Undo) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	return write_frame(w, KIND_UNDO, payload[:])
+}
+
+@(private)
+destroy_change_action_result :: proc(m: Change_Action_Result) {
+	delete(m.detail)
+}
+
+@(private)
+decode_change_action_result :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Change_Action_Result
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_change_action_result(m)
+	}
+	m.action, ok = read_u8(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.ok, ok = read_bool(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.detail, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_change_action_result :: proc(w: io.Writer, m: Change_Action_Result) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_u8(&payload, m.action)
+	append_bool(&payload, m.ok)
+	append_string(&payload, m.detail)
+	return write_frame(w, KIND_CHANGE_ACTION_RESULT, payload[:])
+}
+
+@(private)
+read_u8 :: proc(payload: []byte, off: ^int) -> (v: u8, ok: bool) {
+	if off^ + 1 > len(payload) {
+		return
+	}
+	v = payload[off^]
+	off^ += 1
+	ok = true
+	return
+}
+
+@(private)
+read_u16 :: proc(payload: []byte, off: ^int) -> (v: u16, ok: bool) {
+	if off^ + 2 > len(payload) {
+		return
+	}
+	v, _ = endian.get_u16(payload[off^:off^ + 2], BYTE_ORDER)
+	off^ += 2
+	ok = true
+	return
+}
+
+@(private)
+read_bool :: proc(payload: []byte, off: ^int) -> (v: bool, ok: bool) {
+	b: u8
+	b, ok = read_u8(payload, off)
+	if !ok || b > 1 {
+		ok = false
+		return
+	}
+	v = b == 1
+	return
+}
+
+// read_count reads a u32 count that every element of is at least one byte, so a count past the bytes left is malformed.
+@(private)
+read_count :: proc(payload: []byte, off: ^int) -> (n: int, ok: bool) {
+	if off^ + 4 > len(payload) {
+		return
+	}
+	v, _ := endian.get_u32(payload[off^:off^ + 4], BYTE_ORDER)
+	off^ += 4
+	if u64(v) > u64(len(payload) - off^) {
+		return
+	}
+	n = int(v)
+	ok = true
+	return
+}
+
+@(private)
+read_string :: proc(payload: []byte, off: ^int) -> (v: string, ok: bool) {
+	n: int
+	n, ok = read_count(payload, off)
+	if !ok {
+		return
+	}
+	raw := payload[off^:off^ + n]
+	if !utf8.valid_string(string(raw)) {
+		ok = false
+		return
+	}
+	off^ += n
+	v = strings.clone_from_bytes(raw)
+	return
+}
+
+@(private)
+append_u8 :: proc(buf: ^[dynamic]byte, v: u8) {
+	append(buf, v)
+}
+
+@(private)
+append_u16 :: proc(buf: ^[dynamic]byte, v: u16) {
+	tmp: [2]byte
+	endian.put_u16(tmp[:], BYTE_ORDER, v)
+	append(buf, ..tmp[:])
+}
+
+@(private)
+append_u32 :: proc(buf: ^[dynamic]byte, v: u32) {
+	tmp: [4]byte
+	endian.put_u32(tmp[:], BYTE_ORDER, v)
+	append(buf, ..tmp[:])
+}
+
+@(private)
+append_bool :: proc(buf: ^[dynamic]byte, v: bool) {
+	append(buf, 1 if v else 0)
+}
+
+@(private)
+append_string :: proc(buf: ^[dynamic]byte, v: string) {
+	append_u32(buf, u32(len(v)))
+	append(buf, ..transmute([]byte)v)
+}
+
+@(private)
 write_frame :: proc(w: io.Writer, kind: u16, payload: []byte) -> (err: Error) {
+	if u64(len(payload)) + 2 > u64(MAX_FRAME_BYTES) {
+		err.kind = .Protocol
+		return
+	}
 	frame := make([]byte, 4 + len(payload) + 2)
 	defer delete(frame)
 	endian.put_u32(frame[0:4], BYTE_ORDER, u32(len(payload) + 2))

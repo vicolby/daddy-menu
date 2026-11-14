@@ -244,3 +244,75 @@ nil_message :: proc(t: ^testing.T) {
 	_, err := write_bytes(msg)
 	testing.expect(t, err.kind == .Protocol)
 }
+
+// spec_turn_submit is composer text "hi": length 8, kind 3, text length 2, then the bytes.
+spec_turn_submit := []byte{8, 0, 0, 0, 3, 0, 2, 0, 0, 0, 'h', 'i'}
+
+// spec_turn_result is a changed outcome with one created extension "a", both actions available, and no detail.
+spec_turn_result := []byte{20, 0, 0, 0, 5, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 1, 1, 1, 0, 0, 0, 0}
+
+@(test)
+golden_turn_submit :: proc(t: ^testing.T) {
+	got, werr := write_bytes(wire.Turn_Submit{text = "hi"})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec_turn_submit))
+
+	decoded, err := read_bytes(spec_turn_submit)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Turn_Submit)
+	testing.expect(t, ok)
+	testing.expect(t, value.text == "hi")
+}
+
+@(test)
+golden_turn_result :: proc(t: ^testing.T) {
+	changes := []wire.Change_Entry{{surface = wire.SURFACE_EXTENSION, name = "a", kind = wire.CHANGE_CREATED}}
+	got, werr := write_bytes(wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec_turn_result))
+
+	decoded, err := read_bytes(spec_turn_result)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Turn_Result)
+	testing.expect(t, ok)
+	testing.expect(t, value.outcome == wire.OUTCOME_CHANGED)
+	testing.expect(t, len(value.changes) == 1)
+	testing.expect(t, value.changes[0].name == "a")
+	testing.expect(t, value.can_keep && value.can_undo)
+	testing.expect(t, value.detail == "")
+}
+
+@(test)
+keep_and_undo_carry_no_payload :: proc(t: ^testing.T) {
+	keep, kerr := write_bytes(wire.Keep{})
+	defer delete(keep)
+	testing.expect(t, kerr.kind == .None)
+	testing.expect(t, bytes.equal(keep, []byte{2, 0, 0, 0, 6, 0}))
+	decoded, err := read_bytes(keep)
+	testing.expect(t, err.kind == .None)
+	_, ok := decoded.(wire.Keep)
+	testing.expect(t, ok)
+
+	_, perr := read_bytes([]byte{3, 0, 0, 0, 7, 0, 0})
+	testing.expect(t, perr.kind == .Protocol)
+}
+
+@(test)
+malformed_variable_length_payloads :: proc(t: ^testing.T) {
+	cases := [][]byte {
+		{6, 0, 0, 0, 3, 0, 3, 0, 0, 0, 'h', 'i'}, // string longer than the frame
+		{5, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0xff}, // string that is not utf-8
+		{7, 0, 0, 0, 3, 0, 0, 0, 0, 0, 'x'}, // trailing bytes
+		{12, 0, 0, 0, 5, 0, 1, 0xff, 0xff, 0xff, 0x7f, 1, 1, 0, 0, 0}, // list count past the frame
+		{13, 0, 0, 0, 5, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0}, // non-boolean can keep
+	}
+	for c in cases {
+		msg, err := read_bytes(c)
+		testing.expect(t, err.kind == .Protocol)
+		wire.destroy(msg)
+	}
+}

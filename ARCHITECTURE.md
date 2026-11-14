@@ -126,18 +126,25 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **The component kit lives in the shell.**
   Design tokens and text styles come from [`shell/tokens`](shell/tokens/tokens.odin), and components are drawn by Odin, so every widget matches the host and none ships its own styling engine.
   This is the counterpart of `@babymenu/ui`: a deliberate, tested public surface.
+  [`shell/kit`](shell/kit/kit.odin) lists the kit's nodes in one place (`SURFACE`) and draws them, in light and dark, from one color token table.
+  A node added there without reference images in all four variants fails `tests/metal`.
+  Host states are the shell's own trees in the same kit: loading, before a listed widget's first tree arrives, and stopped responding, set with `retained.set_host_state` until the widget's next tree.
+  The core has no wire signal yet for a cut-off widget, so only the test driver sets that state.
+  The error card is the core's tree, not a host state.
 - **Root layout composes by reference.**
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
 - **Retained, damage-tracked, on-demand painting.**
   The shell's [`retained` store](shell/retained/store.odin) keeps a tree per widget and defers diffing, layout, and draw-list generation until a window is visible.
   It diffs by key and hash, re-lays out dirty subtrees when their geometry can be spliced safely, and otherwise lays out the affected widget in full.
   The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the test adapter, and the [Metal painter's package comment](shell/metal/painter.odin) documents its supported operations and canvas rendering.
-  This pipeline currently runs only in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
-  Trees are injected there and accepted input is recorded locally; the core now sends each widget's tree over the wire, but the shell does not yet consume it, and input over the wire, including core and Wasm integration, remains pending.
+  The shell feeds it from the core's `widget_list`, `widget_tree`, and `widget_removed` messages, handed from the supervisor's thread to the main thread through a [`session` inbox](shell/session/session.odin); the widget list orders the built-in column.
+  The same pipeline runs in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
+  Accepted input is recorded locally there; input over the wire, including core and Wasm integration, remains pending.
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
-  The shell creates it and attaches it to the popover at launch, but nothing feeds it draw lists until the retained store is connected to the wire.
-  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, and text at 1x and 2x in light and dark.
+  The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
+  The painter follows the system appearance, read each time the popover opens.
+  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node and host state in light and dark at 1x and 2x.
   `DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
   How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**

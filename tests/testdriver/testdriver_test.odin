@@ -6,6 +6,7 @@ import "core:strings"
 import "core:testing"
 import "../../shell/popover"
 import "../../shell/retained"
+import "../../shell/session"
 import "../../shell/testdriver"
 import wire "../../shell/wire"
 import "../treegen"
@@ -13,15 +14,17 @@ import "../treegen"
 Rig :: struct {
 	p: popover.Popover,
 	d: testdriver.Driver,
+	inbox: session.Inbox,
 }
 
 setup :: proc(r: ^Rig) {
-	testdriver.init(&r.d, &r.p)
+	testdriver.init(&r.d, &r.p, &r.inbox)
 	popover.init(&r.p, testdriver.window(&r.d), {data = r, send = proc(_: rawptr, _: wire.Message) {}})
 }
 
 teardown :: proc(r: ^Rig) {
 	testdriver.destroy(&r.d)
+	session.destroy(&r.inbox)
 }
 
 // say runs one command and paints the frame it asked for, as the driver's loop does.
@@ -138,7 +141,7 @@ counters_report_the_store_and_the_painter :: proc(t: ^testing.T) {
 	say(&r, "open-popover")
 	say(&r, strings.concatenate({"put-tree w ", column("hi")}, context.temp_allocator))
 	got := say(&r, "counters")
-	testing.expect_value(t, got.head, "ok 13")
+	testing.expect_value(t, got.head, "ok 14")
 	joined := strings.join(got.body, "\n", context.temp_allocator)
 	testing.expect(t, strings.contains(joined, "puts 1\n"))
 	testing.expect(t, strings.contains(joined, "full_layouts 1\n"))
@@ -177,4 +180,77 @@ counter :: proc(r: ^Rig, name: string) -> int {
 		}
 	}
 	return -1
+}
+
+// deliver_list and deliver_tree are what the supervisor does: a widget message the codec allocated arrives from the core.
+deliver_list :: proc(r: ^Rig, ids: ..string) {
+	widgets := make([]wire.Widget_Entry, len(ids))
+	for id, i in ids {
+		widgets[i] = {strings.clone(id)}
+	}
+	session.push(&r.inbox, wire.Widget_List{widgets = widgets})
+}
+
+deliver_tree :: proc(r: ^Rig, id: string, tree: []byte) {
+	session.push(&r.inbox, wire.Widget_Tree{extension_id = strings.clone(id), tree = transmute([]byte)strings.clone(string(tree))})
+}
+
+@(test)
+core_messages_reach_the_store_before_the_next_command_runs :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	tree := treegen.encode({{key = 1, kind = .Card, parent = -1, text = "Starter"}})
+	defer delete(tree)
+	deliver_list(&r, "starter")
+	deliver_tree(&r, "starter", tree)
+
+	say(&r, "open-popover")
+	summary := say(&r, "tree-summary")
+	testing.expect_value(t, summary.head, "ok 1")
+	testing.expect(t, strings.contains(summary.body[0], "widget=starter "))
+	testing.expect(t, strings.contains(summary.body[0], "host=nil"))
+	testing.expect(t, strings.contains(say(&r, "draw-list").body[len(say(&r, "draw-list").body) - 1], "Starter"))
+	testing.expect(t, strings.contains(strings.join(say(&r, "counters").body, "\n", context.temp_allocator), "core_messages 2"))
+}
+
+@(test)
+a_listed_widget_without_a_tree_is_loading_until_its_tree_arrives :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	deliver_list(&r, "a")
+	say(&r, "open-popover")
+	testing.expect(t, strings.contains(say(&r, "tree-summary").body[0], "host=Loading"))
+	testing.expect(t, strings.contains(strings.join(say(&r, "draw-list").body, "\n", context.temp_allocator), "Loading"))
+
+	tree := treegen.encode({{key = 1, kind = .Card, parent = -1, text = "Real"}})
+	defer delete(tree)
+	deliver_tree(&r, "a", tree)
+	testing.expect(t, strings.contains(say(&r, "tree-summary").body[0], "host=nil"))
+}
+
+@(test)
+host_states_and_removal_are_driven_by_commands :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	tree := treegen.encode({{key = 1, kind = .Card, parent = -1, text = "Real"}})
+	defer delete(tree)
+	deliver_list(&r, "a")
+	deliver_tree(&r, "a", tree)
+	say(&r, "open-popover")
+
+	testing.expect_value(t, say(&r, "host-state a stopped").head, "ok")
+	testing.expect(t, strings.contains(say(&r, "tree-summary").body[0], "host=Stopped_Responding"))
+	testing.expect(t, strings.contains(strings.join(say(&r, "draw-list").body, "\n", context.temp_allocator), "Stopped responding"))
+	testing.expect_value(t, say(&r, "host-state a nonsense").err, "usage: host-state <widget> <loading|stopped>")
+	testing.expect_value(t, say(&r, "host-state missing stopped").err, `no widget "missing"`)
+
+	testing.expect_value(t, say(&r, "remove a").head, "ok")
+	testing.expect_value(t, say(&r, "tree-summary").head, "ok 0")
+	testing.expect_value(t, say(&r, "remove a").err, `no widget "a"`)
 }

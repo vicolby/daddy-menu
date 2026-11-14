@@ -13,7 +13,7 @@ TEST_DRIVER :: #config(DM_TEST_DRIVER, false)
 // run_test_driver drives the popover and the retained store from stdin and ends the process when stdin closes.
 run_test_driver :: proc(core: ^Core, link: popover.Link) -> ! {
 	driver: testdriver.Driver
-	testdriver.init(&driver, &core.popover)
+	testdriver.init(&driver, &core.popover, &core.inbox)
 	popover.init(&core.popover, testdriver.window(&driver), link)
 	thread.create_and_start_with_poly_data(core, supervise)
 	err := testdriver.run(&driver)

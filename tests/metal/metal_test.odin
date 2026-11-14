@@ -59,7 +59,7 @@ fractional_button_updates_preserve_unchanged_neighbors :: proc(t: ^testing.T) {
 @(test)
 every_fill_role_has_a_renderer_color :: proc(t: ^testing.T) {
 	for fill in draw.Fill {
-		color := metal.fill_color(fill)
+		color := metal.fill_color(fill, .Light)
 		testing.expectf(t, color.a > 0, "%v has no color", fill)
 	}
 }

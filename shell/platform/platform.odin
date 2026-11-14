@@ -24,6 +24,15 @@ Events :: struct {
 	display_tick:       proc(data: rawptr),
 }
 
+foreign import libsystem "system:System"
+
+@(default_calling_convention = "c")
+foreign libsystem {
+	@(link_name = "_dispatch_main_q")
+	main_queue: u8
+	dispatch_async_f :: proc(queue: rawptr, ctx: rawptr, work: proc "c" (ctx: rawptr)) ---
+}
+
 // POPOVER_SIZE is the popover's size in points.
 POPOVER_SIZE :: NS.Size{360, 480}
 // MENU_BAR_GAP is the space between the menu bar and the popover, in points.
@@ -144,6 +153,30 @@ run :: proc(events: Events) -> ! {
 	}
 	app->run()
 	unreachable()
+}
+
+Post :: struct {
+	data: rawptr,
+	work: proc(data: rawptr),
+}
+
+// post runs work(data) on the main thread, later, from any thread. It costs nothing until it is called.
+post :: proc(data: rawptr, work: proc(data: rawptr)) {
+	p := new(Post)
+	p^ = {data, work}
+	dispatch_async_f(&main_queue, p, proc "c" (ctx: rawptr) {
+		context = state.ctx
+		p := (^Post)(ctx)
+		p.work(p.data)
+		free(p)
+	})
+}
+
+// dark_appearance is whether the popover is drawn in the system's dark appearance. Call it on the main thread.
+dark_appearance :: proc() -> bool {
+	appearance := msg_send(^NS.Object, state.panel, "effectiveAppearance")
+	name := msg_send(^NS.String, appearance, "name")
+	return bool(msg_send(NS.BOOL, name, "containsString:", NS.AT("Dark")))
 }
 
 // show opens the popover under the tray icon and reports it visible. It must be called on the main thread.

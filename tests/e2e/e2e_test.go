@@ -754,6 +754,8 @@ func containsLine(lines []string, pattern string) bool {
 func TestTheTestDriverKeepsTreesWhileClosedAndDrawsThemOnOpen(t *testing.T) {
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
+	dropCoreWidgets(t, d)
+	puts, unchanged := counterOf(t, d, "puts"), counterOf(t, d, "unchanged")
 
 	build := func(text string) []byte {
 		tree, err := view.Finish(view.Card("Build", view.Text(text), view.Progress(0.5), view.Status(abi.StateOK, "ok")))
@@ -780,7 +782,7 @@ func TestTheTestDriverKeepsTreesWhileClosedAndDrawsThemOnOpen(t *testing.T) {
 		t.Fatalf("a closed popover drew %q", list)
 	}
 	counters := strings.Join(d.query("counters"), "\n") + "\n"
-	for _, want := range []string{"puts 2\n", "unchanged 1\n", "full_layouts 0\n", "painted_frames 0\n"} {
+	for _, want := range []string{"puts " + strconv.Itoa(puts+2) + "\n", "unchanged " + strconv.Itoa(unchanged+1) + "\n", "full_layouts 0\n", "painted_frames 0\n"} {
 		if !strings.Contains(counters, want) {
 			t.Fatalf("counters while closed lack %q:\n%s", want, counters)
 		}
@@ -813,6 +815,7 @@ func TestTheTestDriverKeepsTreesWhileClosedAndDrawsThemOnOpen(t *testing.T) {
 func TestTheTestDriverRasterizesNoGlyphWhenThePopoverReopens(t *testing.T) {
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
+	dropCoreWidgets(t, d)
 
 	tree, err := view.Finish(view.Card("Build", view.Text("passing"), view.Status(abi.StateOK, "ok")))
 	if err != nil {

@@ -1,8 +1,11 @@
 package retained_test
 
+import "core:slice"
+import "core:strings"
 import "core:testing"
 import abi "../../shell/abi"
 import "../../shell/draw"
+import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/retained"
 import "../treegen"
@@ -681,4 +684,113 @@ hit_testing_reads_the_painted_tree :: proc(t: ^testing.T) {
 	testing.expect_value(t, hit.key, 2)
 	_, hit_ok = retained.hit_test(&f.store, -5, 1)
 	testing.expect(t, !hit_ok)
+}
+
+card :: proc(title: string) -> []byte {
+	return encode({{key = 1, kind = .Card, parent = -1, text = title}})
+}
+
+@(test)
+the_widget_list_orders_the_column_and_names_listed_widgets_before_the_rest :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	put(t, &f, "zulu", card("Z"))
+	put(t, &f, "alpha", card("A"))
+	retained.set_list(&f.store, {"zulu", "mike"})
+	put(t, &f, "mike", card("M"))
+
+	ids := retained.widgets(&f.store)
+	defer delete(ids)
+	testing.expect_value(t, len(ids), 3)
+	testing.expect_value(t, ids[0], "zulu")
+	testing.expect_value(t, ids[1], "mike")
+	testing.expect_value(t, ids[2], "alpha")
+}
+
+@(test)
+a_listed_widget_shows_loading_until_its_first_tree_arrives :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	retained.set_list(&f.store, {"a"})
+	sum, ok := retained.summary(&f.store, "a")
+	testing.expect(t, ok)
+	testing.expect_value(t, sum.host, kit.Host_State.Loading)
+	testing.expect(t, paint(&f))
+	texts := glyph_texts(f.rec.last.list)
+	defer delete(texts)
+	testing.expect(t, slice.contains(texts[:], "Loading…"))
+
+	put(t, &f, "a", card("Real"))
+	sum, _ = retained.summary(&f.store, "a")
+	testing.expect_value(t, sum.host, nil)
+	testing.expect(t, paint(&f))
+	texts2 := glyph_texts(f.rec.last.list)
+	defer delete(texts2)
+	testing.expect(t, slice.contains(texts2[:], "Real"))
+	testing.expect(t, !slice.contains(texts2[:], "Loading…"))
+}
+
+@(test)
+a_widget_the_list_drops_before_its_first_tree_is_dropped :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	retained.set_list(&f.store, {"a", "b"})
+	retained.set_list(&f.store, {"b"})
+	ids := retained.widgets(&f.store)
+	defer delete(ids)
+	testing.expect_value(t, len(ids), 1)
+	testing.expect_value(t, ids[0], "b")
+}
+
+@(test)
+removing_a_widget_clears_where_it_was_and_moves_the_rest_up :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	put(t, &f, "a", card("First"))
+	put(t, &f, "b", card("Second"))
+	retained.set_list(&f.store, {"a", "b"})
+	testing.expect(t, paint(&f))
+	gone := rect_of(t, &f, "a", 1)
+	before := rect_of(t, &f, "b", 1)
+
+	testing.expect(t, retained.remove(&f.store, "a"))
+	testing.expect(t, !retained.remove(&f.store, "a"))
+	testing.expect(t, retained.has_pending(&f.store))
+	testing.expect(t, paint(&f))
+	after := rect_of(t, &f, "b", 1)
+	testing.expect(t, after.y < before.y)
+	covers := false
+	for r in f.rec.last.list.damage {
+		covers |= r.y <= gone.y && r.y + r.h >= gone.y + gone.h
+	}
+	testing.expect(t, covers, "the removed widget's place was not cleared")
+	testing.expect(t, !retained.has_pending(&f.store))
+}
+
+@(test)
+a_host_state_replaces_the_tree_until_the_next_one :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	put(t, &f, "a", card("Real"))
+	testing.expect(t, !retained.set_host_state(&f.store, "missing", .Stopped_Responding))
+	testing.expect(t, retained.set_host_state(&f.store, "a", .Stopped_Responding))
+	testing.expect(t, paint(&f))
+	texts := glyph_texts(f.rec.last.list)
+	defer delete(texts)
+	// The fixed font is wide, so the status line is cut short; its start is what shows.
+	testing.expect(t, slice.any_of_proc(texts[:], proc(text: string) -> bool {return strings.has_prefix(text, "Stopped")}))
+
+	put(t, &f, "a", card("Real"))
+	sum, _ := retained.summary(&f.store, "a")
+	testing.expect_value(t, sum.host, nil)
 }

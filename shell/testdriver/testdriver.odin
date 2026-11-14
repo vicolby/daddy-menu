@@ -4,6 +4,9 @@
 // Every painted glyph run also goes through the glyph atlas, which lives as long as the driver and so survives the
 // popover closing, so a test can count the glyphs rasterized across a close and reopen.
 //
+// The core's widget messages (widget list, tree, removed) reach the store as they do in the app: each command first
+// applies whatever the supervisor has delivered, so a test polls tree-summary until the widgets it expects are there.
+//
 // Commands arrive one per line on stdin and each is answered on stdout.
 // A command is answered "ok", except put-tree returns "ok stored" or "ok unchanged".
 // Failures return "error: <why>". A query is answered "ok <n>" followed by n lines.
@@ -11,6 +14,8 @@
 //
 //	open-popover, close-popover   open or close the popover, as a tray click would
 //	put-tree <widget> <hex>       hand the retained store a widget's view tree, in place of the wire
+//	host-state <widget> <state>   draw a host state (loading or stopped) in the widget's place, as the shell does when the core cannot
+//	remove <widget>               drop a widget, as the core's widget-removed message does
 //	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center
 //	type <text>                   record non-empty text while the popover is visible
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, and whether it is pending or painted
@@ -30,7 +35,9 @@ import "../atlas"
 import "../draw"
 import "../layout"
 import "../popover"
+import "../kit"
 import "../retained"
+import "../session"
 
 // SCALE is the backing scale of the driver's window.
 SCALE :: 1
@@ -41,6 +48,7 @@ Driver :: struct {
 	text:         atlas.Text,
 	text_ready:   bool,
 	popover:      ^popover.Popover,
+	inbox:        ^session.Inbox,
 	store:        retained.Store,
 	recording:    draw.Recording_Painter,
 	measurer:     layout.Fixed_Measurer,
@@ -50,9 +58,10 @@ Driver :: struct {
 }
 
 // init makes a driver of p. Text is measured at a fixed advance, so layouts are exact on every machine.
-init :: proc(d: ^Driver, p: ^popover.Popover) {
+init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 	d^ = Driver {
 		popover  = p,
+		inbox    = inbox,
 		measurer = {advance = 7, metrics = {ascent = 10, descent = 3}},
 	}
 	retained.init(&d.store, layout.fixed_measurer(&d.measurer), 0)
@@ -161,8 +170,22 @@ print :: proc(reply: Reply) {
 
 // execute runs one command. The caller must call paint_wanted before printing the reply.
 execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
+	if session.drain(d.inbox, &d.store) && popover.is_visible(d.popover) {
+		d.frame_wanted = true
+	}
 	name, rest := split_word(command)
 	switch name {
+	case "host-state":
+		return host_state(d, rest, allocator)
+	case "remove":
+		widget, _ := split_word(rest)
+		if !retained.remove(&d.store, widget) {
+			return {err = fmt.aprintf("no widget %q", widget, allocator = allocator)}
+		}
+		if popover.is_visible(d.popover) {
+			d.frame_wanted = true
+		}
+		return {head = "ok"}
 	case "open-popover":
 		popover.open(d.popover)
 		return {head = "ok"}
@@ -197,6 +220,26 @@ split_word :: proc(text: string) -> (word, rest: string) {
 		return s, ""
 	}
 	return s[:end], strings.trim_left_space(s[end:])
+}
+
+host_state :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
+	widget, name := split_word(args)
+	state: kit.Host_State
+	switch name {
+	case "loading":
+		state = .Loading
+	case "stopped":
+		state = .Stopped_Responding
+	case:
+		return {err = "usage: host-state <widget> <loading|stopped>"}
+	}
+	if !retained.set_host_state(&d.store, widget, state) {
+		return {err = fmt.aprintf("no widget %q", widget, allocator = allocator)}
+	}
+	if popover.is_visible(d.popover) {
+		d.frame_wanted = true
+	}
+	return {head = "ok"}
 }
 
 put_tree :: proc(d: ^Driver, args: string) -> Reply {
@@ -275,13 +318,14 @@ tree_summary :: proc(d: ^Driver, args: string, allocator := context.allocator) -
 	for id, i in ids {
 		sum, _ := retained.summary(&d.store, id)
 		lines[i] = fmt.aprintf(
-			"widget=%s nodes=%d root_hash=%016x bytes=%d pending=%t painted=%t",
+			"widget=%s nodes=%d root_hash=%016x bytes=%d pending=%t painted=%t host=%v",
 			id,
 			sum.nodes,
 			sum.root_hash,
 			sum.bytes,
 			sum.pending,
 			sum.painted,
+			sum.host,
 			allocator = allocator,
 		)
 	}
@@ -322,7 +366,7 @@ draw_list :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 
 counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	c := d.store.counters
-	lines := make([]string, 13, allocator)
+	lines := make([]string, 14, allocator)
 	lines[0] = fmt.aprintf("puts %d", c.puts, allocator = allocator)
 	lines[1] = fmt.aprintf("unchanged %d", c.unchanged, allocator = allocator)
 	lines[2] = fmt.aprintf("rejected %d", c.rejected, allocator = allocator)
@@ -336,5 +380,6 @@ counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	lines[10] = fmt.aprintf("glyphs_rasterized %d", d.text.atlas.counters.rasterized, allocator = allocator)
 	lines[11] = fmt.aprintf("glyph_hits %d", d.text.atlas.counters.hits, allocator = allocator)
 	lines[12] = fmt.aprintf("atlas_bytes %d", atlas.bytes(&d.text.atlas), allocator = allocator)
+	lines[13] = fmt.aprintf("core_messages %d", session.received(d.inbox), allocator = allocator)
 	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines}
 }

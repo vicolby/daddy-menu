@@ -7,18 +7,8 @@ import "base:builtin"
 import "../layout"
 import "../tokens"
 
-// Fill names the color role a quad, path, or glyph run is painted with.
-Fill :: enum u8 {
-	Card,
-	Badge,
-	Button,
-	Progress_Track,
-	Progress_Fill,
-	Status_Ok,
-	Status_Unavailable,
-	Status_Sign_In_Required,
-	Status_Stale,
-}
+// Fill names the color role a quad, path, or glyph run is painted with. The roles and their colors are the tokens' Role.
+Fill :: tokens.Role
 
 // Point is one path vertex.
 Point :: struct {
@@ -47,6 +37,8 @@ Glyph_Run :: struct {
 	x:        f32,
 	baseline: f32,
 	width:    f32,
+	// fill is the color role of the text. The zero value is the color of body text.
+	fill:     Fill,
 	// clip, when set, crops the run's ink to that rectangle, so ink never lands outside the node whose damage clears it.
 	clip:     Maybe(layout.Rect),
 }

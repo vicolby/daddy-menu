@@ -267,6 +267,66 @@ a_subtree_layout_matches_laying_the_whole_tree_out :: proc(t: ^testing.T) {
 }
 
 @(test)
+fractional_damage_selects_every_neighbor_in_the_rounded_region :: proc(t: ^testing.T) {
+	box_starts := [3]f32{0, 21, 43}
+	row_starts := [3]f32{0, 37, 75}
+	for kind in ([?]abi.Node_Kind{.Box, .Row}) {
+		for scale in ([?]f32{1, 2}) {
+			for changed in 0 ..< 3 {
+				f: Fixture
+				measurer := layout.Fixed_Measurer{advance = 10, metrics = {ascent = 10.5, descent = 3}}
+				width: f32 = 73.5 if kind == .Box else 104.5
+				retained.init(&f.store, layout.fixed_measurer(&measurer), width)
+				retained.set_visible(&f.store, true)
+				defer teardown(&f)
+				specs := []Spec{
+					{key = 1, kind = kind, parent = -1},
+					{key = 2, kind = .Button, parent = 0, text = "a"},
+					{key = 3, kind = .Button, parent = 0, text = "b"},
+					{key = 4, kind = .Button, parent = 0, text = "c"},
+				}
+				put(t, &f, "a", encode(specs))
+				initial: draw.Draw_List
+				defer draw.destroy(&initial)
+				testing.expect(t, retained.frame(&f.store, &initial, scale))
+				leaf := rect_of(t, &f, "a", u64(changed + 2))
+				testing.expect_value(t, leaf.h, f32(21.5))
+				specs[changed + 1].text = "x"
+				put(t, &f, "a", encode(specs))
+				testing.expect(t, retained.paint(&f.store, draw.recording_painter(&f.rec), scale))
+				list := f.rec.last.list
+				want := leaf
+				if scale == 1 {
+					want.h = 22
+					if kind == .Box {
+						want.y = box_starts[changed]
+						want.w = 74
+					} else {
+						want.x = row_starts[changed]
+						want.w = 30
+					}
+				}
+				testing.expect_value(t, len(list.damage), 1)
+				testing.expect_value(t, list.damage[0], want)
+				first, count := changed, 1
+				if kind == .Box && scale == 1 && changed < 2 {
+					first, count = 0, 2
+				}
+				quads := 0
+				for op in list.ops {
+					if quad, ok := op.(draw.Quad); ok {
+						testing.expect_value(t, quad.rect, rect_of(t, &f, "a", u64(first + quads + 2)))
+						quads += 1
+					}
+				}
+				testing.expect_value(t, quads, count)
+				testing.expect(t, !retained.frame(&f.store, &initial, scale))
+			}
+		}
+	}
+}
+
+@(test)
 a_leaf_that_changes_height_relayouts_and_damages_what_moved :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(&f)

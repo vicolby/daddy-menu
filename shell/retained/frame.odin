@@ -20,16 +20,24 @@ dirty_region :: proc(s: ^Store) -> []layout.Rect {
 // frame builds the draw list for the damage, makes what it describes the painted state, and reports whether there is
 // anything to paint. While no window is visible it does nothing, so trees received then wait for the window.
 // list is cleared first. A painter clears damage to the window background before it paints the ops.
-frame :: proc(s: ^Store, list: ^draw.Draw_List) -> bool {
+frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 	draw.clear(list)
 	if !s.visible {
 		return false
 	}
+	assert(scale > 0 && scale < max(f32))
 	prepare(s)
-	append(&list.damage, ..s.damage[:])
-	if len(s.damage) > 0 {
+	for r in s.damage {
+		x0 := math.floor(r.x * scale) / scale
+		y0 := math.floor(r.y * scale) / scale
+		x1 := math.ceil((r.x + r.w) * scale) / scale
+		y1 := math.ceil((r.y + r.h) * scale) / scale
+		append(&list.damage, layout.Rect{x0, y0, x1 - x0, y1 - y0})
+	}
+	merge_damage(&list.damage)
+	if len(list.damage) > 0 {
 		for e in s.order {
-			emit_entry(e, s.damage[:], list)
+			emit_entry(e, list.damage[:], list)
 		}
 		s.counters.frames += 1
 		s.counters.ops += len(list.ops)
@@ -39,10 +47,10 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List) -> bool {
 }
 
 // paint is frame followed by handing a non-empty draw list to painter.
-paint :: proc(s: ^Store, painter: draw.Painter) -> bool {
+paint :: proc(s: ^Store, painter: draw.Painter, scale: f32 = 1) -> bool {
 	list: draw.Draw_List
 	defer draw.destroy(&list)
-	if !frame(s, &list) {
+	if !frame(s, &list, scale) {
 		return false
 	}
 	painter.paint(painter.data, list)

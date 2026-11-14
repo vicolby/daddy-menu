@@ -2,13 +2,59 @@
 package metal_test
 
 import "core:testing"
+import "core:slice"
 import CA "vendor:darwin/QuartzCore"
 import "../../shell/draw"
 import "../../shell/layout"
 import "../../shell/metal"
+import "../../shell/retained"
+import "../treegen"
 
 WIDTH :: f32(160)
 HEIGHT :: f32(100)
+
+@(test)
+fractional_button_updates_preserve_unchanged_neighbors :: proc(t: ^testing.T) {
+	for scale in ([?]f32{1, 2}) {
+		p, ok := make_painter(t, scale)
+		if !ok {
+			return
+		}
+		defer metal.destroy(&p)
+		measurer := layout.Fixed_Measurer{advance = 10, metrics = {ascent = 10.5, descent = 3}}
+		store: retained.Store
+		retained.init(&store, layout.fixed_measurer(&measurer), WIDTH)
+		defer retained.destroy(&store)
+		retained.set_visible(&store, true)
+		specs := []treegen.Spec{
+			{key = 1, kind = .Box, parent = -1},
+			{key = 2, kind = .Button, parent = 0, text = "a"},
+			{key = 3, kind = .Button, parent = 0, text = "b"},
+			{key = 4, kind = .Button, parent = 0, text = "c"},
+		}
+		encoded := treegen.encode(specs)
+		retained.put(&store, "buttons", encoded)
+		delete(encoded)
+		testing.expect(t, retained.paint(&store, metal.painter(&p), scale))
+		before := make([]byte, p.width * p.height * 4)
+		after := make([]byte, len(before))
+		defer delete(before)
+		defer delete(after)
+		testing.expect(t, metal.read_pixels(&p, before))
+		if scale == 1 {
+			expect_near(t, pixel(before, p.width, 10, 21), {182, 86, 19, 191})
+		}
+		for changed in 0 ..< 3 {
+			specs[changed + 1].text = "x"
+			encoded = treegen.encode(specs)
+			retained.put(&store, "buttons", encoded)
+			delete(encoded)
+			testing.expect(t, retained.paint(&store, metal.painter(&p), scale))
+			testing.expect(t, metal.read_pixels(&p, after))
+			testing.expect(t, slice.equal(before, after), "partial update changed unchanged quad pixels")
+		}
+	}
+}
 
 @(test)
 every_fill_role_has_a_renderer_color :: proc(t: ^testing.T) {

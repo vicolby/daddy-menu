@@ -456,9 +456,9 @@ func TestKeepRetainsTheChangesAndCompletesTheSession(t *testing.T) {
 
 func TestTheAgentProcessExistsOnlyWhileTheTurnRuns(t *testing.T) {
 	r := newRig(t)
-	pidFile, release := r.sentinel("pid"), r.sentinel("release")
-	r.submit("pid "+pidFile, "wait "+release)
-	r.waitFor(pidFile)
+	pidFile, ready, release := r.sentinel("pid"), r.sentinel("ready"), r.sentinel("release")
+	r.submit("pid "+pidFile, "signal "+ready, "wait "+release)
+	r.waitFor(ready)
 	pid := readPid(t, pidFile)
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Fatalf("agent %d is not running during the turn: %v", pid, err)
@@ -473,9 +473,9 @@ func TestTheAgentProcessExistsOnlyWhileTheTurnRuns(t *testing.T) {
 
 func TestCancelingAHungTurnStopsTheAgent(t *testing.T) {
 	r := newRig(t)
-	pidFile := r.sentinel("pid")
-	r.submit("write weather/main.go x", "pid "+pidFile, "wait "+r.sentinel("release"))
-	r.waitFor(pidFile)
+	pidFile, ready := r.sentinel("pid"), r.sentinel("ready")
+	r.submit("write weather/main.go x", "pid "+pidFile, "signal "+ready, "wait "+r.sentinel("release"))
+	r.waitFor(ready)
 	pid := readPid(t, pidFile)
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Fatalf("agent %d is not running before cancel: %v", pid, err)

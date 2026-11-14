@@ -13,6 +13,7 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
+	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/turn"
@@ -46,8 +47,8 @@ func run(args []string, stderr io.Writer) int {
 			cancel()
 		}()
 	}
-	workspace, store := seedWorkspace(stderr)
-	if err := serve(ctx, *socket, workspace, store, stderr); err != nil {
+	dir, workspace, store := seedWorkspace(stderr)
+	if err := serve(ctx, *socket, dir, workspace, store, stderr); err != nil {
 		if ctx.Err() != nil {
 			fmt.Fprintln(stderr, "core: shell gone, exiting")
 			return 0
@@ -58,9 +59,10 @@ func run(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// seedWorkspace restores the managed defaults and returns the extension workspace and the change session snapshot store.
+// seedWorkspace restores the managed defaults and returns the state directory, the extension workspace,
+// and the change session snapshot store.
 // A failure is logged with its path and never stops launch; the paths are empty when the state directory is unknown.
-func seedWorkspace(stderr io.Writer) (workspace, store string) {
+func seedWorkspace(stderr io.Writer) (dir, workspace, store string) {
 	logErr := func(err error) { logSeedErr(stderr, err) }
 	exe, err := os.Executable()
 	if err == nil {
@@ -68,19 +70,19 @@ func seedWorkspace(stderr io.Writer) (workspace, store string) {
 	}
 	if err != nil {
 		logErr(err)
-		return "", ""
+		return "", "", ""
 	}
 	home, _ := os.UserHomeDir()
-	dir, err := statedir.Dir(exe, home)
+	dir, err = statedir.Dir(exe, home)
 	if err != nil {
 		logErr(err)
-		return "", ""
+		return "", "", ""
 	}
 	workspace, store = statedir.Workspace(dir), statedir.Snapshots(dir)
 	set, err := seed.Defaults()
 	if err != nil {
 		logErr(err)
-		return workspace, store
+		return dir, workspace, store
 	}
 	report, err := seed.Seed(workspace, set)
 	if report.Workspace != "" {
@@ -89,7 +91,7 @@ func seedWorkspace(stderr io.Writer) (workspace, store string) {
 	if err != nil {
 		logErr(err)
 	}
-	return workspace, store
+	return dir, workspace, store
 }
 
 // logSeedErr logs each failure joined into err on its own line.
@@ -103,7 +105,7 @@ func logSeedErr(stderr io.Writer, err error) {
 	fmt.Fprintf(stderr, "core: seed: %v\n", err)
 }
 
-func serve(ctx context.Context, socket, workspace, store string, stderr io.Writer) error {
+func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.Writer) error {
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return err
@@ -123,6 +125,16 @@ func serve(ctx context.Context, socket, workspace, store string, stderr io.Write
 	stopLifetime := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stopLifetime()
 	fmt.Fprintf(stderr, "core: negotiated protocol %s\n", srv.Version())
+
+	// Every widget's first tree goes out now, before the shell asks for anything.
+	// Without a state directory there is no workspace to discover, so no widgets.
+	if dir != "" {
+		reg, err := registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: srv, Log: stderr})
+		if err != nil {
+			return fmt.Errorf("launch render: %w", err)
+		}
+		defer reg.Close()
+	}
 
 	// No agent adapter ships yet, so a turn is accepted, fails, and says so.
 	runner := turn.New(turn.Config{

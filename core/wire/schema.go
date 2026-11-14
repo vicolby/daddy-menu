@@ -27,6 +27,12 @@ const (
 	KindUndo uint16 = 7
 	// KindChangeActionResult is the core reporting what happened to a Keep or an Undo.
 	KindChangeActionResult uint16 = 8
+	// KindWidgetTree is the core sending one widget's current view tree.
+	KindWidgetTree uint16 = 9
+	// KindWidgetRemoved is the core reporting that a widget is gone.
+	KindWidgetRemoved uint16 = 10
+	// KindWidgetList is the core sending the widgets in the order the built-in column shows them.
+	KindWidgetList uint16 = 11
 )
 
 // ProtocolMajor and ProtocolMinor are the protocol version this host speaks.
@@ -168,6 +174,38 @@ type ChangeActionResult struct {
 // Kind reports the change action result frame kind.
 func (ChangeActionResult) Kind() uint16 { return KindChangeActionResult }
 
+// WidgetTree is the core sending one widget's current view tree.
+// Tree is the encoding of sdk/abi, forwarded as the core received it from the extension or generated for an error card.
+type WidgetTree struct {
+	ExtensionID string
+	Tree        []byte
+}
+
+// Kind reports the widget tree frame kind.
+func (WidgetTree) Kind() uint16 { return KindWidgetTree }
+
+// WidgetRemoved is the core reporting that a widget is gone, so the shell drops its retained tree.
+type WidgetRemoved struct {
+	ExtensionID string
+}
+
+// Kind reports the widget removed frame kind.
+func (WidgetRemoved) Kind() uint16 { return KindWidgetRemoved }
+
+// WidgetEntry is one widget of a WidgetList.
+type WidgetEntry struct {
+	ExtensionID string
+}
+
+// WidgetList is the core sending every widget's extension id in built-in column order.
+// It replaces the previous list whole.
+type WidgetList struct {
+	Widgets []WidgetEntry
+}
+
+// Kind reports the widget list frame kind.
+func (WidgetList) Kind() uint16 { return KindWidgetList }
+
 // Schema is the wire contract the generator and the Go codec share.
 func Schema() codecgen.Schema {
 	return codecgen.Schema{
@@ -199,6 +237,6 @@ func Schema() codecgen.Schema {
 			{Name: "ActionKeep", Type: codecgen.U8, Value: uint64(ActionKeep)},
 			{Name: "ActionUndo", Type: codecgen.U8, Value: uint64(ActionUndo)},
 		},
-		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}),
+		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}),
 	}
 }

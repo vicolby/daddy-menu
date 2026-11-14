@@ -23,6 +23,9 @@ KIND_TURN_RESULT :: u16(5)
 KIND_KEEP :: u16(6)
 KIND_UNDO :: u16(7)
 KIND_CHANGE_ACTION_RESULT :: u16(8)
+KIND_WIDGET_TREE :: u16(9)
+KIND_WIDGET_REMOVED :: u16(10)
+KIND_WIDGET_LIST :: u16(11)
 PROTOCOL_MAJOR :: u16(1)
 PROTOCOL_MINOR :: u16(0)
 ROLE_SHELL :: u8(1)
@@ -36,7 +39,7 @@ OUTCOME_CHANGED_NOTHING :: u8(2)
 OUTCOME_FAILED :: u8(3)
 SURFACE_EXTENSION :: u8(1)
 SURFACE_LAYOUT :: u8(2)
-SURFACE_S_D_K :: u8(3)
+SURFACE_SDK :: u8(3)
 SURFACE_INSTRUCTIONS :: u8(4)
 SURFACE_RECIPES :: u8(5)
 SURFACE_OTHER :: u8(6)
@@ -50,6 +53,9 @@ Change_Entry :: struct {
 	surface: u8,
 	name: string,
 	kind: u8,
+}
+Widget_Entry :: struct {
+	extension_id: string,
 }
 Hello :: struct {
 	protocol_major: u16,
@@ -82,6 +88,16 @@ Change_Action_Result :: struct {
 	ok: bool,
 	detail: string,
 }
+Widget_Tree :: struct {
+	extension_id: string,
+	tree: []byte,
+}
+Widget_Removed :: struct {
+	extension_id: string,
+}
+Widget_List :: struct {
+	widgets: []Widget_Entry,
+}
 
 // Message is one typed frame payload.
 Message :: union {
@@ -93,6 +109,9 @@ Message :: union {
 	Keep,
 	Undo,
 	Change_Action_Result,
+	Widget_Tree,
+	Widget_Removed,
+	Widget_List,
 }
 
 // destroy releases what read allocated for msg: its strings and lists.
@@ -110,6 +129,12 @@ destroy :: proc(msg: Message) {
 	case Undo:
 	case Change_Action_Result:
 		destroy_change_action_result(m)
+	case Widget_Tree:
+		destroy_widget_tree(m)
+	case Widget_Removed:
+		destroy_widget_removed(m)
+	case Widget_List:
+		destroy_widget_list(m)
 	}
 }
 
@@ -174,6 +199,12 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 		msg, err = decode_undo(payload)
 	case KIND_CHANGE_ACTION_RESULT:
 		msg, err = decode_change_action_result(payload)
+	case KIND_WIDGET_TREE:
+		msg, err = decode_widget_tree(payload)
+	case KIND_WIDGET_REMOVED:
+		msg, err = decode_widget_removed(payload)
+	case KIND_WIDGET_LIST:
+		msg, err = decode_widget_list(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -202,6 +233,12 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_undo(w, m)
 	case Change_Action_Result:
 		return write_change_action_result(w, m)
+	case Widget_Tree:
+		return write_widget_tree(w, m)
+	case Widget_Removed:
+		return write_widget_removed(w, m)
+	case Widget_List:
+		return write_widget_list(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -211,6 +248,11 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 @(private)
 destroy_change_entry :: proc(r: Change_Entry) {
 	delete(r.name)
+}
+
+@(private)
+destroy_widget_entry :: proc(r: Widget_Entry) {
+	delete(r.extension_id)
 }
 
 @(private)
@@ -522,6 +564,130 @@ write_change_action_result :: proc(w: io.Writer, m: Change_Action_Result) -> (er
 }
 
 @(private)
+destroy_widget_tree :: proc(m: Widget_Tree) {
+	delete(m.extension_id)
+	delete(m.tree)
+}
+
+@(private)
+decode_widget_tree :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Widget_Tree
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_widget_tree(m)
+	}
+	m.extension_id, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.tree, ok = read_bytes(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_widget_tree :: proc(w: io.Writer, m: Widget_Tree) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_string(&payload, m.extension_id)
+	append_bytes(&payload, m.tree)
+	return write_frame(w, KIND_WIDGET_TREE, payload[:])
+}
+
+@(private)
+destroy_widget_removed :: proc(m: Widget_Removed) {
+	delete(m.extension_id)
+}
+
+@(private)
+decode_widget_removed :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Widget_Removed
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_widget_removed(m)
+	}
+	m.extension_id, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_widget_removed :: proc(w: io.Writer, m: Widget_Removed) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_string(&payload, m.extension_id)
+	return write_frame(w, KIND_WIDGET_REMOVED, payload[:])
+}
+
+@(private)
+destroy_widget_list :: proc(m: Widget_List) {
+	for rec in m.widgets {
+		destroy_widget_entry(rec)
+	}
+	delete(m.widgets)
+}
+
+@(private)
+decode_widget_list :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Widget_List
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_widget_list(m)
+	}
+	count_widgets: int
+	count_widgets, ok = read_count(payload, &off)
+	if !ok || count_widgets > (len(payload) - off) / 4 {
+		err.kind = .Protocol
+		return
+	}
+	m.widgets = make([]Widget_Entry, count_widgets)
+	for i_widgets in 0 ..< count_widgets {
+		m.widgets[i_widgets].extension_id, ok = read_string(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_widget_list :: proc(w: io.Writer, m: Widget_List) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_u32(&payload, u32(len(m.widgets)))
+	for rec in m.widgets {
+		append_string(&payload, rec.extension_id)
+	}
+	return write_frame(w, KIND_WIDGET_LIST, payload[:])
+}
+
+@(private)
 read_u8 :: proc(payload: []byte, off: ^int) -> (v: u8, ok: bool) {
 	if off^ + 1 > len(payload) {
 		return
@@ -589,6 +755,19 @@ read_string :: proc(payload: []byte, off: ^int) -> (v: string, ok: bool) {
 }
 
 @(private)
+read_bytes :: proc(payload: []byte, off: ^int) -> (v: []byte, ok: bool) {
+	n: int
+	n, ok = read_count(payload, off)
+	if !ok {
+		return
+	}
+	v = make([]byte, n)
+	copy(v, payload[off^:off^ + n])
+	off^ += n
+	return
+}
+
+@(private)
 append_u8 :: proc(buf: ^[dynamic]byte, v: u8) {
 	append(buf, v)
 }
@@ -616,6 +795,12 @@ append_bool :: proc(buf: ^[dynamic]byte, v: bool) {
 append_string :: proc(buf: ^[dynamic]byte, v: string) {
 	append_u32(buf, u32(len(v)))
 	append(buf, ..transmute([]byte)v)
+}
+
+@(private)
+append_bytes :: proc(buf: ^[dynamic]byte, v: []byte) {
+	append_u32(buf, u32(len(v)))
+	append(buf, ..v)
 }
 
 @(private)

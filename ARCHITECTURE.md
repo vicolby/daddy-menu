@@ -133,7 +133,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   It diffs by key and hash, re-lays out dirty subtrees when their geometry can be spliced safely, and otherwise lays out the affected widget in full.
   The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the test adapter, and the [Metal painter's package comment](shell/metal/painter.odin) documents its supported operations and canvas rendering.
   This pipeline currently runs only in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
-  Trees are injected there and accepted input is recorded locally; tree delivery and input over the wire, including core and Wasm integration, remain pending.
+  Trees are injected there and accepted input is recorded locally; the core now sends each widget's tree over the wire, but the shell does not yet consume it, and input over the wire, including core and Wasm integration, remains pending.
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, but nothing feeds it draw lists until the retained store is connected to the wire.
@@ -152,6 +152,7 @@ The rendering decision that matters most: **extension code produces a view tree,
 
 - **Launch.**
   At every core start, including a restart, the core instantiates the root layout and every widget in it and calls each one's `render` once, with the popover still closed, so the shell holds a tree for every widget before the first click.
+  The [extension registry](core/registry/registry.go) does this: it discovers the extensions in the workspace, builds and instantiates each view module, and sends the ordered widget list and each widget's tree over the wire as `widget_list` and `widget_tree`, skipping a tree whose root hash equals the last one sent for that widget and sending `widget_removed` for an extension that is gone; the layout `render` and `shown` delivery below are not in the registry yet.
   It then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
   The shell only stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show; a widget whose view fails to build or instantiate gets the host-generated error card of build and load step 5 as its tree instead.
 - **Opening the popover.**

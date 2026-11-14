@@ -1,0 +1,397 @@
+package registry_test
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vicolby/daddy-menu/core/registry"
+	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/core/wire"
+	"github.com/vicolby/daddy-menu/core/wireserver"
+	"github.com/vicolby/daddy-menu/sdk/abi"
+	"github.com/vicolby/daddy-menu/tests/wireclient"
+)
+
+// hangGuard only fails a test that would otherwise hang; no test waits for it to pass.
+const hangGuard = 5 * time.Minute
+
+// widgetSource is a view module whose one text node says %s.
+const widgetSource = `package main
+
+import (
+	"unsafe"
+
+	"github.com/vicolby/daddy-menu/sdk/view"
+)
+
+func main() {}
+
+var out []byte
+
+//go:wasmexport render
+func render(ptr, n uint32) uint64 {
+	tree, err := view.Finish(view.Column(view.Text(%q)))
+	if err != nil {
+		panic(err)
+	}
+	out = tree
+	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+}
+`
+
+const brokenSource = "package main\n\nfunc main() { undefinedName() }\n"
+
+type rig struct {
+	t         *testing.T
+	scratch   string
+	workspace string
+	stateDir  string
+	srv       *wireserver.Server
+	client    *wireclient.Client
+	received  chan any
+}
+
+// newRig seeds a temp workspace and connects a wire test client to a server.
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	scratch, err := os.MkdirTemp("", "dm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(scratch) })
+	r := &rig{t: t, scratch: scratch, workspace: filepath.Join(scratch, "extensions"), stateDir: filepath.Join(scratch, "state"), received: make(chan any, 64)}
+	set, err := seed.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Seed(r.workspace, set); err != nil {
+		t.Fatal(err)
+	}
+	// The seeded starter has no render export yet, and these tests are about the fixtures.
+	if err := os.RemoveAll(filepath.Join(r.workspace, "starter")); err != nil {
+		t.Fatal(err)
+	}
+	r.connect()
+	return r
+}
+
+// connect dials a fresh server and client, replacing any earlier pair.
+func (r *rig) connect() {
+	t := r.t
+	t.Helper()
+	sock := filepath.Join(r.scratch, "s")
+	os.Remove(sock)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan *wireserver.Server, 1)
+	go func() {
+		srv, err := wireserver.Serve(context.Background(), ln)
+		if err != nil {
+			t.Error(err)
+		}
+		served <- srv
+	}()
+	client, err := wireclient.Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	if _, err := client.Handshake(wireclient.Current()); err != nil {
+		t.Fatal(err)
+	}
+	r.srv = <-served
+	if r.srv == nil {
+		t.FailNow()
+	}
+	t.Cleanup(func() { r.srv.Close() })
+	r.client = client
+	received := make(chan any, 64)
+	r.received = received
+	go func() {
+		for {
+			msg, err := client.Receive()
+			if err != nil {
+				close(received)
+				return
+			}
+			received <- msg
+		}
+	}()
+}
+
+// extension writes a view module for extension id, with the go.mod the seeder gives shipped extensions.
+func (r *rig) extension(id, source string) {
+	r.t.Helper()
+	gomod := strings.ReplaceAll(`module starter
+
+go 1.26
+
+require SDK v0.0.0
+
+replace SDK => ../sdk
+`, "starter", id)
+	set, err := seed.Defaults()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	header := string(set.Files["starter/go.mod"])
+	if header != "" {
+		gomod = strings.ReplaceAll(header, "module starter", "module "+id)
+	}
+	write(r.t, filepath.Join(r.workspace, id, "go.mod"), gomod)
+	write(r.t, filepath.Join(r.workspace, id, "view", "main.go"), source)
+}
+
+func (r *rig) widget(id, text string) { r.extension(id, fmt.Sprintf(widgetSource, text)) }
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *rig) start() *registry.Registry {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: r.srv})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(reg.Close)
+	return reg
+}
+
+// sentinel is a message no registry sends, so everything before it on the wire was the registry's.
+var sentinel = wire.Visibility{Visible: true}
+
+// drain returns everything the client receives up to the sentinel.
+func (r *rig) drain() []any {
+	r.t.Helper()
+	if err := r.srv.Send(sentinel); err != nil {
+		r.t.Fatal(err)
+	}
+	var got []any
+	timeout := time.After(hangGuard)
+	for {
+		select {
+		case msg, ok := <-r.received:
+			if !ok {
+				r.t.Fatal("wire closed before the sentinel")
+			}
+			if msg == any(sentinel) {
+				return got
+			}
+			got = append(got, msg)
+		case <-timeout:
+			r.t.Fatal("timed out waiting for the sentinel")
+		}
+	}
+}
+
+// trees returns the received trees by extension id and fails on a second tree for one id.
+func trees(t *testing.T, msgs []any) map[string]wire.WidgetTree {
+	t.Helper()
+	out := map[string]wire.WidgetTree{}
+	for _, m := range msgs {
+		if w, ok := m.(wire.WidgetTree); ok {
+			if _, dup := out[w.ExtensionID]; dup {
+				t.Fatalf("two trees for %s", w.ExtensionID)
+			}
+			out[w.ExtensionID] = w
+		}
+	}
+	return out
+}
+
+func list(t *testing.T, msgs []any) []string {
+	t.Helper()
+	var ids []string
+	n := 0
+	for _, m := range msgs {
+		if l, ok := m.(wire.WidgetList); ok {
+			n++
+			ids = nil
+			for _, w := range l.Widgets {
+				ids = append(ids, w.ExtensionID)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("got %d widget lists, want 1", n)
+	}
+	return ids
+}
+
+// texts returns every string a tree's nodes carry.
+func texts(t *testing.T, raw []byte) []string {
+	t.Helper()
+	tree, err := abi.Decode(raw)
+	if err != nil {
+		t.Fatalf("tree does not decode: %v", err)
+	}
+	var out []string
+	for _, n := range tree.Nodes {
+		for _, p := range n.Props {
+			if p.Type == abi.TypeString {
+				out = append(out, p.Str)
+			}
+		}
+	}
+	return out
+}
+
+func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
+	r := newRig(t)
+	r.widget("zulu", "last")
+	r.widget("alpha", "first")
+	r.start()
+
+	got := r.drain()
+	if ids := list(t, got); !slices.Equal(ids, []string{"alpha", "zulu"}) {
+		t.Fatalf("widget list %v, want ordered by extension id", ids)
+	}
+	if _, ok := got[0].(wire.WidgetList); !ok {
+		t.Fatalf("first message is %T, want the widget list", got[0])
+	}
+	byID := trees(t, got)
+	for id, text := range map[string]string{"alpha": "first", "zulu": "last"} {
+		w, ok := byID[id]
+		if !ok {
+			t.Fatalf("no tree for %s", id)
+		}
+		if !slices.Contains(texts(t, w.Tree), text) {
+			t.Fatalf("%s tree %v lacks %q", id, texts(t, w.Tree), text)
+		}
+	}
+}
+
+func TestBuildFailureIsAnErrorCardWithSanitizedReason(t *testing.T) {
+	r := newRig(t)
+	r.widget("good", "fine")
+	r.extension("broken", brokenSource)
+	r.start()
+
+	got := r.drain()
+	byID := trees(t, got)
+	if len(byID) != 2 {
+		t.Fatalf("got trees for %d widgets, want 2", len(byID))
+	}
+	card := strings.Join(texts(t, byID["broken"].Tree), "\n")
+	if !strings.Contains(card, "undefinedName") {
+		t.Fatalf("error card lacks the compiler's reason:\n%s", card)
+	}
+	if strings.Contains(card, r.scratch) {
+		t.Fatalf("error card leaks a path:\n%s", card)
+	}
+	if !slices.Contains(texts(t, byID["good"].Tree), "fine") {
+		t.Fatal("a failing widget stopped the others")
+	}
+}
+
+func TestInstantiateFailureIsAnErrorCard(t *testing.T) {
+	r := newRig(t)
+	// A module that builds but has no render export cannot render.
+	r.extension("mute", "package main\n\nfunc main() {}\n")
+	r.start()
+
+	byID := trees(t, r.drain())
+	card := strings.Join(texts(t, byID["mute"].Tree), "\n")
+	if card == "" || strings.Contains(card, r.scratch) {
+		t.Fatalf("error card %q", card)
+	}
+}
+
+func TestRestartResendsEveryTree(t *testing.T) {
+	r := newRig(t)
+	r.widget("alpha", "first")
+	r.widget("beta", "second")
+	reg := r.start()
+	first := trees(t, r.drain())
+	reg.Close()
+
+	r.connect()
+	r.start()
+	again := r.drain()
+	second := trees(t, again)
+	if len(second) != 2 {
+		t.Fatalf("restart sent %d trees, want 2", len(second))
+	}
+	for id, w := range first {
+		if string(second[id].Tree) != string(w.Tree) {
+			t.Fatalf("%s tree changed across restart", id)
+		}
+	}
+	list(t, again)
+}
+
+func TestUnchangedTreeIsNotResentAndChangesAre(t *testing.T) {
+	r := newRig(t)
+	r.widget("alpha", "one")
+	r.widget("beta", "two")
+	reg := r.start()
+	r.drain()
+
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.drain(); len(got) != 0 {
+		t.Fatalf("unchanged workspace sent %v", got)
+	}
+
+	r.widget("alpha", "uno")
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.drain()
+	byID := trees(t, got)
+	if len(got) != 1 || !slices.Contains(texts(t, byID["alpha"].Tree), "uno") {
+		t.Fatalf("changed widget sent %v", got)
+	}
+}
+
+func TestBrokenEditKeepsServingAndRemovalIsReported(t *testing.T) {
+	r := newRig(t)
+	r.widget("alpha", "one")
+	r.widget("beta", "two")
+	reg := r.start()
+	r.drain()
+
+	r.extension("alpha", brokenSource)
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.drain(); len(got) != 0 {
+		t.Fatalf("a failed rebuild replaced a serving widget: %v", got)
+	}
+
+	if err := os.RemoveAll(filepath.Join(r.workspace, "beta")); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.drain()
+	if len(got) != 2 {
+		t.Fatalf("removal sent %v", got)
+	}
+	if got[0] != any(wire.WidgetRemoved{ExtensionID: "beta"}) {
+		t.Fatalf("first message %v, want the removal", got[0])
+	}
+	if ids := list(t, got[1:]); !slices.Equal(ids, []string{"alpha"}) {
+		t.Fatalf("widget list %v", ids)
+	}
+}

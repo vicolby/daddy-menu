@@ -49,7 +49,7 @@ type odinMsg struct {
 	Fields    []odinField
 }
 
-// odinField is one field. Kind is u8, u16, bool, string, or list.
+// odinField is one field. Kind is u8, u16, bool, string, bytes, or list.
 // A list field's Record names its element type and RecordSnake its destroy proc suffix.
 type odinField struct {
 	Name           string
@@ -120,7 +120,7 @@ func odinFields(fields []Field) []odinField {
 // allocates reports whether decoding fields allocates, so the decoded value needs a destroy.
 func allocates(fields []odinField) bool {
 	for _, f := range fields {
-		if f.Kind == "string" || f.Kind == "list" {
+		if f.Kind == "string" || f.Kind == "bytes" || f.Kind == "list" {
 			return true
 		}
 	}

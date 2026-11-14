@@ -27,6 +27,8 @@ const (
 	Bool
 	// String is a u32 byte count and then that many bytes of valid UTF-8. Anything else is a protocol error.
 	String
+	// Bytes is a u32 byte count and then that many opaque bytes.
+	Bytes
 	// List is a u32 record count and then that many records, each its Record's fields in order.
 	List
 )
@@ -62,7 +64,7 @@ func (r Record) minBytes() int {
 			n++
 		case U16:
 			n += 2
-		case String:
+		case String, Bytes:
 			n += 4
 		}
 	}
@@ -89,7 +91,7 @@ type Schema struct {
 }
 
 // Describe reads exported uint8, uint16, bool, and string fields in source order.
-// A slice of structs of those types is a List.
+// A []byte is Bytes. A slice of structs of those types is a List.
 func Describe(values ...interface{ Kind() uint16 }) []Message {
 	out := make([]Message, 0, len(values))
 	for _, val := range values {
@@ -104,7 +106,9 @@ func describeFields(t reflect.Type, lists bool) []Field {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		field := Field{Name: f.Name, index: i}
-		if f.Type.Kind() == reflect.Slice {
+		if f.Type == reflect.TypeOf([]byte(nil)) {
+			field.Type = Bytes
+		} else if f.Type.Kind() == reflect.Slice {
 			if !lists || f.Type.Elem().Kind() != reflect.Struct || f.Type.Elem().NumField() == 0 {
 				panic("codecgen: unsupported field type " + f.Type.String())
 			}
@@ -142,6 +146,8 @@ func (s Scalar) odin() string {
 		return "bool"
 	case String:
 		return "string"
+	case Bytes:
+		return "[]byte"
 	}
 	return "u16"
 }
@@ -156,16 +162,21 @@ func (s Scalar) kind() string {
 		return "bool"
 	case String:
 		return "string"
+	case Bytes:
+		return "bytes"
 	}
 	return "list"
 }
 
+// snake turns ExtensionID into extension_id: a capital starts a word after a lowercase letter or digit,
+// and the last capital of a run starts one when a lowercase letter follows it.
 func snake(name string) string {
+	upper := func(c byte) bool { return c >= 'A' && c <= 'Z' }
 	var b []byte
 	for i := 0; i < len(name); i++ {
 		c := name[i]
-		if c >= 'A' && c <= 'Z' {
-			if i > 0 {
+		if upper(c) {
+			if i > 0 && (!upper(name[i-1]) || (i+1 < len(name) && !upper(name[i+1]) && name[i+1] != '_')) {
 				b = append(b, '_')
 			}
 			b = append(b, c-'A'+'a')

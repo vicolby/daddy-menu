@@ -1,10 +1,10 @@
 // Package gitsession is the change session adapter for a workspace that is tracked source.
-// Begin records HEAD and refuses a repository with uncommitted changes, Changes reads git status for the workspace,
+// Begin records HEAD and refuses a repository with uncommitted changes, Changes classifies workspace differences against that commit,
 // Keep commits the workspace's changes, and Undo resets the repository to the recorded HEAD and removes untracked files.
 //
 // Undo runs git reset --hard and git clean -fd over the whole repository, which is acceptable only because
 // the repository was clean at Begin and HEAD has not moved since. Keep and Undo refuse otherwise.
-// Files the repository ignores are outside the session: they are never reported, kept, or removed.
+// Untracked files matched by Git ignore rules are excluded from Changes and Keep.
 package gitsession
 
 import (

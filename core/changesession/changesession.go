@@ -21,7 +21,7 @@ type Session interface {
 	// Changes reports what the turn changed, computed from disk and never from what the agent said.
 	// A turn that changed nothing reports an empty slice.
 	Changes() ([]Change, error)
-	// Keep retains the turn's changes and discards the record.
+	// Keep retains the turn's changes and completes the session.
 	Keep() error
 	// Undo returns the workspace in place to its state at Begin.
 	// A failure before restoration completes leaves the session open, so Undo can be retried.

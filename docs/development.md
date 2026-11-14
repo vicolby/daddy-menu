@@ -19,7 +19,7 @@ Run it again after a pin changes.
 To run a tool by hand, put `$(toolchain/toolchain.sh bin)` first on `PATH`.
 
 Every `make` target except `setup` runs `toolchain/toolchain.sh check` first.
-It fails with the tool, the pinned version, the version found, and the setup command when the tool first on `PATH` is not the pinned one, so a wrong compiler never runs quietly.
+It fails with the tool, the pinned version, what it found, and the setup command when a pinned executable is missing or the tool first on `PATH` is not the pinned one, so a wrong compiler never runs quietly.
 Odin reports a nightly name and commit rather than its release tag, so `pins.txt` records that text for the check.
 
 To bump a tool, change its row in `toolchain/pins.txt` with the new version, the text its version command prints, the release asset's sha256, and the URL.

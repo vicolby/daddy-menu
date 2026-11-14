@@ -2,7 +2,7 @@
 # Installs and checks the pinned build toolchain listed in pins.txt.
 #
 #   toolchain.sh install   download, verify, and install every pinned tool; reinstall when the recorded sha differs or an executable is missing
-#   toolchain.sh check     fail unless the tools first on PATH, with bin/ prepended, are the pinned versions
+#   toolchain.sh check     fail unless every pinned executable is present and the tools first on PATH are the pinned versions
 #   toolchain.sh bin       print the directory of wrappers to put first on PATH
 #
 # Tools live under ~/.local/share/daddy-menu/toolchain in one directory per name and version.
@@ -89,7 +89,13 @@ wrap_one() {
 }
 
 check_one() {
-	local name=$1 version=$2 reports=$3 found
+	local name=$1 version=$2 reports=$3 found exe
+	for exe in $(exe_of "$name"); do
+		if [ ! -x "$home/$name-$version/$exe" ] || [ ! -x "$home/bin/$(basename "$exe")" ]; then
+			echo "toolchain: $name must be $version (reports $reports) but found: missing $(basename "$exe")" >&2
+			bad=1
+		fi
+	done
 	if ! found=$(version_of "$name" 2>&1); then found="not found on PATH"; fi
 	case "$found" in
 	*"$reports"*) ;;

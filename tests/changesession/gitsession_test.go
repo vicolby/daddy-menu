@@ -1,6 +1,7 @@
 package changesession_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -654,6 +655,117 @@ func TestGitRenameOutOfWorkspaceReportsTheSource(t *testing.T) {
 	want := []cs.Change{{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindRemoved}}
 	if got := changes(t, s); !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestGitDeletedRenameDestinationReportsTheSource(t *testing.T) {
+	cases := []struct {
+		name   string
+		from   string
+		to     string
+		remove string
+		want   []cs.Change
+	}{
+		{
+			name: "top-level file", from: "notes.txt", to: "renamed.txt",
+			want: []cs.Change{{Surface: cs.SurfaceOther, Name: "notes.txt", Kind: cs.KindRemoved}},
+		},
+		{
+			name: "same surface", from: "weather/view/main.go", to: "weather/server/moved.go",
+			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}},
+		},
+		{
+			name: "between surfaces", from: "weather/view/main.go", to: "clock/view/moved.go",
+			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}},
+		},
+		{
+			name: "removed source surface", from: "clock/view/main.go", to: "weather/view/moved.go", remove: "clock",
+			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindRemoved}},
+		},
+	}
+	for _, sub := range []string{"", "ws"} {
+		for _, tt := range cases {
+			t.Run(sub+"/"+tt.name, func(t *testing.T) {
+				_, ws := gitFixture(t, sub)
+				s := beginGit(t, ws)
+				snapshot := begin(t, ws)
+				runGit(t, ws, "mv", tt.from, tt.to)
+				removeAll(t, ws, tt.to)
+				if tt.remove != "" {
+					removeAll(t, ws, tt.remove)
+				}
+				if got := changes(t, s); !slices.Equal(got, tt.want) {
+					t.Fatalf("git changes %v, want %v", got, tt.want)
+				}
+				if got := changes(t, snapshot); !slices.Equal(got, tt.want) {
+					t.Fatalf("snapshot changes %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+	for _, into := range []bool{false, true} {
+		t.Run(fmt.Sprintf("across boundary/into=%t", into), func(t *testing.T) {
+			root, ws := gitFixture(t, "ws")
+			s := beginGit(t, ws)
+			from, to := "ws/notes.txt", "moved.txt"
+			want := []cs.Change{{Surface: cs.SurfaceOther, Name: "notes.txt", Kind: cs.KindRemoved}}
+			if into {
+				from, to = "outside.txt", "ws/moved.txt"
+				want = nil
+			}
+			runGit(t, root, "mv", from, to)
+			removeAll(t, root, to)
+			if got := changes(t, s); !slices.Equal(got, want) {
+				t.Fatalf("changes %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestGitChangesCostDoesNotGrowWithinConfirmedSurface(t *testing.T) {
+	root, ws := gitFixture(t, "")
+	for i := range 32 {
+		write(t, ws, fmt.Sprintf("sdk/view/file%02d.go", i), "original\n", 0o644)
+	}
+	runGit(t, root, "add", "-A")
+	runGit(t, root, "commit", "-q", "-m", "sdk files")
+	s := beginGit(t, ws)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(bin, "commands")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$DADDY_MENU_TEST_COMMAND_LOG\"\nexec \"$DADDY_MENU_TEST_REAL_GIT\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DADDY_MENU_TEST_REAL_GIT", realGit)
+	t.Setenv("DADDY_MENU_TEST_COMMAND_LOG", log)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var singleCount int
+	for _, count := range []int{1, 32} {
+		for i := range count {
+			write(t, ws, fmt.Sprintf("sdk/view/file%02d.go", i), "edited\n", 0o644)
+		}
+		if err := os.WriteFile(log, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := changes(t, s), []cs.Change{{Surface: cs.SurfaceSDK, Name: "sdk", Kind: cs.KindUpdated}}; !slices.Equal(got, want) {
+			t.Fatalf("changes %v, want %v", got, want)
+		}
+		commands, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := len(strings.Fields(string(commands)))
+		if calls == 0 {
+			t.Fatal("no git commands recorded")
+		}
+		if count == 1 {
+			singleCount = calls
+		} else if calls > singleCount {
+			t.Fatalf("git invocations grew from %d to %d within one surface", singleCount, calls)
+		}
 	}
 }
 

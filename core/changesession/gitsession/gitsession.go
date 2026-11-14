@@ -247,8 +247,7 @@ func parseStatus(out []byte) ([]statusEntry, error) {
 }
 
 // pathChanges reports the workspace's top-level entries that differ between HEAD and the disk.
-// Nested paths only name the entry they sit under; a rename counts by its destination,
-// and by its source only when the destination left the workspace.
+// Nested paths only name the entry they sit under.
 // Each top-level entry reports its kind and directory-ness from its state in HEAD and on disk,
 // matching what the snapshot adapter reports for the same change.
 func (s *session) pathChanges(entries []statusEntry) ([]changesession.PathChange, error) {
@@ -259,6 +258,10 @@ func (s *session) pathChanges(entries []statusEntry) ([]changesession.PathChange
 		if !ok || rel == "" {
 			return nil
 		}
+		top, _, _ := strings.Cut(rel, "/")
+		if seen[top] {
+			return nil
+		}
 		differs, err := s.differsFromHead(repoPath)
 		if err != nil {
 			return err
@@ -266,18 +269,15 @@ func (s *session) pathChanges(entries []statusEntry) ([]changesession.PathChange
 		if !differs {
 			return nil
 		}
-		top, _, _ := strings.Cut(rel, "/")
-		if !seen[top] {
-			seen[top] = true
-			tops = append(tops, top)
-		}
+		seen[top] = true
+		tops = append(tops, top)
 		return nil
 	}
 	for _, e := range entries {
 		if err := add(e.path); err != nil {
 			return nil, err
 		}
-		if e.from != "" && !strings.HasPrefix(e.path, s.prefix) {
+		if e.from != "" && (!strings.HasPrefix(e.path, s.prefix) || e.y == 'D') {
 			if err := add(e.from); err != nil {
 				return nil, err
 			}

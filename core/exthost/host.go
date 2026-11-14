@@ -1,0 +1,362 @@
+// Package exthost runs extension modules under the extension limits of ARCHITECTURE.md.
+// It owns the wazero runtime, the import table of each module kind, the WASI configuration,
+// the per-instance call queue, the deadlines, the memory cap, and the cut-off state machine,
+// so callers see only Load, Instance.Call, and Close, and guest faults come back as values.
+//
+// Modules are reactors built with TinyGo's -buildmode=c-shared. A module records its ABI version
+// as an export named by abi.MarkerName, and an entry point has the signature
+//
+//	func(in_ptr, in_len u32) u64
+//
+// taking input the host wrote with the module's exported malloc, which it frees after the call, and returning out_ptr<<32 | out_len,
+// the bytes the host copies out of linear memory once. An entry point with no output returns 0.
+package exthost
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+	"github.com/vicolby/daddy-menu/sdk/abi"
+)
+
+// Kind is the kind of a module, which chooses its import table (ADR-0005).
+type Kind int
+
+const (
+	// KindView is a view module: log and clock, nothing privileged.
+	KindView Kind = iota + 1
+)
+
+// Stream says where extension log output came from.
+type Stream int
+
+const (
+	// Stdout and Stderr are the module's WASI output streams.
+	Stdout Stream = iota + 1
+	Stderr
+	// HostLog is the module's call to the host's log function.
+	HostLog
+)
+
+// Config configures a Host. The zero value is the architecture's defaults.
+type Config struct {
+	// Deadlines is the deadline table by entry point. Nil means DefaultDeadlines.
+	// Every deadline needs a positive Hard no less than its Soft.
+	Deadlines map[string]Deadline
+	// MemoryPages caps each instance's linear memory in 64 KiB pages. Zero means DefaultMemoryPages.
+	MemoryPages uint32
+}
+
+// Stats counts wazero compilations, so a restart that skips compilation can be observed.
+type Stats struct {
+	// Compiles is the number of modules wazero compiled to native code.
+	Compiles int
+	// CacheHits is the number of modules whose compiled code came from the compilation cache.
+	CacheHits int
+}
+
+// Host loads modules of every kind into wazero runtimes that share one compilation cache.
+// It is safe for concurrent use.
+type Host struct {
+	cfg       Config
+	deadlines map[string]Deadline
+	cacheDir  string
+	cache     wazero.CompilationCache
+	runtimes  map[Kind]wazero.Runtime
+
+	compileMu sync.Mutex
+	compiles  atomic.Int64
+	hits      atomic.Int64
+	closed    atomic.Bool
+}
+
+// New returns a host whose compilation cache lives in stateDir/cache/wasm, so a restart does not recompile.
+// stateDir is the runtime state directory, as for builder.New.
+func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
+	deadlines := DefaultDeadlines()
+	if cfg.Deadlines != nil {
+		deadlines = make(map[string]Deadline, len(cfg.Deadlines))
+		for name, d := range cfg.Deadlines {
+			deadlines[name] = d
+		}
+	}
+	names := make([]string, 0, len(deadlines))
+	for name := range deadlines {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if d := deadlines[name]; d.Hard <= 0 || d.Soft < 0 || d.Soft > d.Hard {
+			return nil, fmt.Errorf("exthost: deadline for %s is soft %v, hard %v; want 0 <= soft <= hard and hard > 0", name, d.Soft, d.Hard)
+		}
+	}
+	if cfg.MemoryPages == 0 {
+		cfg.MemoryPages = DefaultMemoryPages
+	}
+	stateDir, err := filepath.Abs(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	cacheDir := filepath.Join(stateDir, "cache", "wasm")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create wasm compilation cache: %w", err)
+	}
+	cache, err := wazero.NewCompilationCacheWithDir(cacheDir)
+	if err != nil {
+		return nil, fmt.Errorf("open wasm compilation cache: %w", err)
+	}
+	h := &Host{cfg: cfg, deadlines: deadlines, cacheDir: cacheDir, cache: cache, runtimes: map[Kind]wazero.Runtime{}}
+	// One runtime per kind, so a kind's import table is exactly the host modules instantiated into its runtime.
+	rt, err := h.newRuntime(ctx, KindView, instantiateViewImports)
+	if err != nil {
+		cache.Close(ctx)
+		return nil, err
+	}
+	h.runtimes[KindView] = rt
+	return h, nil
+}
+
+func (h *Host) newRuntime(ctx context.Context, kind Kind, imports func(context.Context, wazero.Runtime) error) (wazero.Runtime, error) {
+	rc := wazero.NewRuntimeConfig().
+		WithCloseOnContextDone(true).
+		WithMemoryLimitPages(h.cfg.MemoryPages).
+		WithCompilationCache(h.cache)
+	rt := wazero.NewRuntimeWithConfig(ctx, rc)
+	// WASI is instantiated with each module's own config; the runtime carries only its function table.
+	// No directory is preopened and sockets answer ENOSYS, so only clock, random, and stdout/stderr do anything.
+	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
+		rt.Close(ctx)
+		return nil, fmt.Errorf("instantiate wasi for kind %d: %w", kind, err)
+	}
+	if err := imports(ctx, rt); err != nil {
+		rt.Close(ctx)
+		return nil, err
+	}
+	return rt, nil
+}
+
+// Stats returns the compilation counters.
+func (h *Host) Stats() Stats {
+	return Stats{Compiles: int(h.compiles.Load()), CacheHits: int(h.hits.Load())}
+}
+
+// Close closes every runtime, and with them every instance. It is safe to call more than once.
+func (h *Host) Close(ctx context.Context) error {
+	if !h.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	var errs []error
+	for _, rt := range h.runtimes {
+		errs = append(errs, rt.Close(ctx))
+	}
+	errs = append(errs, h.cache.Close(ctx))
+	return errors.Join(errs...)
+}
+
+// LoadOption configures one Load.
+type LoadOption func(*loadConfig)
+
+type loadConfig struct{ log func(Stream, []byte) }
+
+// WithLog routes the module's stdout, stderr, and host log calls to log, which gets one write per call and must not retain p.
+// Without it that output is discarded.
+func WithLog(log func(stream Stream, p []byte)) LoadOption {
+	return func(c *loadConfig) { c.log = log }
+}
+
+// Load checks wasm's recorded ABI version and then instantiates it under the Instantiate deadline.
+// A module from an unknown ABI major is refused with an *ABIError before anything of it runs.
+// A module that traps or runs past the Instantiate deadline while initializing returns a *CutOff.
+func (h *Host) Load(ctx context.Context, wasm []byte, kind Kind, opts ...LoadOption) (*Instance, error) {
+	if h.closed.Load() {
+		return nil, errors.New("exthost: host is closed")
+	}
+	rt, ok := h.runtimes[kind]
+	if !ok {
+		return nil, fmt.Errorf("exthost: unknown module kind %d", kind)
+	}
+	var lc loadConfig
+	for _, o := range opts {
+		o(&lc)
+	}
+	compiled, err := h.compile(ctx, rt, wasm)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkABI(compiled); err != nil {
+		compiled.Close(ctx)
+		return nil, err
+	}
+	if err := checkImports(rt, compiled); err != nil {
+		compiled.Close(ctx)
+		return nil, err
+	}
+	if _, ok := compiled.ExportedFunctions()["_initialize"]; !ok {
+		compiled.Close(ctx)
+		return nil, errors.New("module is not a reactor: it has no _initialize export, so it was not built with -buildmode=c-shared")
+	}
+	for _, name := range []string{"malloc", "free"} {
+		if _, ok := compiled.ExportedFunctions()[name]; !ok {
+			compiled.Close(ctx)
+			return nil, fmt.Errorf("module exports no %s, so the host cannot pass it input", name)
+		}
+	}
+
+	in := &Instance{host: h, compiled: compiled, log: lc.log, limitPages: h.cfg.MemoryPages}
+	dl := h.deadlines[Instantiate]
+	callCtx, cancel := context.WithTimeout(context.WithValue(ctx, instanceKey{}, in), dl.Hard)
+	defer cancel()
+	mod, err := rt.InstantiateModule(callCtx, compiled, wazero.NewModuleConfig().
+		WithName("").
+		// wazero's clocks are fake unless asked for: clock is one of the three things WASI keeps live.
+		WithSysWalltime().
+		WithSysNanotime().
+		WithSysNanosleep().
+		WithStartFunctions("_initialize").
+		WithStdout(streamWriter{in, Stdout}).
+		WithStderr(streamWriter{in, Stderr}))
+	if err != nil {
+		compiled.Close(ctx)
+		cut := in.classify(ctx, err, Instantiate, dl)
+		if mod != nil {
+			mod.Close(ctx)
+		}
+		return nil, cut
+	}
+	in.mod = mod
+	in.mem = mod.Memory()
+	return in, nil
+}
+
+// compile compiles wasm, counting whether wazero compiled it or took it from the compilation cache.
+// wazero reports neither, so a miss is seen as a new entry in the cache directory.
+func (h *Host) compile(ctx context.Context, rt wazero.Runtime, wasm []byte) (wazero.CompiledModule, error) {
+	h.compileMu.Lock()
+	defer h.compileMu.Unlock()
+	before := countFiles(h.cacheDir)
+	compiled, err := rt.CompileModule(ctx, wasm)
+	if err != nil {
+		return nil, fmt.Errorf("module does not compile: %w", err)
+	}
+	if countFiles(h.cacheDir) > before {
+		h.compiles.Add(1)
+	} else {
+		h.hits.Add(1)
+	}
+	return compiled, nil
+}
+
+func countFiles(dir string) int {
+	n := 0
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			n++
+		}
+		return nil
+	})
+	return n
+}
+
+// checkABI refuses a module that records no ABI version, several, or a major this core does not speak.
+// It reads the export list only, so no module code has run.
+func checkABI(compiled wazero.CompiledModule) error {
+	var markers []string
+	for name := range compiled.ExportedFunctions() {
+		if strings.HasPrefix(name, abi.MarkerPrefix) {
+			markers = append(markers, name)
+		}
+	}
+	sort.Strings(markers)
+	e := &ABIError{HostMajor: abi.ABIMajor, HostMinor: abi.ABIMinor}
+	switch len(markers) {
+	case 0:
+		e.Message = "module records no ABI version, so it was not built against this SDK"
+		return e
+	case 1:
+	default:
+		e.Message = fmt.Sprintf("module records several ABI versions (%s)", strings.Join(markers, ", "))
+		return e
+	}
+	major, minor, ok := abi.ParseMarker(markers[0])
+	if !ok {
+		e.Message = fmt.Sprintf("module records an unreadable ABI version %q", markers[0])
+		return e
+	}
+	e.Recorded, e.Major, e.Minor = true, major, minor
+	if major != abi.ABIMajor {
+		e.Message = fmt.Sprintf("module was built against ABI %d.%d, but this app speaks ABI %d.x; rebuild it against the current SDK", major, minor, abi.ABIMajor)
+		return e
+	}
+	return nil
+}
+
+// checkImports refuses a module that imports a function its kind's import table does not have,
+// which is how a view module that wants the network or a socket gets nothing.
+func checkImports(rt wazero.Runtime, compiled wazero.CompiledModule) error {
+	var missing []string
+	for _, def := range compiled.ImportedFunctions() {
+		module, name, _ := def.Import()
+		m := rt.Module(module)
+		if m == nil {
+			missing = append(missing, module+"."+name)
+			continue
+		}
+		// ExportedFunction panics on a host module; its definitions do not.
+		if _, ok := m.ExportedFunctionDefinitions()[name]; !ok {
+			missing = append(missing, module+"."+name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return fmt.Errorf("module imports %s, which its kind does not provide", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// instantiateViewImports is the view kind's import table: log and clock, and nothing privileged.
+func instantiateViewImports(ctx context.Context, rt wazero.Runtime) error {
+	_, err := rt.NewHostModuleBuilder("dm_view").
+		NewFunctionBuilder().WithFunc(func(ctx context.Context, m api.Module, ptr, n uint32) {
+		in, _ := ctx.Value(instanceKey{}).(*Instance)
+		if in == nil {
+			return
+		}
+		if p, ok := m.Memory().Read(ptr, n); ok {
+			in.write(HostLog, p)
+		}
+	}).Export("log").
+		NewFunctionBuilder().WithFunc(func(context.Context) uint64 { return uint64(time.Now().UnixNano()) }).Export("clock").
+		Instantiate(ctx)
+	if err != nil {
+		return fmt.Errorf("instantiate dm_view: %w", err)
+	}
+	return nil
+}
+
+type instanceKey struct{}
+
+// streamWriter routes a WASI stream into the instance's extension log.
+type streamWriter struct {
+	in     *Instance
+	stream Stream
+}
+
+var _ io.Writer = streamWriter{}
+
+func (w streamWriter) Write(p []byte) (int, error) {
+	w.in.write(w.stream, p)
+	return len(p), nil
+}

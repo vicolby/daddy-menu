@@ -837,10 +837,15 @@ the_core_error_card_draws_through_the_kit :: proc(t: ^testing.T) {
 	if !testing.expect(t, err.kind == .None) {
 		return
 	}
-	inbox: session.Inbox
-	defer session.destroy(&inbox)
-	session.push(&inbox, msg)
-	testing.expect(t, session.drain(&inbox, &f.store))
+	defer wire.destroy(msg)
+	m, is_tree := msg.(wire.Widget_Tree)
+	if !testing.expect(t, is_tree && session.apply(&f.store, msg)) {
+		return
+	}
+	got, found := retained.get(&f.store, m.extension_id)
+	if !testing.expect(t, found && bytes.equal(got, m.tree)) {
+		return
+	}
 	sum, ok := retained.summary(&f.store, "Widget")
 	testing.expect(t, ok)
 	testing.expect_value(t, sum.host, nil)

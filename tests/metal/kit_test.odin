@@ -77,17 +77,20 @@ kit_reference_name :: proc(name: string, scale: int, appearance: metal.Appearanc
 	return fmt.tprintf("kit-%s@%dx-%s.png", name, scale, "light" if appearance == .Light else "dark")
 }
 
-// apply_core_error_card delivers the core's build-failure widget_tree through the session inbox, as the popover does.
+// apply_core_error_card stores the core's build-failure widget_tree through session.apply.
 apply_core_error_card :: proc(s: ^retained.Store) -> bool {
 	r: bytes.Reader
 	msg, err := wire.read(bytes.reader_init(&r, transmute([]byte)string(ERROR_CARD_FRAME)))
 	if err.kind != .None {
 		return false
 	}
-	inbox: session.Inbox
-	defer session.destroy(&inbox)
-	session.push(&inbox, msg)
-	return session.drain(&inbox, s)
+	defer wire.destroy(msg)
+	m, is_tree := msg.(wire.Widget_Tree)
+	if !is_tree || !session.apply(s, msg) {
+		return false
+	}
+	got, ok := retained.get(s, m.extension_id)
+	return ok && bytes.equal(got, m.tree)
 }
 
 @(test)

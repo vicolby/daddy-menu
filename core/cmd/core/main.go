@@ -164,6 +164,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	out, armDevTrigger := devTrigger(ctx, srv, stderr)
 
 	// Every widget's first tree goes out now, before the shell asks for anything.
+	// devTrigger holds those trees until SIGUSR1 when it is armed.
 	// Without a state directory there is no workspace to discover, so no widgets.
 	if dir != "" {
 		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr})

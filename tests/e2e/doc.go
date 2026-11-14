@@ -23,13 +23,15 @@
 //     second render runs past the hard deadline, the core cuts the instance off and sends widget_stopped, and the
 //     popover shows it as stopped responding. A third signal renders it on a fresh instance and its tree returns.
 //
-// TestLiveHostStates runs that scenario in light and dark with a real tray click and window screenshots, and leaves the
-// screenshots and the shell and core logs in DM_LIVE_EVIDENCE. To repeat it by hand, copy testdata/hostdemo into a
-// fresh HOME's ~/.daddy-menu/extensions as a view-only extension (see installHostDemo), start the dev bundle's shell
-// with HOME and DM_DEV_TRIGGER=1 set, click the tray button, and send the signals to the pid in the core's
-// "listening" log line. The signal names and their effect are logged by the core as "dev trigger".
+// TestLiveHostStates shows the loading, released, and stopped popover of that scenario in light and dark, with a real
+// tray click and window screenshots, and leaves the screenshots and the shell and core logs in DM_LIVE_EVIDENCE. It
+// stops at the stopped popover. To repeat the trigger by hand, copy testdata/hostdemo into a fresh HOME's
+// ~/.daddy-menu/extensions as a view-only extension (see installHostDemo), start the dev bundle's shell with HOME and
+// DM_DEV_TRIGGER=1 set, click the tray button, and send the signals to the pid in the core's "listening" log line.
+// The signal names and their effect are logged by the core as "dev trigger".
 //
-// TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals runs the same sequence on the wire without a display.
+// TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals runs the signal sequence on the wire without a display, including
+// the third signal that brings the fixture's tree back.
 // TestDevTriggerDropsHeldTreeBeforeRelease checks that a stopped or removed widget's held tree is not released, and
 // that a later render of a stopped widget still is. TestReleaseCoreIgnoresTheDevTrigger and TestDevCoreCarriesTheTrigger
 // check that the trigger is absent from a core built without the tag.

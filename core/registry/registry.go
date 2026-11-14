@@ -85,10 +85,11 @@ type outcome struct {
 	stopped bool
 }
 
-// Start returns a registry after its launch render: the widget list and every widget's first tree have been sent.
-// A widget whose view fails to build, instantiate, or render is sent as an error card, and one whose instance is cut off
-// is reported with wire.WidgetStopped, so only a failure of the registry itself, a failed send, or a canceled ctx
-// returns an error.
+// Start returns a registry after its launch render: the widget list has been sent, and each widget has been sent
+// either its first tree or wire.WidgetStopped.
+// A widget whose view fails to build or instantiate, or whose render fails without being cut off, is sent as an error
+// card; a render that is cut off is reported with wire.WidgetStopped, so only a failure of the registry itself, a
+// failed send, or a canceled ctx returns an error.
 func Start(ctx context.Context, cfg Config) (*Registry, error) {
 	host, err := exthost.New(ctx, cfg.StateDir, exthost.Config{})
 	if err != nil {
@@ -226,7 +227,7 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 }
 
 // prepare builds, instantiates, and renders the widget's view module.
-// Whatever goes wrong becomes an error card.
+// A cut-off render is reported as stopped; every other failure becomes an error card.
 func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
 	var inst *exthost.Instance
 	if w != nil {

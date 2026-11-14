@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:os"
 import "core:thread"
 import "popover"
@@ -15,9 +16,13 @@ run_test_driver :: proc(core: ^Core, link: popover.Link) -> ! {
 	testdriver.init(&driver, &core.popover)
 	popover.init(&core.popover, testdriver.window(&driver), link)
 	thread.create_and_start_with_poly_data(core, supervise)
-	testdriver.run(&driver)
+	err := testdriver.run(&driver)
 	testdriver.destroy(&driver)
 	_ = os.remove(core.socket)
 	_ = os.remove(core.dir)
+	if err != nil {
+		fmt.eprintfln("shell: test driver input: %v", err)
+		os.exit(1)
+	}
 	os.exit(0)
 }

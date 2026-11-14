@@ -350,7 +350,7 @@ a_new_width_lays_every_widget_out_again :: proc(t: ^testing.T) {
 	retained.set_width(&f.store, 100)
 	testing.expect(t, paint(&f))
 	testing.expect_value(t, rect_of(t, &f, "a", 1).w, 100)
-	testing.expect_value(t, f.rec.last.list.damage[0].w, 100)
+	testing.expect_value(t, f.rec.last.list.damage[0].w, WIDTH)
 	retained.set_width(&f.store, 100)
 	testing.expect(t, !paint(&f))
 }
@@ -380,6 +380,93 @@ a_node_added_or_removed_damages_its_parent :: proc(t: ^testing.T) {
 	testing.expect(t, paint(&f))
 	testing.expect_value(t, f.rec.last.list.damage[0].y, 0)
 	testing.expect_value(t, len(f.rec.last.list.damage), 1)
+}
+
+@(test)
+resizing_damages_old_and_new_widget_bounds :: proc(t: ^testing.T) {
+	covers :: proc(region: [dynamic]layout.Rect, rect: layout.Rect) -> bool {
+		if rect.w <= 0 || rect.h <= 0 {
+			return true
+		}
+		for r in region {
+			if r.x <= rect.x && r.y <= rect.y && r.x + r.w >= rect.x + rect.w && r.y + r.h >= rect.y + rect.h {
+				return true
+			}
+		}
+		return false
+	}
+	for widths in ([?][2]f32{{100, 200}, {200, 100}, {100, 0}, {0, 100}}) {
+		for hidden in ([?]bool{false, true}) {
+			for pending in ([?]bool{false, true}) {
+				f: Fixture
+				setup(&f)
+				retained.set_width(&f.store, widths[0])
+				put(t, &f, "a", encode({{key = 1, kind = .Text, parent = -1, text = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}))
+				put(t, &f, "b", column("one", "two"))
+				paint(&f)
+				old_a := rect_of(t, &f, "a", 1)
+				old_b := rect_of(t, &f, "b", 1)
+				before := f.store.counters
+				if hidden {
+					retained.set_visible(&f.store, false)
+				}
+				if pending {
+					put(t, &f, "b", column("new", "two"))
+				}
+				retained.set_width(&f.store, 50)
+				_ = retained.dirty_region(&f.store)
+				retained.set_width(&f.store, widths[1])
+				if hidden {
+					testing.expect_value(t, len(retained.dirty_region(&f.store)), 0)
+					testing.expect_value(t, f.store.counters.nodes_laid_out, before.nodes_laid_out)
+					retained.set_visible(&f.store, true)
+				}
+				testing.expect(t, paint(&f))
+				new_a := rect_of(t, &f, "a", 1)
+				new_b := rect_of(t, &f, "b", 1)
+				testing.expect_value(t, new_a.w, widths[1])
+				testing.expect_value(t, new_b.w, widths[1])
+				for rect in ([?]layout.Rect{old_a, old_b, new_a, new_b}) {
+					testing.expect(t, covers(f.rec.last.list.damage, rect), "resize omitted painted bounds")
+				}
+				retained.set_width(&f.store, widths[1])
+				testing.expect(t, !paint(&f))
+				teardown(&f)
+			}
+		}
+	}
+}
+
+@(test)
+status_dots_stay_inside_their_nodes_when_rows_compress :: proc(t: ^testing.T) {
+	for width in ([?]f32{360, 10, 0}) {
+		f: Fixture
+		setup(&f)
+		retained.set_width(&f.store, width)
+		for state in ([?]abi.Status_State{.Ok, .Unavailable, .Sign_In_Required, .Stale}) {
+			put(t, &f, "a", encode({
+				{key = 1, kind = .Row, parent = -1},
+				{key = 2, kind = .Status, parent = 0, state = u32(state)},
+				{key = 3, kind = .Badge, parent = 0, text = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+			}))
+			paint(&f)
+			bounds := rect_of(t, &f, "a", 2)
+			dots := 0
+			for op in f.rec.last.list.ops {
+				if quad, ok := op.(draw.Quad); ok && quad.fill != .Badge {
+					dots += 1
+					r := quad.rect
+					testing.expect(t, r.x >= bounds.x && r.y >= bounds.y)
+					testing.expect(t, r.x + r.w <= bounds.x + bounds.w && r.y + r.h <= bounds.y + bounds.h)
+					testing.expect_value(t, r.w, r.h)
+				}
+			}
+			if bounds.w > 0 {
+				testing.expect_value(t, dots, 1)
+			}
+		}
+		teardown(&f)
+	}
 }
 
 @(test)

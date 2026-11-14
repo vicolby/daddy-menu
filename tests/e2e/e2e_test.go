@@ -504,7 +504,9 @@ func startDriver(t *testing.T) (*exec.Cmd, *logs, *driver) {
 	}
 	closeWrite()
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	return cmd, l, &driver{t: t, stdin: stdin, replies: bufio.NewScanner(stdout)}
+	replies := bufio.NewScanner(stdout)
+	replies.Buffer(nil, int(^uint(0)>>1))
+	return cmd, l, &driver{t: t, stdin: stdin, replies: replies}
 }
 
 // do sends one command and returns its reply.
@@ -609,6 +611,46 @@ func TestTheTestDriverEndsTheShellAndTheCoreWhenStdinCloses(t *testing.T) {
 	}
 	if !containsLine(l.seen, `core: shell gone, exiting`) {
 		t.Fatalf("core did not exit, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+}
+
+func TestTheTestDriverRetainsLargeTrees(t *testing.T) {
+	_, l, d := startDriver(t)
+	l.waitFor(`shell: connected to core`)
+	tree, err := view.Finish(view.Text(strings.Repeat("x", 40*1024)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := fmt.Sprintf("%x", tree)
+	if reply := d.do("put-tree large " + encoded); reply != "ok stored" {
+		t.Fatalf("put-tree answered %q", reply)
+	}
+	if got := d.query("tree-bytes large"); len(got) != 1 || got[0] != encoded {
+		t.Fatal("large tree did not round-trip")
+	}
+	if reply := d.do("put-tree large " + encoded); reply != "ok unchanged" {
+		t.Fatalf("repeated put-tree answered %q", reply)
+	}
+}
+
+func TestTheTestDriverReportsInputErrors(t *testing.T) {
+	input, err := os.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(binaries(t), "shell"), "--test-driver")
+	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
+	cmd.Stdin = input
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("shell exit: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "shell: test driver input:") {
+		t.Fatalf("input error was not reported:\n%s", out)
 	}
 }
 

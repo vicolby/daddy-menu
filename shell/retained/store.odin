@@ -228,8 +228,6 @@ set_width :: proc(s: ^Store, width: f32) {
 	s.width = next
 	for e in s.order {
 		e.painted = false
-		layout.destroy(e.base_layout)
-		e.base_layout = {}
 	}
 	s.force_full = true
 	invalidate(s)

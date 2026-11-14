@@ -82,9 +82,10 @@ window :: proc(d: ^Driver) -> popover.Window {
 }
 
 // run answers commands until stdin closes.
-run :: proc(d: ^Driver) {
+run :: proc(d: ^Driver) -> bufio.Scanner_Error {
 	scanner: bufio.Scanner
 	bufio.scanner_init(&scanner, os.to_stream(os.stdin))
+	scanner.max_token_size = max(int)
 	defer bufio.scanner_destroy(&scanner)
 	for bufio.scanner_scan(&scanner) {
 		reply := execute(d, strings.trim_space(bufio.scanner_text(&scanner)), context.temp_allocator)
@@ -92,6 +93,7 @@ run :: proc(d: ^Driver) {
 		print(reply)
 		free_all(context.temp_allocator)
 	}
+	return bufio.scanner_error(&scanner)
 }
 
 // paint_wanted paints the frame the popover or a command asked for, if one is pending.

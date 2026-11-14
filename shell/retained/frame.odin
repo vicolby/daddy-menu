@@ -62,10 +62,12 @@ prepare :: proc(s: ^Store) {
 		prepare_entry(s, e)
 		h := layout_of(e).nodes[0].rect.h
 		e.next_y = y
-		old_h := e.base_layout.nodes[0].rect.h if e.painted else 0
+		old_h := e.base_layout.nodes[0].rect.h if e.has_base else 0
 		if s.force_full || !e.painted || e.next_y != e.y || h != old_h {
-			if e.painted {
-				append(&s.damage, layout.Rect{0, e.y, s.width, old_h})
+			if e.has_base {
+				old_rect := e.base_layout.nodes[0].rect
+				old_rect.y += e.y
+				append(&s.damage, old_rect)
 			}
 			append(&s.damage, layout.Rect{0, e.next_y, s.width, h})
 		} else {
@@ -437,7 +439,7 @@ emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw
 				}
 			}
 		}
-		dot := tokens.STATUS_DOT
+		dot := min(tokens.STATUS_DOT, rect.w, rect.h)
 		append(&list.ops, draw.Quad{{rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill})
 	}
 }

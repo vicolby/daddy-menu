@@ -70,7 +70,7 @@ func (c *CutOff) Unwrap() error { return c.Err }
 
 // ABIError is a module refused before instantiation because it does not record an ABI version this core speaks.
 type ABIError struct {
-	// Recorded is false when the module records no version at all.
+	// Recorded is true when exactly one canonical version marker was parsed.
 	Recorded     bool
 	Major, Minor uint16
 	// HostMajor and HostMinor are the ABI this core speaks.

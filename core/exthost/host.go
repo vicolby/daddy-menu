@@ -4,12 +4,17 @@
 // so callers see only Load, Instance.Call, and Close, and guest faults come back as values.
 //
 // Modules are reactors built with TinyGo's -buildmode=c-shared. A module records its ABI version
-// as an export named by abi.MarkerName, and an entry point has the signature
+// through the marker contract in sdk/abi/marker.go. It must export linear memory named memory,
+// _initialize() with no result, malloc(u32) -> u32, and free(u32) with no result.
+// View entry points (Render through Restore in limits.go) are optional exports with the signature
 //
 //	func(in_ptr, in_len u32) u64
 //
-// taking input the host wrote with the module's exported malloc, which it frees after the call, and returning out_ptr<<32 | out_len,
-// the bytes the host copies out of linear memory once. An entry point with no output returns 0.
+// The host validates these exports before initialization. For nonempty input it calls malloc,
+// writes the input, and calls free after copying the output on a successful entry-point return.
+// Empty input is passed as (0, 0). The result packs out_ptr<<32 | out_len; the host copies those
+// bytes once, and the guest retains ownership of the output allocation. No output returns 0.
+// Input allocation, output copying, and input cleanup share the entry point's deadline and elapsed time.
 package exthost
 
 import (
@@ -71,7 +76,7 @@ type Stats struct {
 	CacheHits int
 }
 
-// Host loads modules of every kind into wazero runtimes that share one compilation cache.
+// Host loads supported module kinds into wazero runtimes that share one compilation cache.
 // It is safe for concurrent use.
 type Host struct {
 	cfg       Config
@@ -184,15 +189,18 @@ type LoadOption func(*loadConfig)
 
 type loadConfig struct{ log func(Stream, []byte) }
 
-// WithLog routes the module's stdout, stderr, and host log calls to log, which gets one write per call and must not retain p.
-// Without it that output is discarded.
+// WithLog routes the module's stdout, stderr, and host log writes to log synchronously.
+// The callback must return promptly and must not retain p. It runs on the executing call's
+// goroutine and cannot be interrupted by the host's deadline. Without it output is discarded.
 func WithLog(log func(stream Stream, p []byte)) LoadOption {
 	return func(c *loadConfig) { c.log = log }
 }
 
-// Load checks wasm's recorded ABI version and then instantiates it under the Instantiate deadline.
+// Load checks wasm's recorded ABI version, imports, and export signatures before initialization,
+// then instantiates it under the Instantiate deadline. Compilation is outside that deadline.
 // A module from an unknown ABI major is refused with an *ABIError before anything of it runs.
-// A module that traps or runs past the Instantiate deadline while initializing returns a *CutOff.
+// A module that traps, exits (including exit code zero), exhausts memory, or runs past the
+// Instantiate deadline while initializing returns a *CutOff.
 func (h *Host) Load(ctx context.Context, wasm []byte, kind Kind, opts ...LoadOption) (*Instance, error) {
 	h.lifecycle.RLock()
 	defer h.lifecycle.RUnlock()

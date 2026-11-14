@@ -5,12 +5,23 @@ ODIN_PKGS := $(sort $(patsubst %/,%,$(dir $(shell find shell tests -name '*.odin
 ODIN_VET := -vet -strict-style
 GENERATED := wire/codec.odin abi/codec.odin
 
+# The pinned toolchain (toolchain/pins.txt) is put first on PATH, and every target that runs a tool checks the versions first.
+TOOLCHAIN := toolchain/toolchain.sh
+export PATH := $(shell $(TOOLCHAIN) bin):$(PATH)
+
 # BUNDLE is the unsigned dev app bundle. It carries a dev identity and is never installed or set as a login item.
 BUNDLE ?= build/DaddyMenuDev.app
 
-.PHONY: build bundle test lint generate check-codegen
+.PHONY: setup check-toolchain build bundle test lint generate check-codegen
 
-lint:
+# setup installs the pinned toolchain under ~/.local/share/daddy-menu/toolchain; run it once per machine and again after a pin changes.
+setup:
+	@$(TOOLCHAIN) install
+
+check-toolchain:
+	@$(TOOLCHAIN) check
+
+lint: check-toolchain
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
@@ -25,7 +36,7 @@ else
 endif
 	@$(MAKE) check-codegen
 
-test:
+test: check-toolchain
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
@@ -37,7 +48,7 @@ else
 	@for p in $(ODIN_PKGS); do odin test $$p $(ODIN_VET) || exit 1; done
 endif
 
-build:
+build: check-toolchain
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
@@ -51,17 +62,17 @@ else
 	@mkdir -p build && odin build shell $(ODIN_VET) -out:build/shell
 endif
 
-bundle:
+bundle: check-toolchain
 	@case "$(BUNDLE)" in *.app) ;; *) echo "BUNDLE must name a .app directory" >&2; exit 1;; esac
 	@rm -rf "$(BUNDLE)" && mkdir -p "$(BUNDLE)/Contents/MacOS"
 	@cp shell/bundle/Info.plist "$(BUNDLE)/Contents/Info.plist"
 	@bundle=$$(cd "$(BUNDLE)" && pwd) && cd core && go build -o "$$bundle/Contents/MacOS/core" ./cmd/core
 	@odin build shell $(ODIN_VET) -define:DM_TEST_DRIVER=true -out:"$(BUNDLE)/Contents/MacOS/shell"
 
-generate:
+generate: check-toolchain
 	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) || exit 1; \
 	for f in $(GENERATED); do mkdir -p "shell/$$(dirname $$f)" && cp "$$tmp/$$f" "shell/$$f" || exit 1; done
 
-check-codegen:
+check-codegen: check-toolchain
 	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) || exit 1; \
 	rc=0; for f in $(GENERATED); do diff -u "shell/$$f" "$$tmp/$$f" || rc=1; done; exit $$rc

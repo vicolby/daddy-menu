@@ -144,7 +144,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
   The painter follows the system appearance, read each time the popover opens.
-  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, and the core's error-card tree in light and dark at 1x and 2x.
+  Its tests require a Metal device in a macOS GUI session ([development setup](docs/development.md)) and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, and the core's error-card tree in light and dark at 1x and 2x.
   `DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
   How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**

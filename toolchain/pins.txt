@@ -1,0 +1,20 @@
+# The pinned build toolchain, read by toolchain/toolchain.sh, which CI, `make setup`, and the Makefile version check all use.
+# Columns: name, version, the text the tool's version command must print, sha256 of the archive, archive url.
+# Every archive is the macOS arm64 release; the archive's top directory is stripped on install.
+#
+# Pinned from the current official releases:
+# - Go 1.27.3 (https://go.dev/VERSION), sha256 from https://go.dev/dl/?mode=json
+# - staticcheck 2026.2.2 (https://github.com/dominikh/go-tools/releases/tag/2026.2.2), sha256 from its release asset
+# - Odin dev-2026-11a (https://github.com/odin-lang/Odin/releases/tag/dev-2026-11a), sha256 from its release asset digest;
+#   `odin version` reports the nightly name and commit, not the release tag
+#   check flags `-vet -strict-style` (odin check -help)
+# - TinyGo 0.44.0 (https://github.com/tinygo-org/tinygo/releases/tag/v0.44.0), sha256 from its release asset digest
+#   supports Go 1.25 through 1.27 (MinimumGoMinorVersion and MaximumGoMinorVersion in
+#   https://github.com/tinygo-org/tinygo/blob/v0.44.0/compileopts/config.go)
+# - Binaryen version_133 (https://github.com/WebAssembly/binaryen/releases/tag/version_133), sha256 from its release asset
+#   provides wasm-opt, which TinyGo runs on every wasm build but does not ship in its darwin archive
+go          1.27.3         go1.27.3                      dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2  https://go.dev/dl/go1.27.3.darwin-arm64.tar.gz
+staticcheck 2026.2.2       2026.2.2                      c054bf7f561f5668175d31ec8770f6104b89ccb41f0f0b4ce92d423c34365417  https://github.com/dominikh/go-tools/releases/download/2026.2.2/staticcheck_darwin_arm64.tar.gz
+odin        dev-2026-11a   dev-2026-11-nightly:9a69916   fa10eee280c8786758e3ff0b8fdd9355e1c9447b1f0b8c72764e25ee4ebc3e22  https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-macos-arm64-dev-2026-11a.tar.gz
+tinygo      0.44.0         0.44.0                        696a37db149c2c37ed0da96cc1f2cca2630fca0c4dd19823a2a481c9b4a6a748  https://github.com/tinygo-org/tinygo/releases/download/v0.44.0/tinygo0.44.0.darwin-arm64.tar.gz
+binaryen    version_133    version_133                   ad66da82ac13f163e424b1643f16c6dfcccc98b5966296b43e52d3cab04f84a8  https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-arm64-macos.tar.gz

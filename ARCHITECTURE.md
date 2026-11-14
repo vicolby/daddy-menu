@@ -107,7 +107,8 @@ The builder hashes and compiles the same captured inputs: the enclosing Go modul
 
 Cache entries are written to a temporary file and renamed atomically, so an interrupted write cannot publish a partial entry. The builder sanitizes its own errors before returning them: source diagnostics identify the original files, paths under the module source directory become relative, and the home directory becomes `~`; compiler file:line messages and their continuation lines survive removal of toolchain wrappers.
 
-Change sessions, Keep/Undo, recipes, and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
+Change sessions use the shared [`Adapter` and `Session` interfaces](core/changesession/changesession.go); adapter-specific behavior is documented with the [snapshot](core/changesession/snapshot/snapshot.go) and [Git](core/changesession/gitsession/gitsession.go) implementations.
+Recipes and the agent prompt behave exactly as the vision states and as baby-menu implements them; only the language they are written in moves to Go.
 
 ## Rendering
 

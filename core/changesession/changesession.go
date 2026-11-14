@@ -21,7 +21,7 @@ type Session interface {
 	// Changes reports what the turn changed, computed from disk and never from what the agent said.
 	// A turn that changed nothing reports an empty slice.
 	Changes() ([]Change, error)
-	// Keep retains the turn's changes and discards the record.
+	// Keep retains the turn's changes and completes the session.
 	Keep() error
 	// Undo returns the workspace in place to its state at Begin.
 	// A failure before restoration completes leaves the session open, so Undo can be retried.
@@ -39,6 +39,10 @@ const (
 	ReasonUnsupportedEntry
 	// ReasonCompleted is a call on a session that was already kept or undone.
 	ReasonCompleted
+	// ReasonDirtyTree is a tracked-source workspace whose repository had uncommitted changes when the session began.
+	ReasonDirtyTree
+	// ReasonHeadMoved is a tracked-source repository whose HEAD is no longer the commit recorded at Begin.
+	ReasonHeadMoved
 )
 
 func (r Reason) String() string {
@@ -49,6 +53,10 @@ func (r Reason) String() string {
 		return "unsupported entry"
 	case ReasonCompleted:
 		return "completed"
+	case ReasonDirtyTree:
+		return "dirty tree"
+	case ReasonHeadMoved:
+		return "head moved"
 	}
 	return fmt.Sprintf("reason %d", uint8(r))
 }

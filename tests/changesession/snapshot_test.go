@@ -946,8 +946,9 @@ func isRefusal(err error, reason cs.Reason) bool {
 	return errors.As(err, &refused) && refused.Reason == reason
 }
 
-// manifest describes every entry under root, including .git, by type, mode, and contents or link target.
-func manifest(t *testing.T, root string) map[string]string {
+// manifest describes entries under root by type, mode, and contents or link target,
+// skipping excluded relative paths before reading their metadata or contents.
+func manifest(t *testing.T, root string, exclude ...string) map[string]string {
 	t.Helper()
 	m := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -955,6 +956,12 @@ func manifest(t *testing.T, root string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(root, path)
+		if slices.Contains(exclude, rel) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -983,9 +990,9 @@ func manifest(t *testing.T, root string) map[string]string {
 	return m
 }
 
-func assertManifest(t *testing.T, root string, want map[string]string) {
+func assertManifest(t *testing.T, root string, want map[string]string, exclude ...string) {
 	t.Helper()
-	got := manifest(t, root)
+	got := manifest(t, root, exclude...)
 	for _, p := range slices.Sorted(maps.Keys(want)) {
 		if got[p] != want[p] {
 			t.Errorf("%s: got %q, want %q", p, got[p], want[p])

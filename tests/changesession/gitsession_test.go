@@ -1,0 +1,594 @@
+package changesession_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	cs "github.com/vicolby/daddy-menu/core/changesession"
+	"github.com/vicolby/daddy-menu/core/changesession/gitsession"
+)
+
+// runGit runs git in dir with an isolated identity and returns its trimmed output.
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// gitFixture is the workspace fixture as a repository with one commit.
+// The workspace is root itself, or the subdirectory sub of root when sub is set.
+func gitFixture(t *testing.T, sub string) (root, workspace string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "init", "-q", "-b", "main")
+	workspace = filepath.Join(root, sub)
+	if sub != "" {
+		mkdir(t, root, sub, 0o755)
+		write(t, root, "outside.txt", "outside\n", 0o644)
+	}
+	trackedFixture(t, workspace)
+	runGit(t, root, "add", "-A")
+	runGit(t, root, "commit", "-q", "-m", "initial")
+	return root, workspace
+}
+
+// trackedFixture writes the files git can hold: the workspace fixture without symlinks, empty directories, and special modes.
+func trackedFixture(t *testing.T, ws string) {
+	t.Helper()
+	write(t, ws, "AGENTS.md", "# workspace\n", 0o644)
+	for _, f := range []string{"weather/view/main.go", "weather/server/main.go", "clock/view/main.go", "layout/main.go", "sdk/view/view.go", "recipes/quota.md", "notes.txt"} {
+		mkdir(t, ws, filepath.Dir(f), 0o755)
+		write(t, ws, f, "original "+f+"\n", 0o644)
+	}
+}
+
+func beginGit(t *testing.T, workspace string) cs.Session {
+	t.Helper()
+	s, err := gitsession.Adapter{}.Begin(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// worktree is the manifest of root without the .git directory.
+func worktree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	m := manifest(t, root)
+	for p := range m {
+		if p == ".git" || strings.HasPrefix(p, ".git/") {
+			delete(m, p)
+		}
+	}
+	return m
+}
+
+func TestGitBeginRefusesDirtyTree(t *testing.T) {
+	dirty := map[string]func(t *testing.T, root string){
+		"modified tracked file": func(t *testing.T, root string) { write(t, root, "AGENTS.md", "edited\n", 0o644) },
+		"untracked file":        func(t *testing.T, root string) { write(t, root, "scratch.txt", "x\n", 0o644) },
+		"deleted tracked file":  func(t *testing.T, root string) { removeAll(t, root, ".daddy-menu/extensions/notes.txt") },
+		"staged file": func(t *testing.T, root string) {
+			write(t, root, "AGENTS.md", "edited\n", 0o644)
+			runGit(t, root, "add", "AGENTS.md")
+		},
+		"change outside the workspace": func(t *testing.T, root string) { write(t, root, "outside.txt", "edited\n", 0o644) },
+	}
+	for name, edit := range dirty {
+		t.Run(name, func(t *testing.T) {
+			root, ws := gitFixture(t, ".daddy-menu/extensions")
+			edit(t, root)
+			before := worktree(t, root)
+			_, err := gitsession.Adapter{}.Begin(ws)
+			if !isRefusal(err, cs.ReasonDirtyTree) {
+				t.Fatalf("err %v", err)
+			}
+			if !strings.Contains(err.Error(), "commit or stash") {
+				t.Fatalf("message is not actionable: %q", err)
+			}
+			assertManifest(t, root, mergeManifest(manifest(t, root), before))
+		})
+	}
+}
+
+// mergeManifest keeps the .git entries of full and every entry of rest, so assertManifest compares the whole tree.
+func mergeManifest(full, rest map[string]string) map[string]string {
+	out := map[string]string{}
+	for p, v := range full {
+		if p == ".git" || strings.HasPrefix(p, ".git/") {
+			out[p] = v
+		}
+	}
+	for p, v := range rest {
+		out[p] = v
+	}
+	return out
+}
+
+func TestGitBeginRefusals(t *testing.T) {
+	t.Run("not a repository", func(t *testing.T) {
+		_, err := gitsession.Adapter{}.Begin(t.TempDir())
+		if !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("missing workspace", func(t *testing.T) {
+		_, err := gitsession.Adapter{}.Begin(filepath.Join(t.TempDir(), "nowhere"))
+		if !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("workspace is a file", func(t *testing.T) {
+		root, _ := gitFixture(t, "")
+		_, err := gitsession.Adapter{}.Begin(filepath.Join(root, "AGENTS.md"))
+		if !isRefusal(err, cs.ReasonWorkspaceUnusable) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("no commits", func(t *testing.T) {
+		root := t.TempDir()
+		runGit(t, root, "init", "-q", "-b", "main")
+		_, err := gitsession.Adapter{}.Begin(root)
+		if !isRefusal(err, cs.ReasonWorkspaceUnusable) || !strings.Contains(err.Error(), "initial commit") {
+			t.Fatalf("err %v", err)
+		}
+	})
+}
+
+func TestGitNoChange(t *testing.T) {
+	_, ws := gitFixture(t, "")
+	s := beginGit(t, ws)
+	if got := changes(t, s); len(got) != 0 {
+		t.Fatalf("changes %v", got)
+	}
+}
+
+func TestGitUndoRestoresTrackedAndUntracked(t *testing.T) {
+	root, ws := gitFixture(t, "")
+	want := worktree(t, root)
+	s := beginGit(t, ws)
+
+	write(t, ws, "weather/view/main.go", "edited\n", 0o644)
+	removeAll(t, ws, "clock")
+	write(t, ws, "recipes/quota.md", "staged edit\n", 0o644)
+	runGit(t, root, "add", "recipes/quota.md")
+	runGit(t, root, "mv", "layout/main.go", "layout/moved.go")
+	mkdir(t, ws, "quota/view", 0o755)
+	write(t, ws, "quota/view/main.go", "new\n", 0o644)
+	write(t, ws, "scratch.txt", "new\n", 0o644)
+	chmod(t, ws, "AGENTS.md", 0o755)
+	if got := changes(t, s); len(got) == 0 {
+		t.Fatal("no changes reported")
+	}
+
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, root, mergeManifest(manifest(t, root), want))
+	if out := runGit(t, root, "status", "--porcelain"); out != "" {
+		t.Fatalf("status after undo:\n%s", out)
+	}
+}
+
+func TestGitUndoRestoresWholeRepositoryFromSubdirectory(t *testing.T) {
+	root, ws := gitFixture(t, ".daddy-menu/extensions")
+	want := worktree(t, root)
+	s := beginGit(t, ws)
+
+	write(t, root, "outside.txt", "edited\n", 0o644)
+	write(t, root, "stray.txt", "new\n", 0o644)
+	write(t, ws, "weather/view/main.go", "edited\n", 0o644)
+
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, root, mergeManifest(manifest(t, root), want))
+}
+
+func TestGitKeepCommitsWorkspaceChanges(t *testing.T) {
+	root, ws := gitFixture(t, ".daddy-menu/extensions")
+	base := runGit(t, root, "rev-parse", "HEAD")
+	s := beginGit(t, ws)
+
+	write(t, ws, "weather/view/main.go", "edited\n", 0o644)
+	mkdir(t, ws, "quota/view", 0o755)
+	write(t, ws, "quota/view/main.go", "new\n", 0o644)
+	removeAll(t, ws, "clock")
+	if err := s.Keep(); err != nil {
+		t.Fatal(err)
+	}
+
+	if parent := runGit(t, root, "rev-parse", "HEAD^"); parent != base {
+		t.Fatalf("HEAD^ %s, want %s", parent, base)
+	}
+	if out := runGit(t, root, "status", "--porcelain"); out != "" {
+		t.Fatalf("status after keep:\n%s", out)
+	}
+	files := runGit(t, root, "show", "--name-status", "--format=", "HEAD")
+	for _, want := range []string{
+		"M\t.daddy-menu/extensions/weather/view/main.go",
+		"A\t.daddy-menu/extensions/quota/view/main.go",
+		"D\t.daddy-menu/extensions/clock/view/main.go",
+	} {
+		if !strings.Contains(files, want) {
+			t.Errorf("commit lacks %q:\n%s", want, files)
+		}
+	}
+}
+
+func TestGitKeepWithoutChangesMakesNoCommit(t *testing.T) {
+	root, ws := gitFixture(t, "")
+	base := runGit(t, root, "rev-parse", "HEAD")
+	s := beginGit(t, ws)
+	if err := s.Keep(); err != nil {
+		t.Fatal(err)
+	}
+	if head := runGit(t, root, "rev-parse", "HEAD"); head != base {
+		t.Fatalf("HEAD moved to %s", head)
+	}
+	if err := s.Keep(); !isRefusal(err, cs.ReasonCompleted) {
+		t.Fatalf("second keep: %v", err)
+	}
+}
+
+func TestGitKeepFailureLeavesSessionOpen(t *testing.T) {
+	root, ws := gitFixture(t, "")
+	hook := filepath.Join(root, ".git/hooks/pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := beginGit(t, ws)
+	write(t, ws, "AGENTS.md", "edited\n", 0o644)
+	if err := s.Keep(); err == nil || isRefusal(err, cs.ReasonCompleted) {
+		t.Fatalf("keep: %v", err)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Keep(); err != nil {
+		t.Fatalf("retry keep: %v", err)
+	}
+}
+
+func TestGitRefusesWhenHeadMoved(t *testing.T) {
+	moves := map[string]func(t *testing.T, root string){
+		"new commit": func(t *testing.T, root string) {
+			write(t, root, "AGENTS.md", "committed by someone else\n", 0o644)
+			runGit(t, root, "commit", "-q", "-am", "elsewhere")
+		},
+		"amend": func(t *testing.T, root string) { runGit(t, root, "commit", "-q", "--amend", "-m", "reworded") },
+		"checkout": func(t *testing.T, root string) {
+			runGit(t, root, "checkout", "-q", "-b", "other")
+			write(t, root, "AGENTS.md", "on other\n", 0o644)
+			runGit(t, root, "commit", "-q", "-am", "other")
+			runGit(t, root, "checkout", "-q", "main")
+			runGit(t, root, "reset", "-q", "--hard", "other")
+		},
+	}
+	for name, move := range moves {
+		for op, call := range map[string]func(cs.Session) error{
+			"keep":    cs.Session.Keep,
+			"undo":    cs.Session.Undo,
+			"changes": changes2,
+		} {
+			t.Run(name+"/"+op, func(t *testing.T) {
+				root, ws := gitFixture(t, "")
+				s := beginGit(t, ws)
+				move(t, root)
+				write(t, ws, "scratch.txt", "turn output\n", 0o644)
+				head := runGit(t, root, "rev-parse", "HEAD")
+				before := worktree(t, root)
+
+				if err := call(s); !isRefusal(err, cs.ReasonHeadMoved) {
+					t.Fatalf("err %v", err)
+				}
+				if got := runGit(t, root, "rev-parse", "HEAD"); got != head {
+					t.Fatalf("HEAD changed to %s", got)
+				}
+				assertManifest(t, root, mergeManifest(manifest(t, root), before))
+			})
+		}
+	}
+}
+
+func TestGitRefusesAfterCompletion(t *testing.T) {
+	for _, finish := range []string{"keep", "undo"} {
+		t.Run(finish, func(t *testing.T) {
+			root, ws := gitFixture(t, "")
+			s := beginGit(t, ws)
+			write(t, ws, "AGENTS.md", "edited\n", 0o644)
+			var err error
+			if finish == "keep" {
+				err = s.Keep()
+			} else {
+				err = s.Undo()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, ws, "scratch.txt", "after completion\n", 0o644)
+			before := worktree(t, root)
+			head := runGit(t, root, "rev-parse", "HEAD")
+
+			if err := s.Keep(); !isRefusal(err, cs.ReasonCompleted) {
+				t.Fatalf("keep: %v", err)
+			}
+			if err := s.Undo(); !isRefusal(err, cs.ReasonCompleted) {
+				t.Fatalf("undo: %v", err)
+			}
+			if err := changes2(s); !isRefusal(err, cs.ReasonCompleted) {
+				t.Fatalf("changes: %v", err)
+			}
+			if got := runGit(t, root, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("HEAD changed to %s", got)
+			}
+			assertManifest(t, root, mergeManifest(manifest(t, root), before))
+		})
+	}
+}
+
+func TestGitWorkspaceInSubdirectoryClassifiesOnlyWorkspacePaths(t *testing.T) {
+	root, ws := gitFixture(t, ".daddy-menu/extensions")
+	s := beginGit(t, ws)
+
+	write(t, root, "outside.txt", "edited\n", 0o644)
+	mkdir(t, root, "src", 0o755)
+	write(t, root, "src/main.go", "package main\n", 0o644)
+	write(t, ws, "weather/view/main.go", "edited\n", 0o644)
+	if got, want := changes(t, s), []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	write(t, root, "src/main.go", "package main // two\n", 0o644)
+	if got := changes(t, s); len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestGitWorkspaceDirectoryThroughSymlink(t *testing.T) {
+	root, ws := gitFixture(t, "work")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(ws, link); err != nil {
+		t.Fatal(err)
+	}
+	s := beginGit(t, link)
+	write(t, ws, "AGENTS.md", "edited\n", 0o644)
+	want := []cs.Change{{Surface: cs.SurfaceInstructions, Name: "AGENTS.md", Kind: cs.KindUpdated}}
+	if got := changes(t, s); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	if out := runGit(t, root, "status", "--porcelain"); out != "" {
+		t.Fatalf("status:\n%s", out)
+	}
+}
+
+func TestGitRenamesClassifyByDestination(t *testing.T) {
+	tests := []struct {
+		name string
+		mv   [2]string
+		sub  string
+		want []cs.Change
+	}{
+		{
+			name: "between extensions",
+			mv:   [2]string{"weather/view/main.go", "clock/view/moved.go"},
+			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindUpdated}},
+		},
+		{
+			name: "into a new extension",
+			mv:   [2]string{"weather/view/main.go", "quota/view/main.go"},
+			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "quota", Kind: cs.KindCreated}},
+		},
+		{
+			name: "top-level file",
+			mv:   [2]string{"notes.txt", "renamed.txt"},
+			want: []cs.Change{{Surface: cs.SurfaceOther, Name: "renamed.txt", Kind: cs.KindCreated}},
+		},
+		{
+			name: "within a subdirectory workspace",
+			sub:  "ws",
+			mv:   [2]string{"weather/view/main.go", "clock/view/moved.go"},
+			want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindUpdated}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, ws := gitFixture(t, tt.sub)
+			s := beginGit(t, ws)
+			mkdir(t, ws, filepath.Dir(tt.mv[1]), 0o755)
+			runGit(t, ws, "mv", tt.mv[0], tt.mv[1])
+			if got := changes(t, s); !slices.Equal(got, tt.want) {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+			if err := s.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			if out := runGit(t, root, "status", "--porcelain"); out != "" {
+				t.Fatalf("status:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestGitRenameOutOfWorkspaceReportsTheSource(t *testing.T) {
+	root, ws := gitFixture(t, "ws")
+	s := beginGit(t, ws)
+	runGit(t, root, "mv", "ws/clock/view/main.go", "outside-moved.go")
+	removeAll(t, ws, "clock")
+	want := []cs.Change{{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindRemoved}}
+	if got := changes(t, s); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestGitPathsWithSpecialCharacters(t *testing.T) {
+	_, ws := gitFixture(t, "")
+	s := beginGit(t, ws)
+	mkdir(t, ws, "we ather/view", 0o755)
+	write(t, ws, "we ather/view/m\u00e4in.go", "x\n", 0o644)
+	write(t, ws, "*.txt", "x\n", 0o644)
+	want := []cs.Change{
+		{Surface: cs.SurfaceExtension, Name: "we ather", Kind: cs.KindCreated},
+		{Surface: cs.SurfaceOther, Name: "*.txt", Kind: cs.KindCreated},
+	}
+	if got := changes(t, s); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGitIgnoresInheritedRepositoryEnvironment(t *testing.T) {
+	_, ws := gitFixture(t, "")
+	other, _ := gitFixture(t, "")
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	s := beginGit(t, ws)
+	write(t, ws, "AGENTS.md", "edited\n", 0o644)
+	want := []cs.Change{{Surface: cs.SurfaceInstructions, Name: "AGENTS.md", Kind: cs.KindUpdated}}
+	if got := changes(t, s); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// classificationCases are turns whose reported changes must not depend on the adapter.
+var classificationCases = []struct {
+	name string
+	turn func(t *testing.T, ws string)
+	want []cs.Change
+}{
+	{
+		name: "nothing",
+		turn: func(t *testing.T, ws string) {},
+		want: []cs.Change{},
+	},
+	{
+		name: "created extension",
+		turn: func(t *testing.T, ws string) {
+			mkdir(t, ws, "quota/view", 0o755)
+			write(t, ws, "quota/view/main.go", "new\n", 0o644)
+		},
+		want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "quota", Kind: cs.KindCreated}},
+	},
+	{
+		name: "updated extension",
+		turn: func(t *testing.T, ws string) { write(t, ws, "weather/view/main.go", "edited\n", 0o644) },
+		want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}},
+	},
+	{
+		name: "file created inside an existing extension",
+		turn: func(t *testing.T, ws string) { write(t, ws, "weather/server/extra.go", "new\n", 0o644) },
+		want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "weather", Kind: cs.KindUpdated}},
+	},
+	{
+		name: "removed extension",
+		turn: func(t *testing.T, ws string) { removeAll(t, ws, "clock") },
+		want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindRemoved}},
+	},
+	{
+		name: "extension replaced by a file",
+		turn: func(t *testing.T, ws string) {
+			removeAll(t, ws, "clock")
+			write(t, ws, "clock", "now a file\n", 0o644)
+		},
+		want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "clock", Kind: cs.KindRemoved}},
+	},
+	{
+		name: "file replaced by an extension",
+		turn: func(t *testing.T, ws string) {
+			removeAll(t, ws, "notes.txt")
+			mkdir(t, ws, "notes.txt/view", 0o755)
+			write(t, ws, "notes.txt/view/main.go", "new\n", 0o644)
+		},
+		want: []cs.Change{{Surface: cs.SurfaceExtension, Name: "notes.txt", Kind: cs.KindCreated}},
+	},
+	{
+		name: "layout, sdk, instructions, and recipes",
+		turn: func(t *testing.T, ws string) {
+			write(t, ws, "layout/main.go", "edited\n", 0o644)
+			write(t, ws, "sdk/view/extra.go", "new\n", 0o644)
+			write(t, ws, "AGENTS.md", "edited\n", 0o644)
+			removeAll(t, ws, "recipes")
+		},
+		want: []cs.Change{
+			{Surface: cs.SurfaceLayout, Name: "layout", Kind: cs.KindUpdated},
+			{Surface: cs.SurfaceSDK, Name: "sdk", Kind: cs.KindUpdated},
+			{Surface: cs.SurfaceInstructions, Name: "AGENTS.md", Kind: cs.KindUpdated},
+			{Surface: cs.SurfaceRecipes, Name: "recipes", Kind: cs.KindRemoved},
+		},
+	},
+	{
+		name: "created layout and recipes",
+		turn: func(t *testing.T, ws string) {
+			removeAll(t, ws, "layout")
+			removeAll(t, ws, "recipes")
+		},
+		want: []cs.Change{
+			{Surface: cs.SurfaceLayout, Name: "layout", Kind: cs.KindRemoved},
+			{Surface: cs.SurfaceRecipes, Name: "recipes", Kind: cs.KindRemoved},
+		},
+	},
+	{
+		name: "root files and dot entries are other",
+		turn: func(t *testing.T, ws string) {
+			write(t, ws, "scratch.txt", "new\n", 0o644)
+			removeAll(t, ws, "notes.txt")
+			mkdir(t, ws, ".cache", 0o755)
+			write(t, ws, ".cache/x", "new\n", 0o644)
+		},
+		want: []cs.Change{
+			{Surface: cs.SurfaceOther, Name: ".cache", Kind: cs.KindCreated},
+			{Surface: cs.SurfaceOther, Name: "notes.txt", Kind: cs.KindRemoved},
+			{Surface: cs.SurfaceOther, Name: "scratch.txt", Kind: cs.KindCreated},
+		},
+	},
+}
+
+func TestAdaptersClassifyTheSameChanges(t *testing.T) {
+	adapters := map[string]func(t *testing.T) (ws string, s cs.Session){
+		"snapshot": func(t *testing.T) (string, cs.Session) {
+			ws := t.TempDir()
+			trackedFixture(t, ws)
+			return ws, begin(t, ws)
+		},
+		"git": func(t *testing.T) (string, cs.Session) {
+			_, ws := gitFixture(t, "")
+			return ws, beginGit(t, ws)
+		},
+		"git in a subdirectory": func(t *testing.T) (string, cs.Session) {
+			_, ws := gitFixture(t, ".daddy-menu/extensions")
+			return ws, beginGit(t, ws)
+		},
+	}
+	for _, tt := range classificationCases {
+		for name, open := range adapters {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				ws, s := open(t)
+				tt.turn(t, ws)
+				if got := changes(t, s); !slices.Equal(got, tt.want) {
+					t.Fatalf("got %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+}

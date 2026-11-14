@@ -330,7 +330,10 @@ func TestUnchangedTreeIsNotResent(t *testing.T) {
 	r.widget("alpha", "one")
 	r.widget("beta", "two")
 	reg := r.start()
-	r.drain()
+	first := trees(t, r.drain())
+	for _, id := range []string{"alpha", "beta", "starter"} {
+		t.Logf("initial widget_tree id=%s text=%q", id, texts(t, first[id].Tree))
+	}
 
 	if err := reg.Sync(context.Background()); err != nil {
 		t.Fatal(err)
@@ -338,6 +341,7 @@ func TestUnchangedTreeIsNotResent(t *testing.T) {
 	if got := r.drain(); len(got) != 0 {
 		t.Fatalf("unchanged workspace sent %v", got)
 	}
+	t.Log("wire after unchanged workspace sync: sentinel only, no widget messages")
 }
 
 func TestUnchangedErrorCardIsNotResent(t *testing.T) {
@@ -402,6 +406,7 @@ func TestRemovalIsReported(t *testing.T) {
 	if ids := list(t, got[1:]); !slices.Equal(ids, []string{"alpha", "starter"}) {
 		t.Fatalf("widget list %v", ids)
 	}
+	t.Log("wire after removing beta: widget_removed beta, widget_list [alpha starter], no unchanged trees")
 }
 
 type senderFunc func(any) error
@@ -507,5 +512,30 @@ func TestErrorCardKeepsPathsThatOnlySharePrefixWithKnownDirectories(t *testing.T
 		if !strings.Contains(card, sibling+"/pkg") {
 			t.Fatalf("%s: error card rewrote the sibling path %s:\n%s", id, sibling, card)
 		}
+		t.Logf("%s compiler error card preserves sibling path: %q", id, card)
+	}
+}
+
+func TestErrorCardSanitizesPathsAtDirectoryBoundaries(t *testing.T) {
+	r := newRig(t)
+	home := filepath.Join(r.scratch, "home")
+	t.Setenv("HOME", home)
+	paths := map[string]string{"workspace": r.workspace, "home": home, "state": r.stateDir}
+	for id, path := range paths {
+		r.extension(id, "package main\nimport _ "+strconv.Quote(path+"/private")+"\nfunc main() {}\n")
+	}
+	r.start()
+
+	byID := trees(t, r.drain())
+	for id, path := range paths {
+		card := strings.Join(texts(t, byID[id].Tree), "\n")
+		want := `"private"`
+		if id == "home" {
+			want = `"~/private"`
+		}
+		if !strings.Contains(card, want) || strings.Contains(card, path+"/private") {
+			t.Fatalf("%s: unexpected error card %q, want %q", id, card, want)
+		}
+		t.Logf("%s error card rewrites path at directory boundary: %q", id, card)
 	}
 }

@@ -1,5 +1,6 @@
 package retained_test
 
+import "core:bytes"
 import "core:slice"
 import "core:strings"
 import "core:testing"
@@ -8,7 +9,12 @@ import "../../shell/draw"
 import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/retained"
+import "../../shell/session"
+import "../../shell/wire"
 import "../treegen"
+
+// ERROR_CARD_FRAME is the widget_tree the core sends when a build fails.
+ERROR_CARD_FRAME :: #load("../metal/testdata/kit-host-error.frame")
 
 // Every code point is 10 wide and every line 10 tall.
 WIDTH :: f32(200)
@@ -826,18 +832,23 @@ the_core_error_card_draws_through_the_kit :: proc(t: ^testing.T) {
 	setup(&f)
 	defer teardown(&f)
 
-	put(t, &f, "widget", encode({
-		{key = 1, kind = .Card, parent = -1, text = "Widget"},
-		{key = 2, kind = .Status, parent = 0, text = "Could not start", state = u32(abi.Status_State.Unavailable)},
-	}))
-	sum, ok := retained.summary(&f.store, "widget")
+	r: bytes.Reader
+	msg, err := wire.read(bytes.reader_init(&r, transmute([]byte)string(ERROR_CARD_FRAME)))
+	if !testing.expect(t, err.kind == .None) {
+		return
+	}
+	inbox: session.Inbox
+	defer session.destroy(&inbox)
+	session.push(&inbox, msg)
+	testing.expect(t, session.drain(&inbox, &f.store))
+	sum, ok := retained.summary(&f.store, "Widget")
 	testing.expect(t, ok)
 	testing.expect_value(t, sum.host, nil)
 	testing.expect(t, paint(&f))
 	texts := glyph_texts(f.rec.last.list)
 	defer delete(texts)
 	testing.expect(t, slice.contains(texts[:], "Widget"))
-	testing.expect(t, slice.contains(texts[:], "Could not start"))
+	testing.expect(t, slice.contains(texts[:], "Build failed: x"))
 	card, unavailable := false, false
 	for op in f.rec.last.list.ops {
 		if quad, is_quad := op.(draw.Quad); is_quad {

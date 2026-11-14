@@ -1,6 +1,7 @@
 #+build darwin
 package metal_test
 
+import "core:bytes"
 import "core:fmt"
 import "core:os"
 import "core:testing"
@@ -10,14 +11,17 @@ import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/metal"
 import "../../shell/retained"
+import "../../shell/session"
+import "../../shell/wire"
 import "../treegen"
 
-// The kit's reference images: each node of kit.SURFACE, each host state, and the core's error card, in light and dark,
-// at 1x and 2x. A scene is the tree the node is drawn from, laid out with Core Text in a WIDTH wide popover and painted
-// through the retained store and the Metal painter, as the shell paints it.
+// The kit's reference images: each node of kit.SURFACE and each host state, in light and dark, at 1x and 2x.
+// A scene is the tree the node is drawn from, laid out with Core Text in a WIDTH wide popover and painted through the
+// retained store and the Metal painter, as the shell paints it.
+// The error card is not a scene built here. Its images are the widget_tree the core sends for a build failure.
 
-// ERROR_CARD is the reference name of the tree the core sends when it cannot serve a widget.
-ERROR_CARD :: "host-error"
+// ERROR_CARD_FRAME is that widget_tree, written by the core's build-failure path.
+ERROR_CARD_FRAME :: #load("testdata/kit-host-error.frame")
 
 // KIT_WIDTH and KIT_HEIGHT are the canvas of a scene, wide enough that a card's text is not cut off.
 KIT_WIDTH :: f32(240)
@@ -28,7 +32,7 @@ Scene :: struct {
 	tree: []byte,
 }
 
-// kit_scenes is the tree of every node, host state, and the core's error card. The tree is the caller's.
+// kit_scenes is the tree of every node and host state. The tree is the caller's.
 kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 	Spec :: treegen.Spec
 	for entry in kit.SURFACE {
@@ -58,17 +62,7 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 	for state in kit.Host_State {
 		append(&scenes, Scene{kit.HOST_STATE_NAMES[state], kit.host_tree(state, "Widget")})
 	}
-	append(&scenes, Scene{ERROR_CARD, error_card_tree()})
 	return
-}
-
-// error_card_tree is the core's error card: a card titled by the widget, holding an unavailable status with the reason.
-// The shell does not own this state. It draws the tree the core sends.
-error_card_tree :: proc() -> []byte {
-	return treegen.encode({
-		{key = 1, kind = .Card, parent = -1, text = "Widget"},
-		{key = 2, kind = .Status, parent = 0, text = "Could not start", state = u32(abi.Status_State.Unavailable)},
-	})
 }
 
 destroy_scenes :: proc(scenes: [dynamic]Scene) {
@@ -83,6 +77,19 @@ kit_reference_name :: proc(name: string, scale: int, appearance: metal.Appearanc
 	return fmt.tprintf("kit-%s@%dx-%s.png", name, scale, "light" if appearance == .Light else "dark")
 }
 
+// apply_core_error_card delivers the core's build-failure widget_tree through the session inbox, as the popover does.
+apply_core_error_card :: proc(s: ^retained.Store) -> bool {
+	r: bytes.Reader
+	msg, err := wire.read(bytes.reader_init(&r, transmute([]byte)string(ERROR_CARD_FRAME)))
+	if err.kind != .None {
+		return false
+	}
+	inbox: session.Inbox
+	defer session.destroy(&inbox)
+	session.push(&inbox, msg)
+	return session.drain(&inbox, s)
+}
+
 @(test)
 the_core_error_card_matches_its_reference :: proc(t: ^testing.T) {
 	text: atlas.Text
@@ -90,13 +97,36 @@ the_core_error_card_matches_its_reference :: proc(t: ^testing.T) {
 		return
 	}
 	defer atlas.text_destroy(&text)
-	scene := Scene{ERROR_CARD, error_card_tree()}
-	defer delete(scene.tree)
 	for scale in 1 ..= 2 {
 		for appearance in metal.Appearance {
-			expect_kit_reference(t, &text, scene, scale, appearance)
+			expect_error_card_reference(t, &text, scale, appearance)
 		}
 	}
+}
+
+expect_error_card_reference :: proc(t: ^testing.T, text: ^atlas.Text, scale: int, appearance: metal.Appearance) {
+	p: metal.Painter
+	if !testing.expect(t, metal.init(&p, KIT_WIDTH, KIT_HEIGHT, f32(scale), text), "no Metal device, or the shaders do not build") {
+		return
+	}
+	defer metal.destroy(&p)
+	metal.set_appearance(&p, appearance)
+	store: retained.Store
+	retained.init(&store, layout.core_text_measurer(&text.shaper.styles), KIT_WIDTH)
+	defer retained.destroy(&store)
+	retained.set_visible(&store, true)
+	if !testing.expect(t, apply_core_error_card(&store), "the core's error card was not stored") {
+		return
+	}
+	sum, ok := retained.summary(&store, "Widget")
+	testing.expect(t, ok)
+	testing.expect_value(t, sum.host, nil)
+	testing.expect(t, retained.paint(&store, metal.painter(&p), f32(scale)))
+
+	pixels := make([]byte, p.width * p.height * 4)
+	defer delete(pixels)
+	testing.expect(t, metal.read_pixels(&p, pixels))
+	compare_reference(t, kit_reference_name("host-error", scale, appearance), pixels, p.width, p.height, TEXT_TOLERANCE, TEXT_OUTLIERS)
 }
 
 @(test)

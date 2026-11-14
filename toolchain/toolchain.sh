@@ -6,7 +6,7 @@
 #   toolchain.sh bin       print the directory of wrappers to put first on PATH
 #
 # Tools live under ~/.local/share/daddy-menu/toolchain in one directory per name and version.
-# bin/ holds a wrapper per executable, so a version bump never leaves a stale binary behind and nothing needs the network after install.
+# bin/ holds a wrapper per executable, so a version bump never leaves a stale binary on PATH, and the installed tools need no network.
 # Nothing outside that directory is written and the caller's PATH is never changed.
 set -euo pipefail
 

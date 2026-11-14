@@ -1,12 +1,11 @@
 # Runs `make lint`, `make test`, and `make build` on Apple silicon, the platform the product ships on.
 #
-# Every toolchain is pinned by exact version and sha256 in toolchain/pins.txt. A missing tool fails the job; nothing is skipped.
+# Go, staticcheck, Odin, TinyGo, and Binaryen are pinned by exact version and sha256 in toolchain/pins.txt, which `make setup` installs. A missing tool fails the job; nothing is skipped.
 #
-# Pinned from the current official releases:
+# Also pinned from the current official releases:
 # - Runner macos-26, the arm64 macOS 26 image (https://docs.github.com/en/actions/reference/runners/github-hosted-runners,
 #   https://github.com/actions/runner-images#available-images)
 # - actions/checkout v7.0.1 (3d3c42e5aac5ba805825da76410c181273ba90b1)
-# Go, staticcheck, Odin, TinyGo, and Binaryen are pinned in toolchain/pins.txt, which `make setup` installs.
 
 name: CI
 

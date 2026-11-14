@@ -3,7 +3,7 @@
 ## Toolchain
 
 Local machines, the `no-mistakes` pipeline, and CI build with the same pinned toolchain: Go, staticcheck, Odin, TinyGo, and Binaryen on macOS arm64.
-[`toolchain/pins.txt`](../toolchain/pins.txt) is the only place their versions, archive URLs, and sha256 values are written, and CI reads it through the same script you run.
+[`toolchain/pins.txt`](../toolchain/pins.txt) holds the version, archive URL, and sha256 that `make setup` and CI install, and CI reads it through the same script you run.
 
 ```sh
 make setup
@@ -12,13 +12,13 @@ make setup
 `make setup` downloads each archive, checks its sha256, and installs it under `~/.local/share/daddy-menu/toolchain`.
 It records the verified sha and installs again when that sha differs or an executable is missing; an install that still matches is left in place.
 It writes nothing outside that directory.
-After it runs, nothing needs the network, so an offline agent can use the toolchain.
+After it runs, the installed tools need no network, so an offline agent can use them.
 Run it again after a pin changes.
 
 `make` puts the toolchain's `bin/` first on `PATH` for its own commands, so the pinned tools run even when another Odin or Go is installed, and your shell `PATH` is untouched.
 To run a tool by hand, put `$(toolchain/toolchain.sh bin)` first on `PATH`.
 
-`make lint`, `make test`, `make build`, and `make bundle` first run `toolchain/toolchain.sh check`.
+Every `make` target except `setup` runs `toolchain/toolchain.sh check` first.
 It fails with the tool, the pinned version, the version found, and the setup command when the tool first on `PATH` is not the pinned one, so a wrong compiler never runs quietly.
 Odin reports a nightly name and commit rather than its release tag, so `pins.txt` records that text for the check.
 

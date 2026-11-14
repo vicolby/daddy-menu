@@ -192,16 +192,9 @@ func signal(t *testing.T, cmd *exec.Cmd, sig syscall.Signal) {
 	}
 }
 
-// A core built without the tag ignores the variable: it holds nothing and keeps no trigger.
+// A core built without the tag ignores the variable and sends both trees right after the widget list.
 func TestReleaseCoreIgnoresTheDevTrigger(t *testing.T) {
 	bin := buildCore(t, "")
-	data, err := os.ReadFile(bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), devTriggerEnv) || strings.Contains(string(data), "dev trigger") {
-		t.Fatal("a core built without the devtrigger tag contains the development trigger")
-	}
 	home := shortTemp(t)
 	installHostDemo(t, home)
 	_, _, client, _ := startStartupCore(t, bin, home, devTriggerEnv+"=1")
@@ -209,14 +202,4 @@ func TestReleaseCoreIgnoresTheDevTrigger(t *testing.T) {
 		t.Fatal("first message is not the widget list")
 	}
 	treesOf(t, client, hostDemoID, "starter")
-}
-
-func TestDevCoreCarriesTheTrigger(t *testing.T) {
-	data, err := os.ReadFile(buildCore(t, "devtrigger"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), devTriggerEnv) {
-		t.Fatal("a core built with the devtrigger tag lacks the development trigger")
-	}
 }

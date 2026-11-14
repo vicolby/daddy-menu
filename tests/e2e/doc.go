@@ -33,6 +33,6 @@
 // TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals runs the signal sequence on the wire without a display, including
 // the third signal that brings the fixture's tree back.
 // TestDevTriggerDropsHeldTreeBeforeRelease checks that a stopped or removed widget's held tree is not released, and
-// that a later render of a stopped widget still is. TestReleaseCoreIgnoresTheDevTrigger and TestDevCoreCarriesTheTrigger
-// check that the trigger is absent from a core built without the tag.
+// that a later render of a stopped widget still is. TestReleaseCoreIgnoresTheDevTrigger starts an untagged core with
+// the variable set and checks that the widget list is followed by both trees.
 package e2e

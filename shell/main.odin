@@ -5,6 +5,8 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:thread"
+import CA "vendor:darwin/QuartzCore"
+import "metal"
 import "platform"
 import "popover"
 import "supervisor"
@@ -13,6 +15,7 @@ import wire "wire"
 Core :: struct {
 	supervisor: supervisor.Supervisor,
 	popover:    popover.Popover,
+	painter:    metal.Painter,
 	socket:     string,
 	dir:        string,
 }
@@ -71,12 +74,31 @@ main :: proc() {
 	popover.init(&core.popover, window, link)
 	thread.create_and_start_with_poly_data(&core, supervise)
 	platform.run({
-		data = &core.popover,
+		data = &core,
+		ready = proc(data: rawptr) {
+			core := (^Core)(data)
+			width, height, scale := platform.window_size()
+			if !metal.init(&core.painter, f32(width), f32(height), f32(scale)) {
+				fmt.eprintln("shell: no Metal device, the popover will not paint")
+				return
+			}
+			layer := CA.MetalLayer.layer()
+			platform.attach_layer((^platform.Object)(layer))
+			metal.attach(&core.painter, layer, {
+				start = proc(_: rawptr) {platform.start_display_link()},
+				stop = proc(_: rawptr) {platform.stop_display_link()},
+			})
+		},
 		tray_clicked = proc(data: rawptr) {
-			popover.tray_clicked((^popover.Popover)(data))
+			popover.tray_clicked(&(^Core)(data).popover)
 		},
 		visibility_changed = proc(data: rawptr, visible: bool) {
-			popover.visibility_changed((^popover.Popover)(data), visible)
+			core := (^Core)(data)
+			metal.set_visible(&core.painter, visible)
+			popover.visibility_changed(&core.popover, visible)
+		},
+		display_tick = proc(data: rawptr) {
+			metal.on_display_link(&(^Core)(data).painter)
 		},
 	})
 }

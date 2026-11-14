@@ -67,3 +67,20 @@ a_draw_list_clears_for_reuse :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(list.damage), 0)
 	testing.expect_value(t, len(list.ops), 0)
 }
+
+@(test)
+a_quad_is_square_unbordered_and_unclipped_until_asked :: proc(t: ^testing.T) {
+	q := draw.Quad{rect = {1, 2, 3, 4}, fill = .Card}
+	testing.expect_value(t, q.radius, 0)
+	testing.expect_value(t, q.border, 0)
+	_, clipped := q.clip.?
+	testing.expect(t, !clipped)
+}
+
+@(test)
+every_fill_role_has_a_token_color :: proc(t: ^testing.T) {
+	for fill in draw.Fill {
+		color := draw.fill_color(fill)
+		testing.expectf(t, color.a > 0, "%v has no color", fill)
+	}
+}

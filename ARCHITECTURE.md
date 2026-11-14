@@ -131,11 +131,13 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **Retained, damage-tracked, on-demand painting.**
   The shell's [`retained` store](shell/retained/store.odin) keeps a tree per widget and defers diffing, layout, and draw-list generation until a window is visible.
   It diffs by key and hash, re-lays out dirty subtrees when their geometry can be spliced safely, and otherwise lays out the affected widget in full.
-  The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the current test adapter, and a Metal painter is planned.
+  The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the test adapter, and the [Metal painter](shell/metal/painter.odin) is the second adapter, which draws quads (rounded corners, borders, clip rectangles) at the window's backing scale, encodes one scissored pass per damage rect, and skips glyph runs, paths, and images until the glyph atlas lands.
   This pipeline currently runs only in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
   Trees are injected there and accepted input is recorded locally; tree delivery and input over the wire, including core and Wasm integration, remain pending.
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
-  The Metal renderer will request frames from a display link only while something is dirty or a host-owned transition is running, and draw nothing while no window is visible.
+  The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
+  The shell creates it and attaches it to the popover at launch, but nothing feeds it draw lists until the retained store is connected to the wire.
+  Its tests render a fixed draw list offscreen at 1x and 2x and compare it with the [reference images](tests/metal/testdata); `DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
 - **Text.**
   The pure shell layout's sizing rules and text-measure interface are documented in [`shell/layout`](shell/layout/layout.odin), with Core Text and fixed-advance adapters.
   Shaping and fallback go through Core Text; rasterized glyphs live in a shared atlas that survives popover close, so reopening never re-rasterizes.

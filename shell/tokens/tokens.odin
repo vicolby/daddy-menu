@@ -25,6 +25,20 @@ PROGRESS_MIN_WIDTH :: f32(24)
 STATUS_DOT :: f32(8)
 STATUS_GAP :: f32(6)
 
+// Color is a straight (not premultiplied) sRGB color, each channel 0 to 1.
+Color :: [4]f32
+
+// Fill colors, one per draw.Fill role. A painter takes colors only from here, so a role looks the same on every backend.
+CARD_COLOR :: Color{1, 1, 1, 0.6}
+BADGE_COLOR :: Color{0.35, 0.4, 0.5, 0.18}
+BUTTON_COLOR :: Color{0.1, 0.45, 0.95, 1}
+PROGRESS_TRACK_COLOR :: Color{0.5, 0.5, 0.55, 0.25}
+PROGRESS_FILL_COLOR :: Color{0.1, 0.45, 0.95, 1}
+STATUS_OK_COLOR :: Color{0.2, 0.72, 0.35, 1}
+STATUS_UNAVAILABLE_COLOR :: Color{0.55, 0.55, 0.58, 1}
+STATUS_SIGN_IN_REQUIRED_COLOR :: Color{0.95, 0.6, 0.1, 1}
+STATUS_STALE_COLOR :: Color{0.9, 0.75, 0.2, 1}
+
 // ELLIPSIS ends a label cut short.
 ELLIPSIS :: "…"
 

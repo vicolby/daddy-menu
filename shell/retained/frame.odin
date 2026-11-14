@@ -413,13 +413,13 @@ emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw
 	switch node.kind {
 	case .Box, .Row, .Column, .Text:
 	case .Card:
-		append(&list.ops, draw.Quad{rect, .Card})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Card})
 	case .Badge:
-		append(&list.ops, draw.Quad{rect, .Badge})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Badge})
 	case .Button:
-		append(&list.ops, draw.Quad{rect, .Button})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Button})
 	case .Progress:
-		append(&list.ops, draw.Quad{rect, .Progress_Track})
+		append(&list.ops, draw.Quad{rect = rect, fill = .Progress_Track})
 		value: f32
 		for prop in abi.node_props(view, node) {
 			if v, ok := prop.value.(f32); ok && prop.id == .Value && !math.is_nan(v) {
@@ -427,7 +427,7 @@ emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw
 			}
 		}
 		if value > 0 {
-			append(&list.ops, draw.Quad{{rect.x, rect.y, rect.w * value, rect.h}, .Progress_Fill})
+			append(&list.ops, draw.Quad{rect = {rect.x, rect.y, rect.w * value, rect.h}, fill = .Progress_Fill})
 		}
 	case .Status:
 		fill := draw.Fill.Status_Ok
@@ -445,7 +445,7 @@ emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw
 			}
 		}
 		dot := min(tokens.STATUS_DOT, rect.w, rect.h)
-		append(&list.ops, draw.Quad{{rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill})
+		append(&list.ops, draw.Quad{rect = {rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill = fill})
 	}
 }
 

@@ -164,7 +164,6 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 	for i in 0 ..< n {
 		owner[i] = -1
 	}
-	laid_out := 0
 	for root, k in d.dirty {
 		if !can_splice(d, old, new, root) || base.nodes[root].rect.w <= 0 {
 			return
@@ -176,6 +175,8 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 		if err != nil {
 			panic("retained: out of memory laying out a subtree")
 		}
+		s.counters.subtree_layouts += 1
+		s.counters.nodes_laid_out += len(sub.nodes)
 		subs[k] = sub
 		if sub.nodes[0].rect.h != base.nodes[root].rect.h {
 			return
@@ -183,7 +184,6 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 		for i in root ..< end {
 			owner[i] = k
 		}
-		laid_out += end - root
 	}
 
 	nodes := make([]layout.Node, n)
@@ -221,8 +221,6 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 	if _, err := shrink(&runs); err != nil {
 		return
 	}
-	s.counters.subtree_layouts += len(d.dirty)
-	s.counters.nodes_laid_out += laid_out
 	return layout.Tree{nodes = nodes, runs = runs[:]}, true
 }
 
@@ -317,10 +315,25 @@ overlaps :: proc(a, b: layout.Rect) -> bool {
 @(private)
 merge_damage :: proc(rects: ^[dynamic]layout.Rect) {
 	kept := 0
-	for r, i in rects {
+	for r in rects {
 		if r.w <= 0 || r.h <= 0 {
 			continue
 		}
+		rects[kept] = r
+		kept += 1
+	}
+	resize(rects, kept)
+	if kept > MAX_DAMAGE_RECTS {
+		all := rects[0]
+		for r in rects[1:] {
+			all = union_rect(all, r)
+		}
+		clear(rects)
+		append(rects, all)
+		return
+	}
+	kept = 0
+	for r, i in rects {
 		inside := false
 		for q, j in rects {
 			if i != j && contains_rect(q, r) && (q != r || j < i) {
@@ -334,14 +347,6 @@ merge_damage :: proc(rects: ^[dynamic]layout.Rect) {
 		}
 	}
 	resize(rects, kept)
-	if kept > MAX_DAMAGE_RECTS {
-		all := rects[0]
-		for r in rects[1:] {
-			all = union_rect(all, r)
-		}
-		clear(rects)
-		append(rects, all)
-	}
 }
 
 // commit makes the prepared frame the painted state.

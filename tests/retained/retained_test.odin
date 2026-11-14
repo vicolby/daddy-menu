@@ -284,6 +284,8 @@ a_leaf_that_changes_height_relayouts_and_damages_what_moved :: proc(t: ^testing.
 	b_after := rect_of(t, &f, "b", 1)
 	testing.expect_value(t, b_after.y, b_before.y + 10)
 	testing.expect_value(t, f.store.counters.full_layouts - before.full_layouts, 1)
+	testing.expect_value(t, f.store.counters.subtree_layouts - before.subtree_layouts, 1)
+	testing.expect_value(t, f.store.counters.nodes_laid_out - before.nodes_laid_out, 5)
 	testing.expect(t, f.rec.last.list.damage[0].h > 10)
 	covers :: proc(damage: [dynamic]layout.Rect, rect: layout.Rect) -> bool {
 		for r in damage {
@@ -295,6 +297,104 @@ a_leaf_that_changes_height_relayouts_and_damages_what_moved :: proc(t: ^testing.
 	}
 	covered := covers(f.rec.last.list.damage, b_before) && covers(f.rec.last.list.damage, b_after)
 	testing.expect(t, covered, "widget b, which moved, is not in the damage")
+}
+
+@(test)
+completed_subtree_work_is_counted_before_a_later_fallback :: proc(t: ^testing.T) {
+	tree :: proc(kind: abi.Node_Kind, a, b: string) -> []byte {
+		return encode({
+			{key = 1, kind = .Column, parent = -1},
+			{key = 2, kind = .Text, parent = 0, text = a},
+			{key = 3, kind = kind, parent = 0},
+			{key = 4, kind = .Text, parent = 2, text = b},
+		})
+	}
+	for kind in ([?]abi.Node_Kind{.Row, .Card}) {
+		f: Fixture
+		setup(&f)
+		if kind == .Card {
+			retained.set_width(&f.store, 24)
+		}
+		put(t, &f, "a", tree(kind, "one", "two"))
+		testing.expect(t, paint(&f))
+		before := f.store.counters
+		put(t, &f, "a", tree(kind, "uno", "dos"))
+		testing.expect(t, paint(&f))
+		testing.expect_value(t, f.store.counters.full_layouts - before.full_layouts, 1)
+		testing.expect_value(t, f.store.counters.subtree_layouts - before.subtree_layouts, 1)
+		testing.expect_value(t, f.store.counters.nodes_laid_out - before.nodes_laid_out, 5)
+		texts := glyph_texts(f.rec.last.list)
+		testing.expect(t, len(texts) > 0)
+		if len(texts) > 0 {
+			testing.expect_value(t, texts[0], "uno" if kind == .Row else "un")
+		}
+		delete(texts)
+		teardown(&f)
+	}
+}
+
+@(test)
+prepared_subtree_work_is_counted_when_superseded :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	put(t, &f, "a", column("one", "two"))
+	testing.expect(t, paint(&f))
+	before := f.store.counters
+	put(t, &f, "a", column("uno", "two"))
+	_ = retained.dirty_region(&f.store)
+	put(t, &f, "a", column("dos", "two"))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, f.store.counters.full_layouts, before.full_layouts)
+	testing.expect_value(t, f.store.counters.subtree_layouts - before.subtree_layouts, 2)
+	testing.expect_value(t, f.store.counters.nodes_laid_out - before.nodes_laid_out, 2)
+	texts := glyph_texts(f.rec.last.list)
+	defer delete(texts)
+	testing.expect_value(t, len(texts), 1)
+	if len(texts) == 1 {
+		testing.expect_value(t, texts[0], "dos")
+	}
+}
+
+@(test)
+many_leaf_updates_collapse_damage_without_losing_pixels :: proc(t: ^testing.T) {
+	for count in ([?]int{16, 17, 128}) {
+		for width in ([?]f32{WIDTH, 0}) {
+			f: Fixture
+			setup(&f)
+			retained.set_width(&f.store, width)
+			specs := make([]Spec, count + 1)
+			specs[0] = {key = 1, kind = .Column, parent = -1}
+			for i in 1 ..= count {
+				specs[i] = {key = u64(i + 1), kind = .Progress, parent = 0, value = 0.25}
+			}
+			put(t, &f, "a", encode(specs))
+			testing.expect_value(t, paint(&f), width > 0)
+			before := f.store.counters
+			for i in 1 ..= count {
+				specs[i].value = 0.75
+			}
+			put(t, &f, "a", encode(specs))
+			testing.expect_value(t, paint(&f), width > 0)
+			list := f.rec.last.list
+			if width > 0 {
+				testing.expect_value(t, len(list.damage), count if count <= 16 else 1)
+				testing.expect_value(t, len(list.ops), count * 2)
+				if count > 16 && len(list.damage) == 1 {
+					testing.expect_value(t, list.damage[0], rect_of(t, &f, "a", 1))
+				}
+				testing.expect_value(t, f.store.counters.full_layouts, before.full_layouts)
+				testing.expect_value(t, f.store.counters.subtree_layouts - before.subtree_layouts, count)
+				testing.expect_value(t, f.store.counters.nodes_laid_out - before.nodes_laid_out, count)
+			} else {
+				testing.expect_value(t, len(list.damage), 0)
+				testing.expect_value(t, len(list.ops), 0)
+			}
+			testing.expect(t, !paint(&f))
+			delete(specs)
+			teardown(&f)
+		}
+	}
 }
 
 @(test)

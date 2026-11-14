@@ -3,6 +3,7 @@ package retained
 import "core:math"
 import abi "../abi"
 import "../draw"
+import "../kit"
 import "../layout"
 import "../tokens"
 
@@ -67,6 +68,7 @@ prepare :: proc(s: ^Store) {
 	}
 	s.prepared = true
 	clear(&s.damage)
+	append(&s.damage, ..s.vacated[:])
 	y: f32
 	for e, i in s.order {
 		prepare_entry(s, e)
@@ -380,6 +382,7 @@ commit :: proc(s: ^Store) {
 	s.force_full = false
 	s.prepared = false
 	clear(&s.damage)
+	clear(&s.vacated)
 }
 
 // emit_entry appends the ops of every node of e that touches damage.
@@ -393,7 +396,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 		if !touches(rect, damage) {
 			continue
 		}
-		emit_node(view, node, rect, list)
+		kit.emit(view, node, rect, list)
 		for run in tree.runs[placed.first_run:][:placed.run_count] {
 			append(&list.ops, draw.Glyph_Run {
 				text     = run.text,
@@ -402,6 +405,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 				x        = run.x,
 				baseline = run.baseline + e.next_y,
 				width    = run.width,
+				fill     = kit.fill_of(node.kind),
 				clip     = rect,
 			})
 		}
@@ -416,48 +420,6 @@ touches :: proc(rect: layout.Rect, damage: []layout.Rect) -> bool {
 		}
 	}
 	return false
-}
-
-// emit_node appends the quads of one node. Its text is drawn from its runs.
-@(private)
-emit_node :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw_List) {
-	switch node.kind {
-	case .Box, .Row, .Column, .Text:
-	case .Card:
-		append(&list.ops, draw.Quad{rect = rect, fill = .Card})
-	case .Badge:
-		append(&list.ops, draw.Quad{rect = rect, fill = .Badge})
-	case .Button:
-		append(&list.ops, draw.Quad{rect = rect, fill = .Button})
-	case .Progress:
-		append(&list.ops, draw.Quad{rect = rect, fill = .Progress_Track})
-		value: f32
-		for prop in abi.node_props(view, node) {
-			if v, ok := prop.value.(f32); ok && prop.id == .Value && !math.is_nan(v) {
-				value = clamp(v, 0, 1)
-			}
-		}
-		if value > 0 {
-			append(&list.ops, draw.Quad{rect = {rect.x, rect.y, rect.w * value, rect.h}, fill = .Progress_Fill})
-		}
-	case .Status:
-		fill := draw.Fill.Status_Ok
-		for prop in abi.node_props(view, node) {
-			if state, ok := prop.value.(u32); ok && prop.id == .State {
-				switch abi.Status_State(state) {
-				case .Ok:
-				case .Unavailable:
-					fill = .Status_Unavailable
-				case .Sign_In_Required:
-					fill = .Status_Sign_In_Required
-				case .Stale:
-					fill = .Status_Stale
-				}
-			}
-		}
-		dot := min(tokens.STATUS_DOT, rect.w, rect.h)
-		append(&list.ops, draw.Quad{rect = {rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill = fill})
-	}
 }
 
 // Hit is the node under a point, or a node found by key.

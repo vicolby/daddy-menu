@@ -1,0 +1,86 @@
+// Package kit is the component kit: how every kit node of a view tree looks. Extensions name a card, a badge, a button,
+// a progress bar, or a status and never style it, so every widget matches the host.
+//
+// Spacing, sizes, text styles, and colors come from tokens, and the kit draws only through draw roles, so no literal
+// color lives here. SURFACE is the one list of the kit's nodes, and the reference images in tests/metal are checked
+// against it.
+package kit
+
+import "core:math"
+import abi "../abi"
+import "../draw"
+import "../layout"
+import "../tokens"
+
+// Entry is one kit node: its kind, and the name its reference images carry.
+Entry :: struct {
+	kind: abi.Node_Kind,
+	name: string,
+}
+
+// SURFACE is every node kind the kit draws. A kind that is neither here nor in STRUCTURAL has no look decided.
+@(rodata)
+SURFACE := [?]Entry {
+	{.Card, "card"},
+	{.Badge, "badge"},
+	{.Button, "button"},
+	{.Progress, "progress"},
+	{.Status, "status"},
+}
+
+// STRUCTURAL is every node kind that only places or flows others and draws nothing of its own.
+@(rodata)
+STRUCTURAL := [?]abi.Node_Kind{.Box, .Row, .Column, .Text}
+
+// emit appends the quads of one node, whose layout rect is rect, to list. Its text is drawn from its runs, and fill_of
+// names their color.
+emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw_List) {
+	switch node.kind {
+	case .Box, .Row, .Column, .Text:
+	case .Card:
+		append(&list.ops, draw.Quad{rect = rect, fill = .Card, radius = tokens.CARD_RADIUS, border = tokens.CARD_BORDER, border_fill = .Card_Border})
+	case .Badge:
+		append(&list.ops, draw.Quad{rect = rect, fill = .Badge, radius = tokens.BADGE_RADIUS})
+	case .Button:
+		append(&list.ops, draw.Quad{rect = rect, fill = .Button, radius = tokens.BUTTON_RADIUS})
+	case .Progress:
+		append(&list.ops, draw.Quad{rect = rect, fill = .Progress_Track, radius = tokens.PROGRESS_RADIUS})
+		value: f32
+		for prop in abi.node_props(view, node) {
+			if v, ok := prop.value.(f32); ok && prop.id == .Value && !math.is_nan(v) {
+				value = clamp(v, 0, 1)
+			}
+		}
+		if value > 0 {
+			append(&list.ops, draw.Quad{rect = {rect.x, rect.y, rect.w * value, rect.h}, fill = .Progress_Fill, radius = tokens.PROGRESS_RADIUS})
+		}
+	case .Status:
+		fill := draw.Fill.Status_Ok
+		for prop in abi.node_props(view, node) {
+			if state, ok := prop.value.(u32); ok && prop.id == .State {
+				switch abi.Status_State(state) {
+				case .Ok:
+				case .Unavailable:
+					fill = .Status_Unavailable
+				case .Sign_In_Required:
+					fill = .Status_Sign_In_Required
+				case .Stale:
+					fill = .Status_Stale
+				}
+			}
+		}
+		dot := min(tokens.STATUS_DOT, rect.w, rect.h)
+		append(&list.ops, draw.Quad{rect = {rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill = fill, radius = tokens.STATUS_RADIUS})
+	}
+}
+
+// fill_of is the color role of the text a node of kind draws.
+fill_of :: proc(kind: abi.Node_Kind) -> draw.Fill {
+	#partial switch kind {
+	case .Badge:
+		return .Text_Secondary
+	case .Button:
+		return .Text_On_Accent
+	}
+	return .Text
+}

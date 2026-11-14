@@ -16,8 +16,7 @@ text_engine :: proc(t: ^testing.T, text: ^atlas.Text) -> bool {
 }
 
 // text_scene is a draw list of text in every style, an ellipsis, a color glyph, and a quad the text sits over. The
-// palette's card is light in both appearances until the dark card tokens exist, so the dark scene draws its card with a
-// fill dark enough for the near-white dark text to read on.
+// dark scene draws its card with the button's fill, which is dark enough for the near-white dark text to read on.
 text_scene :: proc(list: ^draw.Draw_List, appearance := metal.Appearance.Light) {
 	append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
 	card := draw.Fill.Card if appearance == .Light else .Button

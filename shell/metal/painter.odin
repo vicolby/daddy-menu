@@ -90,7 +90,7 @@ Bound :: enum u8 {
 }
 
 Painter :: struct {
-	// text is the shared text engine, or nil when the painter draws no text. appearance picks the text color.
+	// text is the shared text engine, or nil when the painter draws no text. appearance picks every color.
 	text:          ^atlas.Text,
 	appearance:    Appearance,
 	glyph_pipelines: [atlas.Page_Kind]^MTL.RenderPipelineState,
@@ -241,7 +241,7 @@ resize :: proc(p: ^Painter, width, height: f32, scale: f32) {
 	}
 }
 
-// set_appearance switches the text color. The caller repaints the window, since the pixels already drawn keep the old one.
+// set_appearance switches every color. The caller repaints the window, since the pixels already drawn keep the old ones.
 set_appearance :: proc(p: ^Painter, appearance: Appearance) {
 	p.appearance = appearance
 }
@@ -460,8 +460,8 @@ add_quad :: proc(p: ^Painter, quad: draw.Quad) {
 	append(&p.instances, Instance {
 		rect         = {rect.x * s, rect.y * s, rect.w * s, rect.h * s},
 		clip         = clip,
-		fill         = fill_color(quad.fill),
-		border_color = fill_color(quad.border_fill),
+		fill         = fill_color(quad.fill, p.appearance),
+		border_color = fill_color(quad.border_fill, p.appearance),
 		radius       = max(quad.radius, 0) * s,
 		border       = max(quad.border, 0) * s,
 	})
@@ -476,7 +476,7 @@ add_glyphs :: proc(p: ^Painter, run: draw.Glyph_Run) {
 	}
 	clear(&p.placed)
 	atlas.place_run(&p.text.atlas, &p.text.shaper, run, p.scale, &p.placed)
-	color := text_color(p.appearance)
+	color := fill_color(run.fill, p.appearance)
 	for g in p.placed {
 		rect := [4]f32{f32(g.x), f32(g.y), f32(g.slot.w), f32(g.slot.h)}
 		uv := g.slot.uv

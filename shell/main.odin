@@ -7,9 +7,12 @@ import "core:path/filepath"
 import "core:thread"
 import CA "vendor:darwin/QuartzCore"
 import "atlas"
+import "layout"
 import "metal"
 import "platform"
 import "popover"
+import "retained"
+import "session"
 import "supervisor"
 import wire "wire"
 
@@ -20,6 +23,13 @@ Core :: struct {
 	text:       atlas.Text,
 	text_ready: bool,
 	painter:    metal.Painter,
+	// store holds every widget's tree. Only the main thread touches it; the supervise thread hands messages over in inbox.
+	store:      retained.Store,
+	inbox:      session.Inbox,
+	fallback:   layout.Fixed_Measurer,
+	scale:      f32,
+	// notify, when set, is called from the supervise thread after a widget message is pushed to inbox.
+	notify:     proc(core: ^Core),
 	socket:     string,
 	dir:        string,
 }
@@ -73,7 +83,18 @@ main :: proc() {
 		size = proc(_: rawptr) -> (width, height, scale: f64) {
 			return platform.window_size()
 		},
-		request_frame = proc(_: rawptr) {platform.request_frame()},
+		request_frame = proc(data: rawptr) {
+			paint((^Core)(data))
+		},
+	}
+	window.data = &core
+	core.notify = proc(core: ^Core) {
+		platform.post(core, proc(data: rawptr) {
+			core := (^Core)(data)
+			if session.drain(&core.inbox, &core.store) {
+				paint(core)
+			}
+		})
 	}
 	popover.init(&core.popover, window, link)
 	thread.create_and_start_with_poly_data(&core, supervise)
@@ -82,10 +103,17 @@ main :: proc() {
 		ready = proc(data: rawptr) {
 			core := (^Core)(data)
 			width, height, scale := platform.window_size()
+			core.scale = f32(scale)
 			core.text_ready = atlas.text_init(&core.text)
 			if !core.text_ready {
 				fmt.eprintln("shell: no system font, the popover will paint no text")
 			}
+			measurer := layout.fixed_measurer(&core.fallback)
+			core.fallback = {advance = 7, metrics = {ascent = 10, descent = 3}}
+			if core.text_ready {
+				measurer = layout.core_text_measurer(&core.text.shaper.styles)
+			}
+			retained.init(&core.store, measurer, f32(width))
 			if !metal.init(&core.painter, f32(width), f32(height), f32(scale), &core.text if core.text_ready else nil) {
 				fmt.eprintln("shell: no Metal device, the popover will not paint")
 				return
@@ -103,6 +131,12 @@ main :: proc() {
 		visibility_changed = proc(data: rawptr, visible: bool) {
 			core := (^Core)(data)
 			metal.set_visible(&core.painter, visible)
+			if visible {
+				metal.set_appearance(&core.painter, .Dark if platform.dark_appearance() else .Light)
+				width, _, _ := platform.window_size()
+				retained.set_width(&core.store, f32(width))
+			}
+			retained.set_visible(&core.store, visible)
 			popover.visibility_changed(&core.popover, visible)
 		},
 		display_tick = proc(data: rawptr) {
@@ -111,11 +145,25 @@ main :: proc() {
 	})
 }
 
+// paint draws the next frame of the retained store into the popover, if it is open.
+paint :: proc(core: ^Core) {
+	if core.painter.attached {
+		_ = retained.paint(&core.store, metal.painter(&core.painter), core.scale)
+	}
+}
+
 // supervise runs on its own thread, blocked on the wire, and ends the process when the core is down for good.
 supervise :: proc(core: ^Core) {
 	for {
 		switch e in supervisor.next(&core.supervisor) {
 		case wire.Message:
+			if session.is_widget_message(e) {
+				session.push(&core.inbox, e)
+				if core.notify != nil {
+					core.notify(core)
+				}
+				continue
+			}
 			fmt.eprintfln("shell: ignoring unexpected %v", e)
 			wire.destroy(e)
 		case supervisor.State:

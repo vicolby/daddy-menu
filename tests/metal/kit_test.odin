@@ -1,0 +1,210 @@
+#+build darwin
+package metal_test
+
+import "core:bytes"
+import "core:fmt"
+import "core:os"
+import "core:testing"
+import abi "../../shell/abi"
+import "../../shell/atlas"
+import "../../shell/kit"
+import "../../shell/layout"
+import "../../shell/metal"
+import "../../shell/retained"
+import "../../shell/session"
+import "../../shell/wire"
+import "../treegen"
+
+// The kit's reference images: each node of kit.SURFACE and each host state, in light and dark, at 1x and 2x.
+// A scene is the tree the node is drawn from, laid out with Core Text in a WIDTH wide popover and painted through the
+// retained store and the Metal painter, as the shell paints it.
+// The error card is not a scene built here. Its images are the widget_tree the core sends for a build failure.
+
+// ERROR_CARD_FRAME is that widget_tree, written by the core's build-failure path.
+ERROR_CARD_FRAME :: #load("testdata/kit-host-error.frame")
+
+// KIT_WIDTH and KIT_HEIGHT are the canvas of a scene, wide enough that a card's text is not cut off.
+KIT_WIDTH :: f32(240)
+KIT_HEIGHT :: f32(120)
+
+Scene :: struct {
+	name: string,
+	tree: []byte,
+}
+
+// kit_scenes is the tree of every node and host state. The tree is the caller's.
+kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
+	Spec :: treegen.Spec
+	for entry in kit.SURFACE {
+		specs: []Spec
+		switch entry.kind {
+		case .Card:
+			specs = {{key = 1, kind = .Card, parent = -1, text = "Card title"}, {key = 2, kind = .Text, parent = 0, text = "Body text"}}
+		case .Badge:
+			specs = {{key = 1, kind = .Column, parent = -1}, {key = 2, kind = .Badge, parent = 0, text = "Beta"}}
+		case .Button:
+			specs = {{key = 1, kind = .Column, parent = -1}, {key = 2, kind = .Button, parent = 0, text = "Run", handler = 1}}
+		case .Progress:
+			specs = {{key = 1, kind = .Column, parent = -1}, {key = 2, kind = .Progress, parent = 0, value = 0.6}}
+		case .Status:
+			specs = {
+				{key = 1, kind = .Column, parent = -1},
+				{key = 2, kind = .Status, parent = 0, state = u32(abi.Status_State.Ok), text = "Ok"},
+				{key = 3, kind = .Status, parent = 0, state = u32(abi.Status_State.Unavailable), text = "Unavailable"},
+				{key = 4, kind = .Status, parent = 0, state = u32(abi.Status_State.Sign_In_Required), text = "Sign in required"},
+				{key = 5, kind = .Status, parent = 0, state = u32(abi.Status_State.Stale), text = "Stale"},
+			}
+		case .Box, .Row, .Column, .Text:
+			unreachable()
+		}
+		append(&scenes, Scene{entry.name, treegen.encode(specs)})
+	}
+	for state in kit.Host_State {
+		append(&scenes, Scene{kit.HOST_STATE_NAMES[state], kit.host_tree(state, "Widget")})
+	}
+	return
+}
+
+destroy_scenes :: proc(scenes: [dynamic]Scene) {
+	for s in scenes {
+		delete(s.tree)
+	}
+	delete(scenes)
+}
+
+// kit_reference_name is the file a scene's image is kept in.
+kit_reference_name :: proc(name: string, scale: int, appearance: metal.Appearance) -> string {
+	return fmt.tprintf("kit-%s@%dx-%s.png", name, scale, "light" if appearance == .Light else "dark")
+}
+
+// apply_core_error_card stores the core's build-failure widget_tree through session.apply.
+apply_core_error_card :: proc(s: ^retained.Store) -> bool {
+	r: bytes.Reader
+	msg, err := wire.read(bytes.reader_init(&r, transmute([]byte)string(ERROR_CARD_FRAME)))
+	if err.kind != .None {
+		return false
+	}
+	defer wire.destroy(msg)
+	m, is_tree := msg.(wire.Widget_Tree)
+	if !is_tree || !session.apply(s, msg) {
+		return false
+	}
+	got, ok := retained.get(s, m.extension_id)
+	return ok && bytes.equal(got, m.tree)
+}
+
+@(test)
+the_core_error_card_matches_its_reference :: proc(t: ^testing.T) {
+	text: atlas.Text
+	if !text_engine(t, &text) {
+		return
+	}
+	defer atlas.text_destroy(&text)
+	for scale in 1 ..= 2 {
+		for appearance in metal.Appearance {
+			expect_error_card_reference(t, &text, scale, appearance)
+		}
+	}
+}
+
+expect_error_card_reference :: proc(t: ^testing.T, text: ^atlas.Text, scale: int, appearance: metal.Appearance) {
+	p: metal.Painter
+	if !testing.expect(t, metal.init(&p, KIT_WIDTH, KIT_HEIGHT, f32(scale), text), "no Metal device, or the shaders do not build") {
+		return
+	}
+	defer metal.destroy(&p)
+	metal.set_appearance(&p, appearance)
+	store: retained.Store
+	retained.init(&store, layout.core_text_measurer(&text.shaper.styles), KIT_WIDTH)
+	defer retained.destroy(&store)
+	retained.set_visible(&store, true)
+	if !testing.expect(t, apply_core_error_card(&store), "the core's error card was not stored") {
+		return
+	}
+	sum, ok := retained.summary(&store, "Widget")
+	testing.expect(t, ok)
+	testing.expect_value(t, sum.host, nil)
+	testing.expect(t, retained.paint(&store, metal.painter(&p), f32(scale)))
+
+	pixels := make([]byte, p.width * p.height * 4)
+	defer delete(pixels)
+	testing.expect(t, metal.read_pixels(&p, pixels))
+	compare_reference(t, kit_reference_name("host-error", scale, appearance), pixels, p.width, p.height, TEXT_TOLERANCE, TEXT_OUTLIERS)
+}
+
+@(test)
+every_kit_node_and_host_state_matches_its_reference :: proc(t: ^testing.T) {
+	text: atlas.Text
+	if !text_engine(t, &text) {
+		return
+	}
+	defer atlas.text_destroy(&text)
+	scenes := kit_scenes()
+	defer destroy_scenes(scenes)
+	for scene in scenes {
+		for scale in 1 ..= 2 {
+			for appearance in metal.Appearance {
+				expect_kit_reference(t, &text, scene, scale, appearance)
+			}
+		}
+	}
+}
+
+expect_kit_reference :: proc(t: ^testing.T, text: ^atlas.Text, scene: Scene, scale: int, appearance: metal.Appearance) {
+	p: metal.Painter
+	if !testing.expect(t, metal.init(&p, KIT_WIDTH, KIT_HEIGHT, f32(scale), text), "no Metal device, or the shaders do not build") {
+		return
+	}
+	defer metal.destroy(&p)
+	metal.set_appearance(&p, appearance)
+	store: retained.Store
+	retained.init(&store, layout.core_text_measurer(&text.shaper.styles), KIT_WIDTH)
+	defer retained.destroy(&store)
+	retained.set_visible(&store, true)
+	result, err := retained.put(&store, scene.name, scene.tree)
+	if !testing.expectf(t, result == .Stored, "%s: tree rejected: %v", scene.name, err) {
+		return
+	}
+	testing.expectf(t, retained.paint(&store, metal.painter(&p), f32(scale)), "%s: nothing painted", scene.name)
+
+	pixels := make([]byte, p.width * p.height * 4)
+	defer delete(pixels)
+	testing.expect(t, metal.read_pixels(&p, pixels))
+	compare_reference(t, kit_reference_name(scene.name, scale, appearance), pixels, p.width, p.height, TEXT_TOLERANCE, TEXT_OUTLIERS)
+}
+
+@(test)
+every_kit_node_has_a_reference_image_in_every_variant :: proc(t: ^testing.T) {
+	scenes := kit_scenes()
+	defer destroy_scenes(scenes)
+	// A reference-less node fails here, so adding one to kit.SURFACE needs its images first.
+	for entry in kit.SURFACE {
+		found := false
+		for scene in scenes {
+			found |= scene.name == entry.name
+		}
+		testing.expectf(t, found, "kit node %q has no scene", entry.name)
+	}
+	for scene in scenes {
+		for scale in 1 ..= 2 {
+			for appearance in metal.Appearance {
+				name := kit_reference_name(scene.name, scale, appearance)
+				testing.expectf(t, os.exists(fmt.tprintf("%s%s", REFERENCE_DIR, name)), "missing reference %s", name)
+			}
+		}
+	}
+}
+
+@(test)
+the_kit_surface_covers_every_node_kind :: proc(t: ^testing.T) {
+	for kind in abi.Node_Kind {
+		listed := false
+		for entry in kit.SURFACE {
+			listed |= entry.kind == kind
+		}
+		for structural in kit.STRUCTURAL {
+			listed |= structural == kind
+		}
+		testing.expectf(t, listed, "node kind %v is in neither kit.SURFACE nor kit.STRUCTURAL", kind)
+	}
+}

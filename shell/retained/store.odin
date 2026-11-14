@@ -3,14 +3,18 @@
 // dirty subtrees when safe, otherwise the whole widget, and produces a draw list for the damaged region.
 // While none is visible it only stores trees.
 //
-// The interface is put, get, the dirty-region query, and frame. It hides decoding, key and hash diffing, subtree
-// layout, and damage computation. Widgets stack in one column ordered by id, the built-in column rule.
+// The interface is put, get, the widget list, set_host_state, remove, the dirty-region query, and frame. It hides
+// decoding, key and hash diffing, subtree layout, and damage computation. Widgets stack in one column in the order of
+// the last widget list, the built-in column rule; a widget the list does not name follows the listed ones, ordered by id.
+// A widget the list names before its first tree arrives holds the loading tree from the kit, so the column never has a
+// blank where a widget is. set_host_state shows a host state until that widget's next tree.
 // A store is used from one thread.
 package retained
 
 import "core:slice"
 import "core:strings"
 import abi "../abi"
+import "../kit"
 import "../layout"
 
 // Counters are what the store has done, for tests and the development-only stats view. They only grow.
@@ -45,6 +49,8 @@ Entry :: struct {
 	base:        Held,
 	has_base:    bool,
 	painted:     bool,
+	// host is set while the widget's tree is one the shell made for a host state, not one the core sent.
+	host:        Maybe(kit.Host_State),
 	base_layout: layout.Tree,
 	// y is the top of the widget in the column as last painted; next_* are the prepared next frame.
 	y:           f32,
@@ -60,8 +66,12 @@ Store :: struct {
 	visible:    bool,
 	counters:   Counters,
 	entries:    map[string]^Entry,
-	// order is entries sorted by id.
+	// order is entries in column order: those the widget list names, in its order, then the rest by id.
 	order:      [dynamic]^Entry,
+	// listed is each id of the widget list and its position.
+	listed:     map[string]int,
+	// vacated is where removed widgets were painted, which the next frame clears.
+	vacated:    [dynamic]layout.Rect,
 	// force_full repaints everything in the next frame, as when a window comes back.
 	force_full: bool,
 	prepared:   bool,
@@ -87,6 +97,11 @@ destroy :: proc(s: ^Store) {
 	}
 	delete(s.order)
 	delete(s.entries)
+	for id in s.listed {
+		delete(id)
+	}
+	delete(s.listed)
+	delete(s.vacated)
 	delete(s.damage)
 	s^ = {}
 }
@@ -127,8 +142,15 @@ Put_Result :: enum {
 }
 
 // put stores data as widget's newest tree. data is copied.
+// A widget showing a host state shows this tree from now on.
 put :: proc(s: ^Store, widget: string, data: []byte) -> (result: Put_Result, err: abi.Decode_Error) {
 	s.counters.puts += 1
+	return install(s, widget, data, nil)
+}
+
+// install is put, for a tree from the core or one the shell made for a host state.
+@(private)
+install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_State)) -> (result: Put_Result, err: abi.Decode_Error) {
 	owned := slice.clone(data)
 	view, decode_err := abi.decode(owned)
 	if decode_err.kind != .None {
@@ -138,6 +160,7 @@ put :: proc(s: ^Store, widget: string, data: []byte) -> (result: Put_Result, err
 	}
 	e, found := s.entries[widget]
 	if found && root_hash(current(e)^) == view.nodes[0].hash {
+		e.host = host
 		abi.destroy(view)
 		delete(owned)
 		s.counters.unchanged += 1
@@ -147,10 +170,8 @@ put :: proc(s: ^Store, widget: string, data: []byte) -> (result: Put_Result, err
 		e = new(Entry)
 		e.id = strings.clone(widget)
 		s.entries[e.id] = e
-		at, _ := slice.binary_search_by(s.order[:], e.id, proc(e: ^Entry, id: string) -> slice.Ordering {
-			return slice.Ordering(strings.compare(e.id, id))
-		})
-		inject_at(&s.order, at, e)
+		append(&s.order, e)
+		sort_order(s)
 	}
 	if e.pending {
 		release(&e.latest)
@@ -159,9 +180,102 @@ put :: proc(s: ^Store, widget: string, data: []byte) -> (result: Put_Result, err
 		bytes = owned,
 		view  = view,
 	}
+	e.host = host
 	e.pending = true
 	invalidate(s)
 	return .Stored, {}
+}
+
+// set_list gives the column the order of ids, which replaces the previous list whole. A widget it names that has no
+// tree yet shows the loading state until its first tree arrives, and a widget it no longer names that never had one is
+// dropped. A widget with a tree that it does not name stays, after the listed ones, until remove.
+set_list :: proc(s: ^Store, ids: []string) {
+	for id in s.listed {
+		delete(id)
+	}
+	clear(&s.listed)
+	for id, i in ids {
+		if id not_in s.listed {
+			s.listed[strings.clone(id)] = i
+		}
+	}
+	order := slice.clone(s.order[:])
+	defer delete(order)
+	for e in order {
+		if _, named := s.listed[e.id]; !named && e.host == kit.Host_State.Loading {
+			remove(s, e.id)
+		}
+	}
+	for id in ids {
+		if id not_in s.entries {
+			tree := kit.host_tree(.Loading, id)
+			_, _ = install(s, id, tree, kit.Host_State.Loading)
+			delete(tree)
+		}
+	}
+	sort_order(s)
+	s.force_full = true
+	invalidate(s)
+}
+
+// set_host_state makes widget show state, in place of whatever tree it has, until its next tree. It reports whether the
+// widget exists.
+set_host_state :: proc(s: ^Store, widget: string, state: kit.Host_State) -> bool {
+	if widget not_in s.entries {
+		return false
+	}
+	tree := kit.host_tree(state, widget)
+	defer delete(tree)
+	_, _ = install(s, widget, tree, state)
+	return true
+}
+
+// remove drops widget and its tree, and clears where it was painted in the next frame.
+remove :: proc(s: ^Store, widget: string) -> bool {
+	e := s.entries[widget] or_return
+	if e.has_base {
+		append(&s.vacated, layout.Rect{0, e.y, s.width, e.base_layout.nodes[0].rect.h})
+	}
+	delete_key(&s.entries, widget)
+	for other, i in s.order {
+		if other == e {
+			ordered_remove(&s.order, i)
+			break
+		}
+	}
+	drop_next(e)
+	release(&e.latest)
+	release(&e.base)
+	layout.destroy(e.base_layout)
+	delete(e.damage)
+	delete(e.id)
+	free(e)
+	invalidate(s)
+	return true
+}
+
+// sort_order puts the entries in column order.
+@(private)
+sort_order :: proc(s: ^Store) {
+	for i in 1 ..< len(s.order) {
+		for j := i; j > 0 && before(s, s.order[j], s.order[j - 1]); j -= 1 {
+			s.order[j], s.order[j - 1] = s.order[j - 1], s.order[j]
+		}
+	}
+}
+
+// before is whether a is above b in the column.
+@(private)
+before :: proc(s: ^Store, a, b: ^Entry) -> bool {
+	rank_a, listed_a := s.listed[a.id]
+	rank_b, listed_b := s.listed[b.id]
+	switch {
+	case listed_a && listed_b:
+		return rank_a < rank_b
+	case listed_a != listed_b:
+		return listed_a
+	}
+	return strings.compare(a.id, b.id) < 0
 }
 
 // current is the newest tree the widget has: the pending one, else the painted one.
@@ -201,12 +315,14 @@ Summary :: struct {
 	pending:   bool,
 	// painted is whether any tree of the widget has been painted at the current width.
 	painted:   bool,
+	// host is the host state the widget shows, when its tree is the shell's own.
+	host:      Maybe(kit.Host_State),
 }
 
 summary :: proc(s: ^Store, widget: string) -> (out: Summary, ok: bool) {
 	e := s.entries[widget] or_return
 	h := current(e)
-	return Summary{nodes = len(h.view.nodes), root_hash = root_hash(h^), bytes = len(h.bytes), pending = e.pending, painted = e.painted}, true
+	return Summary{nodes = len(h.view.nodes), root_hash = root_hash(h^), bytes = len(h.bytes), pending = e.pending, painted = e.painted, host = e.host}, true
 }
 
 // set_visible tells the store whether any window is visible. A window coming back is painted in full from the
@@ -238,6 +354,9 @@ set_width :: proc(s: ^Store, width: f32) {
 has_pending :: proc(s: ^Store) -> bool {
 	if !s.visible {
 		return false
+	}
+	if len(s.vacated) > 0 {
+		return true
 	}
 	if s.force_full {
 		return len(s.order) > 0

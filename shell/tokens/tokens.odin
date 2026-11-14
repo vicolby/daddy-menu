@@ -1,5 +1,5 @@
 // Package tokens is the one source of the shell's design tokens.
-// Layout and drawing read spacing, sizes, and text styles from here, never from literals.
+// Layout and drawing read spacing, sizes, colors, and text styles from here, never from literals.
 package tokens
 
 // Gap between the children of a row or column.
@@ -25,6 +25,16 @@ PROGRESS_MIN_WIDTH :: f32(24)
 STATUS_DOT :: f32(8)
 STATUS_GAP :: f32(6)
 
+// Corner radii in points. A painter limits a radius to half the shorter side, so a large one makes a pill.
+CARD_RADIUS :: f32(10)
+BADGE_RADIUS :: f32(8)
+BUTTON_RADIUS :: f32(6)
+PROGRESS_RADIUS :: f32(3)
+STATUS_RADIUS :: STATUS_DOT / 2
+
+// Card border width.
+CARD_BORDER :: f32(1)
+
 // ELLIPSIS ends a label cut short.
 ELLIPSIS :: "…"
 
@@ -49,4 +59,73 @@ TEXT_EMPHASIZED := [Text_Style]bool {
 	.Body  = false,
 	.Label = false,
 	.Title = true,
+}
+
+// Color is straight (not premultiplied) RGBA, each channel from 0 to 1.
+Color :: [4]f32
+
+// Appearance is the system's light or dark mode, which every color follows.
+Appearance :: enum u8 {
+	Light,
+	Dark,
+}
+
+// Role names what a color is for. Draw lists carry roles, never values, so a painter resolves them through color.
+// Text is the zero value, the color of body text.
+Role :: enum u8 {
+	Text,
+	Text_Secondary,
+	Text_On_Accent,
+	Card,
+	Card_Border,
+	Badge,
+	Button,
+	Progress_Track,
+	Progress_Fill,
+	Status_Ok,
+	Status_Unavailable,
+	Status_Sign_In_Required,
+	Status_Stale,
+}
+
+ACCENT :: Color{0.1, 0.45, 0.95, 1}
+
+// COLORS is every color of the kit: the whole table, so a role added without a color does not compile.
+@(rodata)
+COLORS := [Appearance][Role]Color {
+	.Light = {
+		.Text                    = {0, 0, 0, 0.88},
+		.Text_Secondary          = {0, 0, 0, 0.55},
+		.Text_On_Accent          = {1, 1, 1, 1},
+		.Card                    = {1, 1, 1, 0.6},
+		.Card_Border             = {0, 0, 0, 0.08},
+		.Badge                   = {0.35, 0.4, 0.5, 0.18},
+		.Button                  = ACCENT,
+		.Progress_Track          = {0.5, 0.5, 0.55, 0.25},
+		.Progress_Fill           = ACCENT,
+		.Status_Ok               = {0.2, 0.72, 0.35, 1},
+		.Status_Unavailable      = {0.55, 0.55, 0.58, 1},
+		.Status_Sign_In_Required = {0.95, 0.6, 0.1, 1},
+		.Status_Stale            = {0.9, 0.75, 0.2, 1},
+	},
+	.Dark = {
+		.Text                    = {1, 1, 1, 0.92},
+		.Text_Secondary          = {1, 1, 1, 0.6},
+		.Text_On_Accent          = {1, 1, 1, 1},
+		.Card                    = {1, 1, 1, 0.08},
+		.Card_Border             = {1, 1, 1, 0.1},
+		.Badge                   = {0.6, 0.65, 0.8, 0.24},
+		.Button                  = ACCENT,
+		.Progress_Track          = {0.7, 0.7, 0.78, 0.26},
+		.Progress_Fill           = ACCENT,
+		.Status_Ok               = {0.3, 0.82, 0.45, 1},
+		.Status_Unavailable      = {0.65, 0.65, 0.68, 1},
+		.Status_Sign_In_Required = {1, 0.68, 0.2, 1},
+		.Status_Stale            = {0.95, 0.82, 0.3, 1},
+	},
+}
+
+// color is the value of role in appearance.
+color :: proc(role: Role, appearance: Appearance) -> Color {
+	return COLORS[appearance][role]
 }

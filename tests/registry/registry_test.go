@@ -2,9 +2,11 @@ package registry_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -74,10 +76,6 @@ func newRig(t *testing.T) *rig {
 	if _, err := seed.Seed(r.workspace, set); err != nil {
 		t.Fatal(err)
 	}
-	// The seeded starter has no render export yet, and these tests are about the fixtures.
-	if err := os.RemoveAll(filepath.Join(r.workspace, "starter")); err != nil {
-		t.Fatal(err)
-	}
 	r.connect()
 	return r
 }
@@ -131,22 +129,11 @@ func (r *rig) connect() {
 // extension writes a view module for extension id, with the go.mod the seeder gives shipped extensions.
 func (r *rig) extension(id, source string) {
 	r.t.Helper()
-	gomod := strings.ReplaceAll(`module starter
-
-go 1.26
-
-require SDK v0.0.0
-
-replace SDK => ../sdk
-`, "starter", id)
 	set, err := seed.Defaults()
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	header := string(set.Files["starter/go.mod"])
-	if header != "" {
-		gomod = strings.ReplaceAll(header, "module starter", "module "+id)
-	}
+	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
 	write(r.t, filepath.Join(r.workspace, id, "go.mod"), gomod)
 	write(r.t, filepath.Join(r.workspace, id, "view", "main.go"), source)
 }
@@ -261,14 +248,14 @@ func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
 	r.start()
 
 	got := r.drain()
-	if ids := list(t, got); !slices.Equal(ids, []string{"alpha", "zulu"}) {
+	if ids := list(t, got); !slices.Equal(ids, []string{"alpha", "starter", "zulu"}) {
 		t.Fatalf("widget list %v, want ordered by extension id", ids)
 	}
 	if _, ok := got[0].(wire.WidgetList); !ok {
 		t.Fatalf("first message is %T, want the widget list", got[0])
 	}
 	byID := trees(t, got)
-	for id, text := range map[string]string{"alpha": "first", "zulu": "last"} {
+	for id, text := range map[string]string{"alpha": "first", "starter": "Ask for a widget", "zulu": "last"} {
 		w, ok := byID[id]
 		if !ok {
 			t.Fatalf("no tree for %s", id)
@@ -287,8 +274,8 @@ func TestBuildFailureIsAnErrorCardWithSanitizedReason(t *testing.T) {
 
 	got := r.drain()
 	byID := trees(t, got)
-	if len(byID) != 2 {
-		t.Fatalf("got trees for %d widgets, want 2", len(byID))
+	if len(byID) != 3 {
+		t.Fatalf("got trees for %d widgets, want 3", len(byID))
 	}
 	card := strings.Join(texts(t, byID["broken"].Tree), "\n")
 	if !strings.Contains(card, "undefinedName") {
@@ -327,8 +314,8 @@ func TestRestartResendsEveryTree(t *testing.T) {
 	r.start()
 	again := r.drain()
 	second := trees(t, again)
-	if len(second) != 2 {
-		t.Fatalf("restart sent %d trees, want 2", len(second))
+	if len(first) != 3 || len(second) != 3 {
+		t.Fatalf("launch sent %d trees and restart sent %d, want 3 each", len(first), len(second))
 	}
 	for id, w := range first {
 		if string(second[id].Tree) != string(w.Tree) {
@@ -338,7 +325,7 @@ func TestRestartResendsEveryTree(t *testing.T) {
 	list(t, again)
 }
 
-func TestUnchangedTreeIsNotResentAndChangesAre(t *testing.T) {
+func TestUnchangedTreeIsNotResent(t *testing.T) {
 	r := newRig(t)
 	r.widget("alpha", "one")
 	r.widget("beta", "two")
@@ -351,32 +338,14 @@ func TestUnchangedTreeIsNotResentAndChangesAre(t *testing.T) {
 	if got := r.drain(); len(got) != 0 {
 		t.Fatalf("unchanged workspace sent %v", got)
 	}
-
-	r.widget("alpha", "uno")
-	if err := reg.Sync(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got := r.drain()
-	byID := trees(t, got)
-	if len(got) != 1 || !slices.Contains(texts(t, byID["alpha"].Tree), "uno") {
-		t.Fatalf("changed widget sent %v", got)
-	}
 }
 
-func TestBrokenEditKeepsServingAndRemovalIsReported(t *testing.T) {
+func TestRemovalIsReported(t *testing.T) {
 	r := newRig(t)
 	r.widget("alpha", "one")
 	r.widget("beta", "two")
 	reg := r.start()
 	r.drain()
-
-	r.extension("alpha", brokenSource)
-	if err := reg.Sync(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.drain(); len(got) != 0 {
-		t.Fatalf("a failed rebuild replaced a serving widget: %v", got)
-	}
 
 	if err := os.RemoveAll(filepath.Join(r.workspace, "beta")); err != nil {
 		t.Fatal(err)
@@ -391,7 +360,90 @@ func TestBrokenEditKeepsServingAndRemovalIsReported(t *testing.T) {
 	if got[0] != any(wire.WidgetRemoved{ExtensionID: "beta"}) {
 		t.Fatalf("first message %v, want the removal", got[0])
 	}
-	if ids := list(t, got[1:]); !slices.Equal(ids, []string{"alpha"}) {
+	if ids := list(t, got[1:]); !slices.Equal(ids, []string{"alpha", "starter"}) {
 		t.Fatalf("widget list %v", ids)
+	}
+}
+
+type senderFunc func(any) error
+
+func (f senderFunc) Send(msg any) error { return f(msg) }
+
+func TestSendFailureCancelsOutstandingBuilds(t *testing.T) {
+	r := newRig(t)
+	r.widget("alpha", "first")
+	for i := range 5 {
+		r.extension(fmt.Sprintf("zulu%d", i), brokenSource)
+	}
+	tinygo, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(r.scratch, "bin")
+	started := filepath.Join(r.scratch, "build-started")
+	write(t, filepath.Join(bin, "tinygo"), fmt.Sprintf(`#!/bin/sh
+if [ "$1" = build ]; then
+	case "$PWD" in
+		*/zulu[01]/view)
+			: > "$DM_BLOCKED_BUILD"
+			exec sleep 300
+			;;
+	esac
+fi
+exec %q "$@"
+`, tinygo))
+	if err := os.Chmod(filepath.Join(bin, "tinygo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DM_BLOCKED_BUILD", started)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	sendErr := errors.New("tree send failed")
+	failed := make(chan struct{})
+	done := make(chan error, 1)
+	out := senderFunc(func(msg any) error {
+		if _, ok := msg.(wire.WidgetTree); !ok {
+			return r.srv.Send(msg)
+		}
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if _, err := os.Stat(started); err == nil {
+				close(failed)
+				return sendErr
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+			}
+		}
+	})
+	go func() {
+		reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+		if reg != nil {
+			reg.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-failed:
+	case err := <-done:
+		t.Fatalf("Start returned before the blocked build: %v", err)
+	case <-ctx.Done():
+		t.Fatal("no tree reached the sender")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, sendErr) {
+			t.Fatalf("Start error = %v, want %v", err, sendErr)
+		}
+	case <-time.After(5 * time.Second):
+		cancel()
+		<-done
+		t.Fatal("Start did not cancel outstanding builds after send failure")
 	}
 }

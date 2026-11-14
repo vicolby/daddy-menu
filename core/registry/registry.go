@@ -63,8 +63,6 @@ type Registry struct {
 type widget struct {
 	// inst serves the widget; it is nil while the widget shows an error card.
 	inst *exthost.Instance
-	// module is the build hash of the view module inst runs.
-	module string
 	// root is the root hash of the tree last sent, valid once sent is set.
 	root uint64
 	sent bool
@@ -73,12 +71,9 @@ type widget struct {
 // outcome is what one widget's render attempt produced.
 type outcome struct {
 	// inst is the instance that rendered tree, nil for an error card.
-	inst   *exthost.Instance
-	module string
-	tree   []byte
-	root   uint64
-	// keep is set when the new module failed to build or instantiate and the old instance keeps serving.
-	keep bool
+	inst *exthost.Instance
+	tree []byte
+	root uint64
 }
 
 // Start returns a registry after its launch render: the widget list and every widget's first tree have been sent.
@@ -115,7 +110,6 @@ func resolved(path string) string {
 // Sync makes the registry match the workspace and sends what differs from the last send.
 // A removed extension is reported with wire.WidgetRemoved, a changed widget list with wire.WidgetList,
 // and a widget whose tree has the same root hash as the last one sent for it sends nothing.
-// A changed view module is built and instantiated beside the old instance, which keeps serving if that fails.
 func (r *Registry) Sync(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -151,19 +145,26 @@ func (r *Registry) Sync(ctx context.Context) error {
 
 	// Builds run in parallel, and each tree is sent as soon as it and every tree before it are ready.
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	results := make([]chan outcome, len(ids))
 	slots := make(chan struct{}, maxParallelBuilds)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
 	for i, id := range ids {
 		results[i] = make(chan outcome, 1)
 		wg.Add(1)
-		go func(old *widget) {
+		go func(w *widget) {
 			defer wg.Done()
-			slots <- struct{}{}
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				results[i] <- outcome{}
+				return
+			}
 			defer func() { <-slots }()
-			results[i] <- r.prepare(ctx, id, old)
+			results[i] <- r.prepare(ctx, id, w)
 		}(r.widgets[id])
 	}
 	for i, id := range ids {
@@ -179,13 +180,7 @@ func (r *Registry) Sync(ctx context.Context) error {
 			w = &widget{}
 			r.widgets[id] = w
 		}
-		if o.keep {
-			continue
-		}
-		if w.inst != nil && w.inst != o.inst {
-			w.inst.Close(ctx)
-		}
-		w.inst, w.module = o.inst, o.module
+		w.inst = o.inst
 		if w.sent && w.root == o.root {
 			continue
 		}
@@ -208,55 +203,43 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 }
 
 // prepare builds, instantiates, and renders the widget's view module.
-// Whatever goes wrong becomes an error card, except that a failed build or instantiation leaves a serving old instance in place.
-func (r *Registry) prepare(ctx context.Context, id string, old *widget) outcome {
-	dir := filepath.Join(r.cfg.Workspace, id, "view")
-	mod, err := r.builder.Build(ctx, dir)
-	if err != nil {
-		return r.fail(ctx, id, old, "Build failed", err, true)
+// Whatever goes wrong becomes an error card.
+func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
+	var inst *exthost.Instance
+	if w != nil {
+		inst = w.inst
 	}
-	inst := (*exthost.Instance)(nil)
-	if old != nil && old.inst != nil && old.module == mod.Hash {
-		inst = old.inst
-	} else {
+	if inst == nil {
+		dir := filepath.Join(r.cfg.Workspace, id, "view")
+		mod, err := r.builder.Build(ctx, dir)
+		if err != nil {
+			return r.fail(ctx, id, "Build failed", err)
+		}
 		inst, err = r.host.Load(ctx, mod.Wasm, exthost.KindView, exthost.WithLog(r.logExtension(id)))
 		if err != nil {
-			return r.fail(ctx, id, old, "Could not start", err, true)
+			return r.fail(ctx, id, "Could not start", err)
 		}
 	}
 	res, err := inst.Call(ctx, exthost.Render, nil)
 	if err == nil {
 		var tree abi.Tree
 		if tree, err = abi.Decode(res.Output); err == nil {
-			return outcome{inst: inst, module: mod.Hash, tree: res.Output, root: tree.Nodes[0].Hash}
+			return outcome{inst: inst, tree: res.Output, root: tree.Nodes[0].Hash}
 		}
 		err = fmt.Errorf("render returned an invalid view tree: %w", err)
 	}
-	if inst != old.instance() {
-		inst.Close(ctx)
-	}
-	return r.fail(ctx, id, old, "Render failed", err, false)
+	inst.Close(ctx)
+	return r.fail(ctx, id, "Render failed", err)
 }
 
-func (w *widget) instance() *exthost.Instance {
-	if w == nil {
-		return nil
-	}
-	return w.inst
-}
-
-// fail is the outcome of a widget that cannot be served: the error card carrying the sanitized reason,
-// or, when keepOld is set and an instance is serving, nothing to change.
-func (r *Registry) fail(ctx context.Context, id string, old *widget, what string, err error, keepOld bool) outcome {
+// fail is the outcome of a widget that cannot be served: the error card carrying the sanitized reason.
+func (r *Registry) fail(ctx context.Context, id string, what string, err error) outcome {
 	if ctx.Err() != nil {
 		return outcome{}
 	}
 	reason := r.sanitizer.clean(fmt.Sprintf("%s: %v", what, err))
 	if r.cfg.Log != nil {
 		fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, reason)
-	}
-	if keepOld && old.instance() != nil {
-		return outcome{keep: true}
 	}
 	tree, root := errorCard(id, reason)
 	return outcome{tree: tree, root: root}

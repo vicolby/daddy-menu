@@ -15,14 +15,18 @@ REFERENCE_DIR :: #directory + "testdata/"
 // premultiplied to straight round trip and in a GPU's blending, not for a shape that moved.
 TOLERANCE :: 2
 
-// TEXT_TOLERANCE is the same for text. Core Text shades an antialiased fringe differently between macOS releases:
-// macos-26 CI differed from these references by 61 on a handful of texels.
+// TEXT_TOLERANCE is how far, per premultiplied channel, a text pixel may differ from its reference.
+// TEXT_OUTLIERS is how many pixels may exceed it. Core Text's fringe on macos-26 is a handful of texels, and the
+// worst channel delta is not stable across runners: 61 on one, then 96 on a single pixel. Four is below the smallest
+// mark in these references, which differs from its card on at least five pixels by more than TEXT_TOLERANCE.
 TEXT_TOLERANCE :: 64
+TEXT_OUTLIERS :: 4
 
 // compare_reference checks canvas pixels (premultiplied BGRA) against the reference image name. With
 // DM_UPDATE_REFERENCES set it writes the image instead, so a visual change is reviewed as a diff of the PNG.
 // DM_METAL_EVIDENCE_DIR also saves actual rendered PNGs there without changing the references.
-compare_reference :: proc(t: ^testing.T, name: string, pixels: []byte, width, height: int, tolerance := TOLERANCE) {
+// outliers is how many pixels may exceed tolerance. Quad references allow none.
+compare_reference :: proc(t: ^testing.T, name: string, pixels: []byte, width, height: int, tolerance := TOLERANCE, outliers := 0) {
 	path := fmt.tprintf("%s%s", REFERENCE_DIR, name)
 	if dir, found := os.lookup_env_alloc("DM_METAL_EVIDENCE_DIR", context.temp_allocator); found && dir != "" {
 		encoded := encode_png(pixels, width, height)
@@ -68,7 +72,7 @@ compare_reference :: proc(t: ^testing.T, name: string, pixels: []byte, width, he
 			}
 		}
 	}
-	testing.expectf(t, bad == 0, "%s: %d pixels differ from the reference by more than %d (worst %d)", name, bad, tolerance, worst)
+	testing.expectf(t, bad <= outliers, "%s: %d pixels differ from the reference by more than %d (worst %d)", name, bad, tolerance, worst)
 }
 
 // encode_png writes canvas pixels as a straight RGBA PNG, using stored (uncompressed) deflate blocks.

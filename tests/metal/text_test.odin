@@ -74,7 +74,7 @@ expect_text_reference :: proc(t: ^testing.T, scale: f32, appearance: metal.Appea
 	defer delete(pixels)
 	testing.expect(t, metal.read_pixels(&p, pixels))
 	expect_readable(t, pixels, p.width, scale)
-	compare_reference(t, name, pixels, p.width, p.height, TEXT_TOLERANCE)
+	compare_reference(t, name, pixels, p.width, p.height, TEXT_TOLERANCE, TEXT_OUTLIERS)
 }
 
 // expect_readable checks that the "Hello, menu" band of the text scene reads against the card the scene drew: its

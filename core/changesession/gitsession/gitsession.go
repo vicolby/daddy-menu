@@ -247,9 +247,10 @@ func parseStatus(out []byte) ([]statusEntry, error) {
 }
 
 // pathChanges reports the workspace's top-level entries that differ between HEAD and the disk.
-// Nested paths only name the entry they sit under.
-// Each top-level entry reports its kind and directory-ness from its state in HEAD and on disk,
-// matching what the snapshot adapter reports for the same change.
+// Nested paths only name the entry they sit under; once confirmed changed,
+// an entry needs no further content comparisons.
+// Renames are attributed to their destination unless it was deleted on disk
+// or moved outside the workspace, in which case the source is considered.
 func (s *session) pathChanges(entries []statusEntry) ([]changesession.PathChange, error) {
 	var tops []string
 	seen := map[string]bool{}

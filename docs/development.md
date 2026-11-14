@@ -9,8 +9,9 @@ Local machines, the `no-mistakes` pipeline, and CI build with the same pinned to
 make setup
 ```
 
-`make setup` downloads each archive, checks its sha256, and installs it under `~/.local/share/daddy-menu/toolchain` (override with `DM_TOOLCHAIN_HOME`).
-It is idempotent and writes nothing outside that directory.
+`make setup` downloads each archive, checks its sha256, and installs it under `~/.local/share/daddy-menu/toolchain`.
+It records the verified sha and installs again when that sha differs or an executable is missing; an install that still matches is left in place.
+It writes nothing outside that directory.
 After it runs, nothing needs the network, so an offline agent can use the toolchain.
 Run it again after a pin changes.
 
@@ -33,4 +34,4 @@ A headless or sandboxed process, a plain SSH session without a GUI login, or a V
 Run them from a terminal in the GUI session, or through a launch agent in the user's GUI domain.
 A failure there is an environment gap to fix, not a result to skip: everything that can run live runs live.
 
-`DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites the reference images; a visual change ships with the new images.
+`PATH="$(toolchain/toolchain.sh bin):$PATH" DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites the reference images; a visual change ships with the new images.

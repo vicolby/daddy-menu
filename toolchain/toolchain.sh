@@ -1,18 +1,18 @@
 #!/bin/bash
 # Installs and checks the pinned build toolchain listed in pins.txt.
 #
-#   toolchain.sh install   download, verify, and install every pinned tool; a tool already installed is left alone
+#   toolchain.sh install   download, verify, and install every pinned tool; reinstall when the recorded sha differs or an executable is missing
 #   toolchain.sh check     fail unless the tools first on PATH, with bin/ prepended, are the pinned versions
 #   toolchain.sh bin       print the directory of wrappers to put first on PATH
 #
-# Tools live under $DM_TOOLCHAIN_HOME (default ~/.local/share/daddy-menu/toolchain) in one directory per name and version.
+# Tools live under ~/.local/share/daddy-menu/toolchain in one directory per name and version.
 # bin/ holds a wrapper per executable, so a version bump never leaves a stale binary behind and nothing needs the network after install.
 # Nothing outside that directory is written and the caller's PATH is never changed.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 pins="$here/pins.txt"
-home="${DM_TOOLCHAIN_HOME:-$HOME/.local/share/daddy-menu/toolchain}"
+home="$HOME/.local/share/daddy-menu/toolchain"
 setup="make setup"
 tmp=""
 trap 'rm -rf "$tmp"' EXIT
@@ -50,10 +50,17 @@ each_pin() {
 }
 
 install_one() {
-	local name=$1 version=$2 sha=$4 url=$5 dir="$home/$1-$2" exe
-	if [ -f "$dir/.installed" ]; then
-		echo "$name $version: already installed"
-		return
+	local name=$1 version=$2 sha=$4 url=$5 dir="$home/$1-$2" exe complete
+	if [ -f "$dir/.installed" ] && [ "$(cat "$dir/.installed")" = "$sha" ]; then
+		complete=0
+		for exe in $(exe_of "$name"); do
+			complete=1
+			[ -x "$dir/$exe" ] || { complete=0; break; }
+		done
+		if [ "$complete" = 1 ]; then
+			echo "$name $version: already installed"
+			return
+		fi
 	fi
 	[ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || { echo "toolchain: the pinned archives are for macOS arm64" >&2; return 1; }
 	mkdir -p "$home"
@@ -64,7 +71,7 @@ install_one() {
 	mkdir "$tmp/root"
 	tar -xzf "$tmp/archive.tar.gz" -C "$tmp/root" --strip-components=1
 	for exe in $(exe_of "$name"); do test -x "$tmp/root/$exe" || { echo "toolchain: $name archive has no $exe" >&2; return 1; }; done
-	touch "$tmp/root/.installed"
+	printf '%s\n' "$sha" >"$tmp/root/.installed"
 	rm -rf "$dir"
 	mv "$tmp/root" "$dir"
 	rm -rf "$tmp"

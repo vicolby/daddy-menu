@@ -12,9 +12,12 @@ import "../../shell/metal"
 import "../../shell/retained"
 import "../treegen"
 
-// The kit's reference images: each node of kit.SURFACE and each host state, in light and dark, at 1x and 2x.
-// A scene is the tree the node is drawn from, laid out with Core Text in a WIDTH wide popover and painted through the
-// retained store and the Metal painter, as the shell paints it.
+// The kit's reference images: each node of kit.SURFACE, each host state, and the core's error card, in light and dark,
+// at 1x and 2x. A scene is the tree the node is drawn from, laid out with Core Text in a WIDTH wide popover and painted
+// through the retained store and the Metal painter, as the shell paints it.
+
+// ERROR_CARD is the reference name of the tree the core sends when it cannot serve a widget.
+ERROR_CARD :: "host-error"
 
 // KIT_WIDTH and KIT_HEIGHT are the canvas of a scene, wide enough that a card's text is not cut off.
 KIT_WIDTH :: f32(240)
@@ -25,7 +28,7 @@ Scene :: struct {
 	tree: []byte,
 }
 
-// kit_scenes is the tree of every node and host state. The tree is the caller's.
+// kit_scenes is the tree of every node, host state, and the core's error card. The tree is the caller's.
 kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 	Spec :: treegen.Spec
 	for entry in kit.SURFACE {
@@ -55,7 +58,17 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 	for state in kit.Host_State {
 		append(&scenes, Scene{kit.HOST_STATE_NAMES[state], kit.host_tree(state, "Widget")})
 	}
+	append(&scenes, Scene{ERROR_CARD, error_card_tree()})
 	return
+}
+
+// error_card_tree is the core's error card: a card titled by the widget, holding an unavailable status with the reason.
+// The shell does not own this state. It draws the tree the core sends.
+error_card_tree :: proc() -> []byte {
+	return treegen.encode({
+		{key = 1, kind = .Card, parent = -1, text = "Widget"},
+		{key = 2, kind = .Status, parent = 0, text = "Could not start", state = u32(abi.Status_State.Unavailable)},
+	})
 }
 
 destroy_scenes :: proc(scenes: [dynamic]Scene) {
@@ -68,6 +81,22 @@ destroy_scenes :: proc(scenes: [dynamic]Scene) {
 // kit_reference_name is the file a scene's image is kept in.
 kit_reference_name :: proc(name: string, scale: int, appearance: metal.Appearance) -> string {
 	return fmt.tprintf("kit-%s@%dx-%s.png", name, scale, "light" if appearance == .Light else "dark")
+}
+
+@(test)
+the_core_error_card_matches_its_reference :: proc(t: ^testing.T) {
+	text: atlas.Text
+	if !text_engine(t, &text) {
+		return
+	}
+	defer atlas.text_destroy(&text)
+	scene := Scene{ERROR_CARD, error_card_tree()}
+	defer delete(scene.tree)
+	for scale in 1 ..= 2 {
+		for appearance in metal.Appearance {
+			expect_kit_reference(t, &text, scene, scale, appearance)
+		}
+	}
 }
 
 @(test)

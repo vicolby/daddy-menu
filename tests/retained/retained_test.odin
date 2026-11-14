@@ -749,6 +749,51 @@ a_widget_the_list_drops_before_its_first_tree_is_dropped :: proc(t: ^testing.T) 
 }
 
 @(test)
+replacing_the_list_drops_a_loading_widget_that_slides_into_a_visited_slot :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	retained.set_list(&f.store, {"a", "b", "c"})
+	retained.set_list(&f.store, {"c"})
+	ids := retained.widgets(&f.store)
+	defer delete(ids)
+	testing.expect_value(t, len(ids), 1)
+	testing.expect_value(t, ids[0], "c")
+	_, a_ok := retained.summary(&f.store, "a")
+	_, b_ok := retained.summary(&f.store, "b")
+	c, c_ok := retained.summary(&f.store, "c")
+	testing.expect(t, !a_ok)
+	testing.expect(t, !b_ok)
+	testing.expect(t, c_ok)
+	testing.expect_value(t, c.host, kit.Host_State.Loading)
+	testing.expect(t, paint(&f))
+	texts := glyph_texts(f.rec.last.list)
+	defer delete(texts)
+	testing.expect_value(t, len(texts), 2)
+	testing.expect(t, slice.contains(texts[:], "c"))
+	testing.expect(t, slice.contains(texts[:], "Loading…"))
+}
+
+@(test)
+replacing_the_list_with_nothing_drops_every_loading_widget :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	retained.set_list(&f.store, {"a", "b", "c"})
+	retained.set_list(&f.store, []string{})
+	ids := retained.widgets(&f.store)
+	defer delete(ids)
+	testing.expect_value(t, len(ids), 0)
+	for id in ([]string{"a", "b", "c"}) {
+		_, ok := retained.summary(&f.store, id)
+		testing.expect(t, !ok)
+	}
+	testing.expect(t, !paint(&f))
+}
+
+@(test)
 removing_a_widget_clears_where_it_was_and_moves_the_rest_up :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(&f)
@@ -773,6 +818,35 @@ removing_a_widget_clears_where_it_was_and_moves_the_rest_up :: proc(t: ^testing.
 	}
 	testing.expect(t, covers, "the removed widget's place was not cleared")
 	testing.expect(t, !retained.has_pending(&f.store))
+}
+
+@(test)
+the_core_error_card_draws_through_the_kit :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	put(t, &f, "widget", encode({
+		{key = 1, kind = .Card, parent = -1, text = "Widget"},
+		{key = 2, kind = .Status, parent = 0, text = "Could not start", state = u32(abi.Status_State.Unavailable)},
+	}))
+	sum, ok := retained.summary(&f.store, "widget")
+	testing.expect(t, ok)
+	testing.expect_value(t, sum.host, nil)
+	testing.expect(t, paint(&f))
+	texts := glyph_texts(f.rec.last.list)
+	defer delete(texts)
+	testing.expect(t, slice.contains(texts[:], "Widget"))
+	testing.expect(t, slice.contains(texts[:], "Could not start"))
+	card, unavailable := false, false
+	for op in f.rec.last.list.ops {
+		if quad, is_quad := op.(draw.Quad); is_quad {
+			card |= quad.fill == .Card
+			unavailable |= quad.fill == .Status_Unavailable
+		}
+	}
+	testing.expect(t, card)
+	testing.expect(t, unavailable)
 }
 
 @(test)

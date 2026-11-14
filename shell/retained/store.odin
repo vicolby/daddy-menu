@@ -199,7 +199,9 @@ set_list :: proc(s: ^Store, ids: []string) {
 			s.listed[strings.clone(id)] = i
 		}
 	}
-	for e in s.order[:] {
+	order := slice.clone(s.order[:])
+	defer delete(order)
+	for e in order {
 		if _, named := s.listed[e.id]; !named && e.host == kit.Host_State.Loading {
 			remove(s, e.id)
 		}

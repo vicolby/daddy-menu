@@ -130,7 +130,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   A node added there without reference images in all four variants fails `tests/metal`.
   Host states are the shell's own trees in the same kit: loading, before a listed widget's first tree arrives, and stopped responding, set with `retained.set_host_state` until the widget's next tree.
   The core has no wire signal yet for a cut-off widget, so only the test driver sets that state.
-  The error card is the core's tree, not a host state.
+  The error card is the core's tree, not a host state: a card titled by the widget holding an unavailable status with the sanitized reason. The shell draws that tree through the kit like any other, and `tests/metal` keeps its reference images as kit-host-error in light and dark at 1x and 2x.
 - **Root layout composes by reference.**
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
 - **Retained, damage-tracked, on-demand painting.**
@@ -144,7 +144,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
   The painter follows the system appearance, read each time the popover opens.
-  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node and host state in light and dark at 1x and 2x.
+  Its tests require a Metal device and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, host state, and the core's error card in light and dark at 1x and 2x.
   `DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
   How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**

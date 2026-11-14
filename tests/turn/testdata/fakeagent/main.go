@@ -12,7 +12,7 @@
 //	pid <file>               write this process's id to file
 //	signal <file>            create file, telling the test the script reached this line
 //	wait <file>              block until file exists
-//	hang                     block forever
+//	end <reason>             send an end line with the given stop reason
 //	fail <message>           end failed
 //	refuse <message>         end refused
 //	exit <code>              exit at once with no end line
@@ -73,8 +73,9 @@ func main() {
 				// Polling for the sentinel only paces this helper; whether it ever proceeds is the test's decision.
 				time.Sleep(2 * time.Millisecond)
 			}
-		case "hang":
-			select {}
+		case "end":
+			send(map[string]string{"end": arg})
+			return
 		case "fail":
 			send(map[string]string{"end": "failed", "error": arg})
 			return

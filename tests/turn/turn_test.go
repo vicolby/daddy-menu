@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/agent/fake"
 	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
@@ -473,17 +474,152 @@ func TestTheAgentProcessExistsOnlyWhileTheTurnRuns(t *testing.T) {
 func TestCancelingAHungTurnStopsTheAgent(t *testing.T) {
 	r := newRig(t)
 	pidFile := r.sentinel("pid")
-	r.submit("pid "+pidFile, "write weather/main.go x", "hang")
+	r.submit("write weather/main.go x", "pid "+pidFile, "wait "+r.sentinel("release"))
 	r.waitFor(pidFile)
 	pid := readPid(t, pidFile)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("agent %d is not running before cancel: %v", pid, err)
+	}
+	if data, err := os.ReadFile(r.path("weather/main.go")); err != nil || string(data) != "x" {
+		t.Fatalf("partial write before cancel: %q, %v", data, err)
+	}
 
 	r.cancel()
 	got := r.result()
-	if got.Outcome != wire.OutcomeFailed || !got.CanUndo || len(got.Changes) != 1 {
+	if got.Outcome != wire.OutcomeFailed || !strings.Contains(got.Detail, "the turn was canceled") || !got.CanUndo || len(got.Changes) != 1 {
 		t.Fatalf("got %+v", got)
 	}
 	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
 		t.Fatalf("agent %d after cancel: %v", pid, err)
+	}
+}
+
+func TestTerminalMessagesAllowImmediateNextRequests(t *testing.T) {
+	r := newRig(t)
+	for i := range 20 {
+		r.sessions.refuse.Store(changesession.Refuse(changesession.ReasonWorkspaceUnusable, "workspace unavailable"))
+		r.submit("text must not run")
+		if got := r.nextStatus(); got.State != wire.TurnRefused {
+			t.Fatalf("refusal %d: %+v", i, got)
+		}
+		if got := r.turn(); got.Outcome != wire.OutcomeChangedNothing {
+			t.Fatalf("no-op %d: %+v", i, got)
+		}
+		if got := r.turn("write weather/main.go x"); got.Outcome != wire.OutcomeChanged || !got.CanKeep || !got.CanUndo {
+			t.Fatalf("change %d: %+v", i, got)
+		}
+		if got := r.action(wire.Keep{}); !got.Ok {
+			t.Fatalf("keep %d: %+v", i, got)
+		}
+		if got := r.turn("write weather/main.go y", "fail partial edit"); got.Outcome != wire.OutcomeFailed || !got.CanUndo {
+			t.Fatalf("failure %d: %+v", i, got)
+		}
+		if got := r.action(wire.Undo{}); !got.Ok {
+			t.Fatalf("undo %d: %+v", i, got)
+		}
+		if got := r.turn("remove weather"); got.Outcome != wire.OutcomeChanged {
+			t.Fatalf("remove %d: %+v", i, got)
+		}
+		if got := r.action(wire.Keep{}); !got.Ok {
+			t.Fatalf("keep removal %d: %+v", i, got)
+		}
+	}
+}
+
+func TestCleanupFailureDoesNotLeaveCompletedActionsPending(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny cleanup")
+	}
+	for _, action := range []string{"no-op", "keep", "undo"} {
+		t.Run(action, func(t *testing.T) {
+			r := newRig(t)
+			store := filepath.Join(r.scratch, "snapshots")
+			t.Cleanup(func() { _ = os.Chmod(store, 0o700) })
+			before := tree(t, r.workspace)
+			if action == "no-op" {
+				ready, release := r.sentinel("ready"), r.sentinel("release")
+				r.submit("signal "+ready, "wait "+release)
+				r.waitFor(ready)
+				if err := os.Chmod(store, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, release, "")
+				if got := r.result(); got.Outcome != wire.OutcomeChangedNothing || got.CanKeep || got.CanUndo {
+					t.Fatalf("no-op cleanup: %+v", got)
+				}
+			} else {
+				r.turn("write weather/main.go x")
+				if err := os.Chmod(store, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				var msg any = wire.Keep{}
+				if action == "undo" {
+					msg = wire.Undo{}
+				}
+				if got := r.action(msg); got.Ok || !strings.Contains(got.Detail, "discard snapshot") {
+					t.Fatalf("cleanup failure: %+v", got)
+				}
+			}
+			if action == "keep" {
+				if data, err := os.ReadFile(r.path("weather/main.go")); err != nil || string(data) != "x" {
+					t.Fatalf("kept write: %q, %v", data, err)
+				}
+			} else if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+				t.Fatalf("workspace %v want %v", after, before)
+			}
+			if err := os.Chmod(store, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.turn("write next/main.go x"); got.Outcome != wire.OutcomeChanged {
+				t.Fatalf("next turn: %+v", got)
+			}
+		})
+	}
+}
+
+func TestUndoFailureBeforeCompletionRemainsRetryable(t *testing.T) {
+	r := newRig(t)
+	writeFile(t, r.path(".git/HEAD"), "user repository")
+	before := tree(t, r.workspace)
+	r.turn("write weather/main.go x")
+	backup := r.sentinel("git")
+	if err := os.Rename(r.path(".git"), backup); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.action(wire.Undo{}); got.Ok || !strings.Contains(got.Detail, "user .git entry") {
+		t.Fatalf("undo refusal: %+v", got)
+	}
+	r.submit("write other/main.go x")
+	if got := r.nextStatus(); got.State != wire.TurnRejected || got.Detail != "keep or undo the last turn's changes first" {
+		t.Fatalf("submit during incomplete undo: %+v", got)
+	}
+	if err := os.Rename(backup, r.path(".git")); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.action(wire.Undo{}); !got.Ok {
+		t.Fatalf("undo retry: %+v", got)
+	}
+	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+		t.Fatalf("workspace %v want %v", after, before)
+	}
+}
+
+func TestFakeAdapterRequiresExactStopReasons(t *testing.T) {
+	for _, reason := range []agent.StopReason{agent.StopCompleted, agent.StopRefused, agent.StopFailed} {
+		for _, value := range []string{reason.String(), strings.ToUpper(reason.String()), strings.ToUpper(reason.String()[:1]) + reason.String()[1:]} {
+			t.Run(reason.String()+"/"+value, func(t *testing.T) {
+				got := (fake.Adapter{Command: fakeAgentBinary}).Run(context.Background(), agent.Request{
+					Workspace: t.TempDir(), Prompt: "end " + value,
+				}, func(agent.Update) {})
+				if value == reason.String() {
+					if got.Reason != reason || got.Error != "" {
+						t.Fatalf("end: %+v", got)
+					}
+				} else if got.Reason != agent.StopFailed || !strings.Contains(got.Error, "unknown reason") {
+					t.Fatalf("invalid end: %+v", got)
+				}
+			})
+		}
 	}
 }
 

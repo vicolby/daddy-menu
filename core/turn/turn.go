@@ -90,15 +90,13 @@ func (r *Runner) submit(ctx context.Context, text string) {
 
 func (r *Runner) run(ctx context.Context, text string) {
 	defer r.wg.Done()
-	defer func() {
-		r.mu.Lock()
-		r.running = false
-		r.mu.Unlock()
-	}()
 
 	session, err := r.cfg.Sessions.Begin(r.cfg.Workspace)
 	if err != nil {
+		r.mu.Lock()
+		r.running = false
 		r.send(wire.TurnStatus{State: wire.TurnRefused, Detail: r.clean.clean(err.Error())})
+		r.mu.Unlock()
 		return
 	}
 	r.send(wire.TurnStatus{State: wire.TurnAccepted})
@@ -129,8 +127,7 @@ func (r *Runner) run(ctx context.Context, text string) {
 
 	open := changesErr != nil || len(changes) > 0
 	if !open {
-		// Nothing to keep or undo: complete the session. A cleanup failure leaves it open so Keep can retry.
-		open = session.Keep() != nil
+		open = sessionOpenAfter(session, session.Keep())
 	}
 	r.mu.Lock()
 	if open {
@@ -139,9 +136,10 @@ func (r *Runner) run(ctx context.Context, text string) {
 	if end.SessionID != "" {
 		r.sessionID = end.SessionID
 	}
-	r.mu.Unlock()
 	result.CanKeep, result.CanUndo = open, open
+	r.running = false
 	r.send(result)
+	r.mu.Unlock()
 }
 
 func (r *Runner) failureDetail(end agent.End) string {
@@ -177,15 +175,22 @@ func (r *Runner) change(action uint8) {
 		if err != nil {
 			result.Detail = r.clean.clean(err.Error())
 		}
-		var refused *changesession.RefusedError
-		// A session that completed is done whatever the error says; any other failure leaves it open to retry.
-		if err == nil || (errors.As(err, &refused) && refused.Reason == changesession.ReasonCompleted) {
+		if !sessionOpenAfter(session, err) {
 			r.mu.Lock()
 			r.pending = nil
 			r.mu.Unlock()
 		}
 	}
 	r.send(result)
+}
+
+func sessionOpenAfter(session changesession.Session, err error) bool {
+	if err == nil {
+		return false
+	}
+	_, err = session.Changes()
+	var refused *changesession.RefusedError
+	return !(errors.As(err, &refused) && refused.Reason == changesession.ReasonCompleted)
 }
 
 func (r *Runner) send(msg any) {

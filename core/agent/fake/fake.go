@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"strings"
 
 	"github.com/vicolby/daddy-menu/core/agent"
 )
@@ -118,7 +117,7 @@ func converse(stdin io.WriteCloser, stdout io.Reader, req agent.Request, updates
 }
 
 func stopReason(s string) (agent.StopReason, bool) {
-	switch strings.ToLower(s) {
+	switch s {
 	case "completed":
 		return agent.StopCompleted, true
 	case "refused":

@@ -334,6 +334,40 @@ func TestGitChangesUseCheckoutRepresentation(t *testing.T) {
 	}
 }
 
+// A file committed together with its eol or ident attribute stays in its stored form on disk until it is checked out again.
+func TestGitChangesIgnoreCleanFilesNotYetSmudged(t *testing.T) {
+	for _, sub := range []string{"", "ws"} {
+		for _, attribute := range []struct{ name, attributes, stored string }{
+			{"crlf", "* text eol=crlf\n", "original\n"},
+			{"ident", "* ident\n", "$Id$\n"},
+		} {
+			t.Run(sub+"/"+attribute.name, func(t *testing.T) {
+				root, ws := gitFixture(t, sub)
+				write(t, ws, ".gitattributes", attribute.attributes, 0o644)
+				write(t, ws, "notes.txt", attribute.stored, 0o644)
+				runGit(t, root, "add", "-A")
+				runGit(t, root, "commit", "-q", "-m", "attribute added with the file")
+
+				s := beginGit(t, ws)
+				if got := changes(t, s); len(got) != 0 {
+					t.Fatalf("clean tree changes %v", got)
+				}
+				write(t, ws, "notes.txt", "staged\n", 0o644)
+				runGit(t, ws, "add", "--", "notes.txt")
+				write(t, ws, "notes.txt", attribute.stored, 0o644)
+				if got := changes(t, s); len(got) != 0 {
+					t.Fatalf("restored file changes %v", got)
+				}
+				write(t, ws, "notes.txt", "real edit\n", 0o644)
+				want := []cs.Change{{Surface: cs.SurfaceOther, Name: "notes.txt", Kind: cs.KindUpdated}}
+				if got := changes(t, s); !slices.Equal(got, want) {
+					t.Fatalf("got %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
 func TestGitChangesIgnoreRevertedRenamesAndAdditions(t *testing.T) {
 	for _, edit := range []string{"addition", "rename within workspace", "rename outside workspace"} {
 		t.Run(edit, func(t *testing.T) {

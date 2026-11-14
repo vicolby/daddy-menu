@@ -328,44 +328,50 @@ func (s *session) differsFromHead(repoPath string) (bool, error) {
 	if len(fields) != 3 || fields[1] != "blob" {
 		return true, nil
 	}
-	var contents []byte
 	switch {
 	case fields[0] == "120000" && info.Mode()&os.ModeSymlink != 0:
-		var target string
-		target, err = os.Readlink(full)
-		contents = []byte(target)
+		target, err := os.Readlink(full)
+		if err != nil {
+			return false, fmt.Errorf("read workspace contents: %w", err)
+		}
+		return s.differsFromBlob(fields[2], []byte(target))
 	case fields[0] == "120000" && info.Mode().IsRegular():
-		symlinks, configErr := s.boolConfig("core.symlinks")
-		if configErr != nil {
-			return false, configErr
+		symlinks, err := s.boolConfig("core.symlinks")
+		if err != nil {
+			return false, err
 		}
 		if symlinks {
 			return true, nil
 		}
-		contents, err = os.ReadFile(full)
+		contents, err := os.ReadFile(full)
+		if err != nil {
+			return false, fmt.Errorf("read workspace contents: %w", err)
+		}
+		return s.differsFromBlob(fields[2], contents)
 	case (fields[0] == "100644" || fields[0] == "100755") && info.Mode().IsRegular():
 		if (fields[0] == "100755") != (info.Mode()&0o111 != 0) {
-			fileMode, configErr := s.boolConfig("core.fileMode")
-			if configErr != nil {
-				return false, configErr
+			fileMode, err := s.boolConfig("core.fileMode")
+			if err != nil {
+				return false, err
 			}
 			if fileMode {
 				return true, nil
 			}
 		}
-		contents, err = os.ReadFile(full)
-	default:
-		return true, nil
+		// Hashing through the clean filters maps the file back to the form HEAD stores,
+		// whether or not its checkout was ever smudged by eol or ident conversion.
+		out, err := git(s.root, "hash-object", "--path="+repoPath, "--", full)
+		if err != nil {
+			return false, fmt.Errorf("hash workspace contents: %w", err)
+		}
+		return strings.TrimSpace(string(out)) != fields[2], nil
 	}
-	if err != nil {
-		return false, fmt.Errorf("read workspace contents: %w", err)
-	}
-	var before []byte
-	if fields[0] == "120000" {
-		before, err = git(s.root, "cat-file", "blob", fields[2])
-	} else {
-		before, err = git(s.root, "cat-file", "--filters", "--path="+repoPath, fields[2])
-	}
+	return true, nil
+}
+
+// differsFromBlob reports whether contents differ from the blob oid, byte for byte.
+func (s *session) differsFromBlob(oid string, contents []byte) (bool, error) {
+	before, err := git(s.root, "cat-file", "blob", oid)
 	if err != nil {
 		return false, fmt.Errorf("read HEAD contents: %w", err)
 	}

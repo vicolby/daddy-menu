@@ -107,12 +107,12 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 {{range .Records}}{{if .Allocates}}
 @(private)
 destroy_{{.Snake}} :: proc(r: {{.Name}}) {
-{{range .Fields}}{{if eq .Kind "string"}}	delete(r.{{.Name}})
+{{range .Fields}}{{if or (eq .Kind "string") (eq .Kind "bytes")}}	delete(r.{{.Name}})
 {{end}}{{end}}}
 {{end}}{{end}}{{range .Messages}}{{if .Allocates}}
 @(private)
 destroy_{{.Snake}} :: proc(m: {{.Name}}) {
-{{range .Fields}}{{if eq .Kind "string"}}	delete(m.{{.Name}})
+{{range .Fields}}{{if or (eq .Kind "string") (eq .Kind "bytes")}}	delete(m.{{.Name}})
 {{else if eq .Kind "list"}}{{if .RecordAllocate}}	for rec in m.{{.Name}} {
 		destroy_{{.RecordSnake}}(rec)
 	}
@@ -234,6 +234,19 @@ read_string :: proc(payload: []byte, off: ^int) -> (v: string, ok: bool) {
 }
 
 @(private)
+read_bytes :: proc(payload: []byte, off: ^int) -> (v: []byte, ok: bool) {
+	n: int
+	n, ok = read_count(payload, off)
+	if !ok {
+		return
+	}
+	v = make([]byte, n)
+	copy(v, payload[off^:off^ + n])
+	off^ += n
+	return
+}
+
+@(private)
 append_u8 :: proc(buf: ^[dynamic]byte, v: u8) {
 	append(buf, v)
 }
@@ -261,6 +274,12 @@ append_bool :: proc(buf: ^[dynamic]byte, v: bool) {
 append_string :: proc(buf: ^[dynamic]byte, v: string) {
 	append_u32(buf, u32(len(v)))
 	append(buf, ..transmute([]byte)v)
+}
+
+@(private)
+append_bytes :: proc(buf: ^[dynamic]byte, v: []byte) {
+	append_u32(buf, u32(len(v)))
+	append(buf, ..v)
 }
 
 @(private)

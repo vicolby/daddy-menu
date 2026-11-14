@@ -162,6 +162,16 @@ func (r *cursor) fields(fields []Field, v reflect.Value) error {
 				return ErrProtocol
 			}
 			dst.SetString(string(b))
+		case Bytes:
+			n, err := r.count()
+			if err != nil {
+				return err
+			}
+			b, err := r.take(n)
+			if err != nil {
+				return err
+			}
+			dst.SetBytes(append([]byte{}, b...))
 		case List:
 			n, err := r.count()
 			if err != nil {
@@ -211,6 +221,9 @@ func appendFields(order binary.ByteOrder, dst []byte, fields []Field, v reflect.
 		case String:
 			dst = appendUint32(order, dst, uint32(fv.Len()))
 			dst = append(dst, fv.String()...)
+		case Bytes:
+			dst = appendUint32(order, dst, uint32(fv.Len()))
+			dst = append(dst, fv.Bytes()...)
 		case List:
 			dst = appendUint32(order, dst, uint32(fv.Len()))
 			for i := 0; i < fv.Len(); i++ {

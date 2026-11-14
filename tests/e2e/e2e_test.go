@@ -121,6 +121,15 @@ func (l *logs) waitFor(pattern string) []string {
 	}
 }
 
+func (l *logs) waitForAll(patterns ...string) {
+	l.t.Helper()
+	for _, pattern := range patterns {
+		if !containsLine(l.seen, pattern) {
+			l.waitFor(pattern)
+		}
+	}
+}
+
 // waitEnd blocks until every process holding the log pipe has exited.
 func (l *logs) waitEnd(timeout time.Duration) {
 	l.t.Helper()
@@ -454,15 +463,34 @@ func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
 }
 
 func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
-	home := shortTemp(t)
-	state := filepath.Join(home, ".daddy-menu")
-	if err := os.WriteFile(state, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, l := startShell(t, binaries(t), "HOME="+home)
-	l.waitFor(`shell: connected to core`)
-	if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
-		t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
+	for _, blocked := range []string{"state", "workspace"} {
+		t.Run(blocked, func(t *testing.T) {
+			home := shortTemp(t)
+			state := filepath.Join(home, ".daddy-menu")
+			path := state
+			if blocked == "workspace" {
+				if err := os.MkdirAll(state, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				path = statedir.Workspace(state)
+			}
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd, l := startShell(t, binaries(t), "HOME="+home)
+			l.waitFor(`shell: connected to core`)
+			if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
+				t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
+			}
+			l.waitForAll(`^core: popover visible=false$`, `^core: launch render: `)
+			if containsLine(l.seen, `shell: core restarting`) {
+				t.Fatalf("registry failure restarted the core, saw:\n%s", strings.Join(l.seen, "\n"))
+			}
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			l.waitEnd(2 * time.Second)
+		})
 	}
 }
 

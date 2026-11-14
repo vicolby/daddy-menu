@@ -9,20 +9,20 @@ import (
 	"github.com/vicolby/daddy-menu/sdk"
 )
 
-// sdkDir is where the workspace holds the SDK, beside the extensions that build against it.
-const sdkDir = "sdk"
+// SDKDir is where the workspace holds the SDK, beside the extensions that build against it.
+const SDKDir = "sdk"
 
 // Defaults returns the managed defaults the host ships: the SDK, the workspace agent instructions, and the starter widget.
 // The host owns the SDK and every shipped extension whole.
 func Defaults() (Set, error) {
-	set := Set{Files: map[string][]byte{}, Owned: []string{sdkDir}}
-	if err := add(set.Files, sdk.Source, sdkDir+"/"); err != nil {
+	set := Set{Files: map[string][]byte{}, Owned: []string{SDKDir}}
+	if err := add(set.Files, sdk.Source, SDKDir+"/"); err != nil {
 		return Set{}, err
 	}
 	if err := add(set.Files, extensions.Defaults, ""); err != nil {
 		return Set{}, err
 	}
-	sdkModule, goLine, err := moduleHeader(set.Files[sdkDir+"/go.mod"])
+	sdkModule, goLine, err := moduleHeader(set.Files[SDKDir+"/go.mod"])
 	if err != nil {
 		return Set{}, err
 	}
@@ -38,7 +38,7 @@ func Defaults() (Set, error) {
 	for _, id := range set.Extensions {
 		set.Owned = append(set.Owned, id)
 		set.Files[id+"/go.mod"] = fmt.Appendf(nil, "module %s\n\n%s\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n",
-			id, goLine, sdkModule, sdkModule, sdkDir)
+			id, goLine, sdkModule, sdkModule, SDKDir)
 	}
 	return set, nil
 }

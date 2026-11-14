@@ -109,6 +109,7 @@ supervise :: proc(core: ^Core) {
 		switch e in supervisor.next(&core.supervisor) {
 		case wire.Message:
 			fmt.eprintfln("shell: ignoring unexpected %v", e)
+			wire.destroy(e)
 		case supervisor.State:
 			report(e)
 			#partial switch e.kind {

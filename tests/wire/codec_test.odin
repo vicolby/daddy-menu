@@ -362,3 +362,75 @@ minimum_size_list_records_round_trip :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// spec_widget_tree is the tree bytes 1, 2, 3 for extension "a": length 14, kind 9, id length 1 and "a", tree length 3 and the bytes.
+spec_widget_tree := []byte{14, 0, 0, 0, 9, 0, 1, 0, 0, 0, 'a', 3, 0, 0, 0, 1, 2, 3}
+
+// spec_widget_list is the extensions "a" and "bc": length 17, kind 11, two ids each with its length and bytes.
+spec_widget_list := []byte{17, 0, 0, 0, 11, 0, 2, 0, 0, 0, 1, 0, 0, 0, 'a', 2, 0, 0, 0, 'b', 'c'}
+
+@(test)
+golden_widget_tree :: proc(t: ^testing.T) {
+	got, werr := write_bytes(wire.Widget_Tree{extension_id = "a", tree = []byte{1, 2, 3}})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec_widget_tree))
+
+	decoded, err := read_bytes(spec_widget_tree)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Widget_Tree)
+	testing.expect(t, ok)
+	testing.expect(t, value.extension_id == "a")
+	testing.expect(t, bytes.equal(value.tree, []byte{1, 2, 3}))
+}
+
+@(test)
+golden_widget_list :: proc(t: ^testing.T) {
+	widgets := []wire.Widget_Entry{{extension_id = "a"}, {extension_id = "bc"}}
+	got, werr := write_bytes(wire.Widget_List{widgets = widgets})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec_widget_list))
+
+	decoded, err := read_bytes(spec_widget_list)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Widget_List)
+	testing.expect(t, ok)
+	testing.expect(t, len(value.widgets) == 2)
+	testing.expect(t, value.widgets[0].extension_id == "a")
+	testing.expect(t, value.widgets[1].extension_id == "bc")
+}
+
+@(test)
+golden_widget_removed :: proc(t: ^testing.T) {
+	spec := []byte{7, 0, 0, 0, 10, 0, 1, 0, 0, 0, 'a'}
+	got, werr := write_bytes(wire.Widget_Removed{extension_id = "a"})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec))
+
+	decoded, err := read_bytes(spec)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Widget_Removed)
+	testing.expect(t, ok)
+	testing.expect(t, value.extension_id == "a")
+}
+
+@(test)
+malformed_widget_payloads :: proc(t: ^testing.T) {
+	cases := [][]byte {
+		{14, 0, 0, 0, 9, 0, 1, 0, 0, 0, 'a', 4, 0, 0, 0, 1, 2, 3}, // tree longer than the frame
+		{7, 0, 0, 0, 9, 0, 1, 0, 0, 0, 'a'}, // tree with no length
+		{11, 0, 0, 0, 9, 0, 1, 0, 0, 0, 0xff, 0, 0, 0, 0}, // id that is not utf-8
+		{12, 0, 0, 0, 9, 0, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 9}, // trailing bytes
+		{6, 0, 0, 0, 11, 0, 0xff, 0xff, 0xff, 0x7f}, // list count past the frame
+	}
+	for c in cases {
+		msg, err := read_bytes(c)
+		testing.expect(t, err.kind == .Protocol)
+		wire.destroy(msg)
+	}
+}

@@ -63,7 +63,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 8 {
+	if len(s.Messages) != 11 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -412,6 +412,76 @@ var specTurnResult = []byte{
 	1, 1, 0, 0, 0, 'a', 1,
 	1, 1,
 	0, 0, 0, 0,
+}
+
+// specWidgetTree is the tree bytes 1, 2, 3 for extension "a": length 14, kind 9, id length 1 and "a", tree length 3 and the bytes.
+var specWidgetTree = []byte{
+	14, 0, 0, 0,
+	9, 0,
+	1, 0, 0, 0, 'a',
+	3, 0, 0, 0, 1, 2, 3,
+}
+
+// specWidgetList is the extensions "a" and "bc": length 17, kind 11, two ids each with its length and bytes.
+var specWidgetList = []byte{
+	17, 0, 0, 0,
+	11, 0,
+	2, 0, 0, 0,
+	1, 0, 0, 0, 'a',
+	2, 0, 0, 0, 'b', 'c',
+}
+
+func TestGoldenWidgetMessages(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		msg  any
+		want []byte
+	}{
+		{"widget tree", wire.WidgetTree{ExtensionID: "a", Tree: []byte{1, 2, 3}}, specWidgetTree},
+		{"widget removed", wire.WidgetRemoved{ExtensionID: "a"}, frame(wire.KindWidgetRemoved, []byte{1, 0, 0, 0, 'a'})},
+		{"widget list", wire.WidgetList{Widgets: []wire.WidgetEntry{{ExtensionID: "a"}, {ExtensionID: "bc"}}}, specWidgetList},
+		{"empty widget list", wire.WidgetList{Widgets: []wire.WidgetEntry{}}, frame(wire.KindWidgetList, []byte{0, 0, 0, 0})},
+		{"empty tree", wire.WidgetTree{ExtensionID: "a", Tree: []byte{}}, frame(wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a', 0, 0, 0, 0})},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := wire.Write(&buf, c.msg); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(buf.Bytes(), c.want) {
+				t.Fatalf("encoded %x want %x", buf.Bytes(), c.want)
+			}
+			msg, err := wire.Read(bytes.NewReader(c.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(msg, c.msg) {
+				t.Fatalf("decoded %#v", msg)
+			}
+		})
+	}
+}
+
+func TestMalformedWidgetPayloads(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		kind    uint16
+		payload []byte
+	}{
+		{"tree longer than the frame", wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a', 4, 0, 0, 0, 1, 2, 3}},
+		{"tree with no length", wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a'}},
+		{"tree count past the frame", wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a', 0xff, 0xff, 0xff, 0x7f}},
+		{"id that is not utf-8", wire.KindWidgetTree, []byte{1, 0, 0, 0, 0xff, 0, 0, 0, 0}},
+		{"trailing bytes", wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a', 0, 0, 0, 0, 9}},
+		{"removed id that is not utf-8", wire.KindWidgetRemoved, []byte{1, 0, 0, 0, 0xff}},
+		{"list count past the frame", wire.KindWidgetList, []byte{0xff, 0xff, 0xff, 0x7f}},
+		{"list record cut short", wire.KindWidgetList, []byte{1, 0, 0, 0, 5, 0, 0, 0, 'a'}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := wire.Read(bytes.NewReader(frame(c.kind, c.payload)))
+			requireProtocol(t, err)
+		})
+	}
 }
 
 func TestGoldenTurnMessages(t *testing.T) {

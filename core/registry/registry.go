@@ -44,7 +44,7 @@ type Config struct {
 	Workspace string
 	// StateDir is the runtime state directory, which holds the module and compilation caches.
 	StateDir string
-	// Out receives wire.WidgetList, wire.WidgetTree, and wire.WidgetRemoved messages.
+	// Out receives wire.WidgetList, wire.WidgetTree, wire.WidgetStopped, and wire.WidgetRemoved messages.
 	Out Sender
 	// Log receives each extension's log output and the reasons the registry could not serve a widget.
 	// Nil discards them.
@@ -81,11 +81,15 @@ type outcome struct {
 	inst *exthost.Instance
 	tree []byte
 	root uint64
+	// stopped is set when the render cut the instance off, so there is no tree.
+	stopped bool
 }
 
-// Start returns a registry after its launch render: the widget list and every widget's first tree have been sent.
-// A widget whose view fails to build, instantiate, or render is sent as an error card, so only a failure of the
-// registry itself, a failed send, or a canceled ctx returns an error.
+// Start returns a registry after its launch render: the widget list has been sent, and each widget has been sent
+// either its first tree or wire.WidgetStopped.
+// A widget whose view fails to build or instantiate, or whose render fails without being cut off, is sent as an error
+// card; a render that is cut off is reported with wire.WidgetStopped, so only a failure of the registry itself, a
+// failed send, or a canceled ctx returns an error.
 func Start(ctx context.Context, cfg Config) (*Registry, error) {
 	host, err := exthost.New(ctx, cfg.StateDir, exthost.Config{})
 	if err != nil {
@@ -116,7 +120,9 @@ func resolved(path string) string {
 
 // Sync makes the registry match the workspace and sends what differs from the last send.
 // A removed extension is reported with wire.WidgetRemoved, a changed widget list with wire.WidgetList,
-// and a widget whose tree has the same root hash as the last one sent for it sends nothing.
+// a widget whose instance was cut off with wire.WidgetStopped, and a widget whose tree has the same root hash as the
+// last one sent for it sends nothing. After a cut-off the widget's next render runs on a fresh instance and its tree
+// is sent even if it equals the last one.
 func (r *Registry) Sync(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -192,6 +198,13 @@ func (r *Registry) Sync(ctx context.Context) error {
 			r.widgets[o.id] = w
 		}
 		w.inst = o.inst
+		if o.stopped {
+			if err := r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: o.id}); err != nil {
+				return err
+			}
+			w.sent = false
+			continue
+		}
 		if w.sent && w.root == o.root {
 			continue
 		}
@@ -214,7 +227,7 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 }
 
 // prepare builds, instantiates, and renders the widget's view module.
-// Whatever goes wrong becomes an error card.
+// A cut-off render is reported as stopped; every other failure becomes an error card.
 func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
 	var inst *exthost.Instance
 	if w != nil {
@@ -240,6 +253,13 @@ func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
 		err = fmt.Errorf("render returned an invalid view tree: %w", err)
 	}
 	inst.Close(ctx)
+	var cut *exthost.CutOff
+	if errors.As(err, &cut) && ctx.Err() == nil {
+		if r.cfg.Log != nil {
+			fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, r.sanitizer.clean(err.Error()))
+		}
+		return outcome{stopped: true}
+	}
 	return r.fail(ctx, id, "Render failed", err)
 }
 

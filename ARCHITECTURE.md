@@ -105,7 +105,7 @@ and lifecycle event delivery remain planned. Startup integration is described un
 2. The builder compiles the changed module with `-target=wasip1 -buildmode=c-shared -no-debug`, using the [v1 toolchain policy](docs/adr/0002-extensions-are-tinygo-wasm-modules.md). Output is content-addressed by a hash of the captured input paths, file contents and directory entries, the target package path, the SDK ABI version, the toolchain identity, and the build flags under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); a cache hit skips compilation.
 3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
 4. The core instantiates the new module beside the old one, calls `restore` with the old instance's `snapshot` when both declare the same state schema hash and the old instance was not cut off (otherwise the new one starts with fresh state and says so), then swaps atomically and closes the old instance; when the swap is a widget's view or server module, that widget's view is rendered and receives `shown`, so it fetches its data through the new code.
-5. A build or instantiate failure leaves the old instance serving, or a cut-off widget in its "stopped responding" state, and attaches the sanitized build, instantiate, or deadline error to that widget's card; when there is no instance to keep serving, as at launch or for a newly added widget, the core sends an error card, its own widget tree, carrying that error as the widget's tree, and a pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
+5. A build or instantiate failure leaves the old instance serving and attaches the sanitized build or instantiate error to that widget's card; when there is no instance to keep serving, as at launch or for a newly added widget, the core sends an error card, its own widget tree, carrying that error as the widget's tree. A render that fails without being cut off is that same error card. A render cut-off sends `widget_stopped` instead: the shell shows the stopped-responding host state, and the sanitized reason is logged rather than placed on the card. A pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
 
 The builder hashes and compiles the same captured inputs: the enclosing Go module, including manifests, shared packages and embedded assets, plus existing relative local replacement trees outside vendor mode. In automatic vendor mode, it uses the vendored tree without requiring external replacement directories. Manifests and vendor metadata stay byte-identical; `.git` entries and the builder's module cache are excluded. Symlinks in captured trees are rejected, and absolute local replacement targets are unsupported in v1; use relative paths. Unavailable relative replacements are left for the compiler to diagnose if needed. Go workspace mode and user Go configuration are disabled for builds so they cannot redirect compiler inputs.
 
@@ -122,14 +122,14 @@ The rendering decision that matters most: **extension code produces a view tree,
   `render` returns a flat, versioned binary encoding of nodes with stable keys and per-node content hashes.
   The encoding, supported node kinds, and hash inputs are defined in [`sdk/abi/view_tree.go`](sdk/abi/view_tree.go); grid, image, path, table, select, and field remain planned.
   The SDK builds it in linear memory; the core copies the bytes out once and forwards them unchanged.
-  A tree identical to the last one sent (same root hash) is not sent at all.
+  A tree identical to the last one sent (same root hash) is not sent at all, except a widget's next tree after a cut-off, which is sent even when the root hash matches.
 - **The component kit lives in the shell.**
   Design tokens and text styles come from [`shell/tokens`](shell/tokens/tokens.odin), and components are drawn by Odin, so every widget matches the host and none ships its own styling engine.
   This is the counterpart of `@babymenu/ui`: a deliberate, tested public surface.
   [`shell/kit`](shell/kit/kit.odin) lists the kit's nodes in one place (`SURFACE`) and draws them, in light and dark, from one color token table.
   A node added there without reference images in all four variants fails `tests/metal`.
   Host states are the shell's own trees in the same kit: loading, before a listed widget's first tree arrives, and stopped responding, set with `retained.set_host_state` until the widget's next tree.
-  The core has no wire signal yet for a cut-off widget, so only the test driver sets that state.
+  The core sends `widget_stopped` when a widget's render cuts its instance off, and the shell shows the stopped state on it; the test driver sets either state without the core.
   The error card is the core's tree, not a host state.
 - **Root layout composes by reference.**
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
@@ -137,7 +137,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The shell's [`retained` store](shell/retained/store.odin) keeps a tree per widget and defers diffing, layout, and draw-list generation until a window is visible.
   It diffs by key and hash, re-lays out dirty subtrees when their geometry can be spliced safely, and otherwise lays out the affected widget in full.
   The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the test adapter, and the [Metal painter's package comment](shell/metal/painter.odin) documents its supported operations and canvas rendering.
-  The shell feeds it from the core's `widget_list`, `widget_tree`, and `widget_removed` messages, handed from the supervisor's thread to the main thread through a [`session` inbox](shell/session/session.odin); the widget list orders the built-in column.
+  The shell feeds it from the core's `widget_list`, `widget_tree`, `widget_stopped`, and `widget_removed` messages, handed from the supervisor's thread to the main thread through a [`session` inbox](shell/session/session.odin); the widget list orders the built-in column.
   The same pipeline runs in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
   Accepted input is recorded locally there; input over the wire, including core and Wasm integration, remains pending.
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
@@ -166,7 +166,7 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **Launch.**
   After the wire handshake at every core start, including a restart, the [extension registry](core/registry/registry.go) discovers workspace extensions with a `view/` directory, excluding the host-owned SDK and hidden entries. It builds and instantiates each view module and calls its `render` once without waiting for a shell request.
   The registry sends the widget list in extension id order before sending any trees; trees follow as they become ready, independently of list order. The generic messages are defined in the [wire schema](core/wire/schema.go); root-hash deduplication follows [Rendering](#rendering).
-  Build, instantiate, render, and invalid-tree failures produce an error card, the core's own widget tree, carrying the sanitized reason, as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
+  Build, instantiate, invalid-tree, and render failures are presented as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
   Root layout rendering and `shown` delivery remain planned; shell integration status is described under [Rendering](#rendering). In the target flow, the core also renders the root layout with the popover still closed, then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
   The shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
@@ -221,7 +221,7 @@ The core runs each call, including instantiation, with a context deadline and wa
   When a call hits a hard limit or traps (a panic, the memory cap, or an illegal `invoke`), the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
   A server result whose issuing view instance was closed is discarded.
-  A cut-off view stays in that state, ignoring input and background updates, until its next `shown` occasion; only then does the core create a fresh instance, which receives that one `shown` event.
+  A cut-off view stays in that state until its next render, which runs on a fresh instance; that tree is sent as described under [Rendering](#rendering).
   A cut-off server module is re-instantiated by its next `invoke` or `background` tick; if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.
   A cut-off root layout falls back to the built-in column with the reason visible, as in build and load step 5, and is re-instantiated on the next popover open or change to the widget list.
 

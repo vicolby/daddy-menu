@@ -4,7 +4,7 @@
 // Every painted glyph run also goes through the glyph atlas, which lives as long as the driver and so survives the
 // popover closing, so a test can count the glyphs rasterized across a close and reopen.
 //
-// The core's widget messages (widget list, tree, removed) reach the store as they do in the app: each command first
+// The core's widget messages (widget list, tree, stopped, removed) reach the store as they do in the app: each command first
 // applies whatever the supervisor has delivered, so a test polls tree-summary until the widgets it expects are there.
 //
 // Commands arrive one per line on stdin and each is answered on stdout.

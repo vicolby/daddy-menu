@@ -540,3 +540,89 @@ func TestErrorCardSanitizesPathsAtDirectoryBoundaries(t *testing.T) {
 		t.Logf("%s error card rewrites path at directory boundary: %q", id, card)
 	}
 }
+
+// cutOffSource renders once, then spins on every later render until the host cuts it off.
+const cutOffSource = `package main
+
+import (
+	"unsafe"
+
+	"github.com/vicolby/daddy-menu/sdk/view"
+)
+
+func main() {}
+
+var out []byte
+var renders int
+
+//go:wasmexport render
+func render(ptr, n uint32) uint64 {
+	renders++
+	for renders > 1 {
+	}
+	tree, err := view.Finish(view.Column(view.Text("alive")))
+	if err != nil {
+		panic(err)
+	}
+	out = tree
+	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+}
+`
+
+const panicSource = `package main
+
+import "github.com/vicolby/daddy-menu/sdk/abi"
+
+var _ = abi.ABIMajor
+
+func main() {}
+
+//go:wasmexport render
+func render(ptr, n uint32) uint64 { panic("no") }
+`
+
+func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextTree(t *testing.T) {
+	r := newRig(t)
+	r.extension("spinner", cutOffSource)
+	reg := r.start()
+	first := trees(t, r.drain())
+	if _, ok := first["spinner"]; !ok {
+		t.Fatal("no first tree for spinner")
+	}
+
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.drain()
+	if len(got) != 1 || got[0] != any(wire.WidgetStopped{ExtensionID: "spinner"}) {
+		t.Fatalf("after the cut-off sync sent %v, want only a stopped message for spinner", got)
+	}
+
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	again := trees(t, r.drain())
+	if !slices.Equal(texts(t, again["spinner"].Tree), texts(t, first["spinner"].Tree)) {
+		t.Fatalf("recovered tree %v differs from the first %v", texts(t, again["spinner"].Tree), texts(t, first["spinner"].Tree))
+	}
+}
+
+func TestWidgetThatTrapsAtLaunchIsReportedStopped(t *testing.T) {
+	r := newRig(t)
+	r.extension("trap", panicSource)
+	r.start()
+	var stopped []any
+	for _, m := range r.drain() {
+		switch w := m.(type) {
+		case wire.WidgetStopped:
+			stopped = append(stopped, m)
+		case wire.WidgetTree:
+			if w.ExtensionID == "trap" {
+				t.Fatalf("a trapped widget sent a tree: %v", w)
+			}
+		}
+	}
+	if len(stopped) != 1 || stopped[0] != any(wire.WidgetStopped{ExtensionID: "trap"}) {
+		t.Fatalf("stopped messages = %v, want one for trap", stopped)
+	}
+}

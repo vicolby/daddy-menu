@@ -884,3 +884,21 @@ a_host_state_replaces_the_tree_until_the_next_one :: proc(t: ^testing.T) {
 	sum, _ := retained.summary(&f.store, "a")
 	testing.expect_value(t, sum.host, nil)
 }
+
+@(test)
+a_stopped_message_from_the_core_shows_the_stopped_state_until_the_next_tree :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	testing.expect(t, session.is_widget_message(wire.Widget_Stopped{extension_id = "a"}))
+	put(t, &f, "a", card("Real"))
+	testing.expect(t, session.apply(&f.store, wire.Widget_Stopped{extension_id = "a"}))
+	sum, _ := retained.summary(&f.store, "a")
+	testing.expect_value(t, sum.host, kit.Host_State.Stopped_Responding)
+	testing.expect(t, !session.apply(&f.store, wire.Widget_Stopped{extension_id = "missing"}))
+
+	put(t, &f, "a", card("Real"))
+	sum, _ = retained.summary(&f.store, "a")
+	testing.expect_value(t, sum.host, nil)
+}

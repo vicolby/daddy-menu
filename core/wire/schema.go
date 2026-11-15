@@ -33,6 +33,8 @@ const (
 	KindWidgetRemoved uint16 = 10
 	// KindWidgetList is the core sending the widgets in the order the built-in column shows them.
 	KindWidgetList uint16 = 11
+	// KindWidgetStopped is the core reporting that a widget's running instance was cut off.
+	KindWidgetStopped uint16 = 12
 )
 
 // ProtocolMajor and ProtocolMinor are the protocol version this host speaks.
@@ -206,6 +208,15 @@ type WidgetList struct {
 // Kind reports the widget list frame kind.
 func (WidgetList) Kind() uint16 { return KindWidgetList }
 
+// WidgetStopped is the core reporting that a widget's running instance was cut off, so the shell shows its
+// stopped responding state until the widget's next tree.
+type WidgetStopped struct {
+	ExtensionID string
+}
+
+// Kind reports the widget stopped frame kind.
+func (WidgetStopped) Kind() uint16 { return KindWidgetStopped }
+
 // Schema is the wire contract the generator and the Go codec share.
 func Schema() codecgen.Schema {
 	return codecgen.Schema{
@@ -237,6 +248,6 @@ func Schema() codecgen.Schema {
 			{Name: "ActionKeep", Type: codecgen.U8, Value: uint64(ActionKeep)},
 			{Name: "ActionUndo", Type: codecgen.U8, Value: uint64(ActionUndo)},
 		},
-		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}),
+		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}),
 	}
 }

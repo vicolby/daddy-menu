@@ -63,7 +63,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 11 {
+	if len(s.Messages) != 12 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -439,6 +439,7 @@ func TestGoldenWidgetMessages(t *testing.T) {
 	}{
 		{"widget tree", wire.WidgetTree{ExtensionID: "a", Tree: []byte{1, 2, 3}}, specWidgetTree},
 		{"widget removed", wire.WidgetRemoved{ExtensionID: "a"}, frame(wire.KindWidgetRemoved, []byte{1, 0, 0, 0, 'a'})},
+		{"widget stopped", wire.WidgetStopped{ExtensionID: "a"}, frame(wire.KindWidgetStopped, []byte{1, 0, 0, 0, 'a'})},
 		{"widget list", wire.WidgetList{Widgets: []wire.WidgetEntry{{ExtensionID: "a"}, {ExtensionID: "bc"}}}, specWidgetList},
 		{"empty widget list", wire.WidgetList{Widgets: []wire.WidgetEntry{}}, frame(wire.KindWidgetList, []byte{0, 0, 0, 0})},
 		{"empty tree", wire.WidgetTree{ExtensionID: "a", Tree: []byte{}}, frame(wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a', 0, 0, 0, 0})},
@@ -474,6 +475,7 @@ func TestMalformedWidgetPayloads(t *testing.T) {
 		{"id that is not utf-8", wire.KindWidgetTree, []byte{1, 0, 0, 0, 0xff, 0, 0, 0, 0}},
 		{"trailing bytes", wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a', 0, 0, 0, 0, 9}},
 		{"removed id that is not utf-8", wire.KindWidgetRemoved, []byte{1, 0, 0, 0, 0xff}},
+		{"stopped id that is not utf-8", wire.KindWidgetStopped, []byte{1, 0, 0, 0, 0xff}},
 		{"list count past the frame", wire.KindWidgetList, []byte{0xff, 0xff, 0xff, 0x7f}},
 		{"list record cut short", wire.KindWidgetList, []byte{1, 0, 0, 0, 5, 0, 0, 0, 'a'}},
 	} {

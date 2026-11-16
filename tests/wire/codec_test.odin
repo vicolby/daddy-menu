@@ -436,6 +436,24 @@ golden_widget_stopped :: proc(t: ^testing.T) {
 }
 
 @(test)
+golden_input :: proc(t: ^testing.T) {
+	spec := []byte{17, 0, 0, 0, 13, 0, 1, 0, 0, 0, 'a', 4, 3, 2, 1, 2, 0, 0, 0, 9, 8}
+	got, werr := write_bytes(wire.Input{extension_id = "a", handler = 0x01020304, payload = []byte{9, 8}})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec))
+
+	decoded, err := read_bytes(spec)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Input)
+	testing.expect(t, ok)
+	testing.expect(t, value.extension_id == "a")
+	testing.expect(t, value.handler == 0x01020304)
+	testing.expect(t, bytes.equal(value.payload, []byte{9, 8}))
+}
+
+@(test)
 malformed_widget_payloads :: proc(t: ^testing.T) {
 	cases := [][]byte {
 		{14, 0, 0, 0, 9, 0, 1, 0, 0, 0, 'a', 4, 0, 0, 0, 1, 2, 3}, // tree longer than the frame
@@ -443,6 +461,7 @@ malformed_widget_payloads :: proc(t: ^testing.T) {
 		{11, 0, 0, 0, 9, 0, 1, 0, 0, 0, 0xff, 0, 0, 0, 0}, // id that is not utf-8
 		{12, 0, 0, 0, 9, 0, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 9}, // trailing bytes
 		{6, 0, 0, 0, 11, 0, 0xff, 0xff, 0xff, 0x7f}, // list count past the frame
+		{9, 0, 0, 0, 13, 0, 1, 0, 0, 0, 'a', 4, 3}, // input handler cut short
 	}
 	for c in cases {
 		msg, err := read_bytes(c)

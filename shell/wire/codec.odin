@@ -27,6 +27,7 @@ KIND_WIDGET_TREE :: u16(9)
 KIND_WIDGET_REMOVED :: u16(10)
 KIND_WIDGET_LIST :: u16(11)
 KIND_WIDGET_STOPPED :: u16(12)
+KIND_INPUT :: u16(13)
 PROTOCOL_MAJOR :: u16(1)
 PROTOCOL_MINOR :: u16(0)
 ROLE_SHELL :: u8(1)
@@ -102,6 +103,11 @@ Widget_List :: struct {
 Widget_Stopped :: struct {
 	extension_id: string,
 }
+Input :: struct {
+	extension_id: string,
+	handler: u32,
+	payload: []byte,
+}
 
 // Message is one typed frame payload.
 Message :: union {
@@ -117,6 +123,7 @@ Message :: union {
 	Widget_Removed,
 	Widget_List,
 	Widget_Stopped,
+	Input,
 }
 
 // destroy releases what read allocated for msg: its strings and lists.
@@ -142,6 +149,8 @@ destroy :: proc(msg: Message) {
 		destroy_widget_list(m)
 	case Widget_Stopped:
 		destroy_widget_stopped(m)
+	case Input:
+		destroy_input(m)
 	}
 }
 
@@ -214,6 +223,8 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 		msg, err = decode_widget_list(payload)
 	case KIND_WIDGET_STOPPED:
 		msg, err = decode_widget_stopped(payload)
+	case KIND_INPUT:
+		msg, err = decode_input(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -250,6 +261,8 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_widget_list(w, m)
 	case Widget_Stopped:
 		return write_widget_stopped(w, m)
+	case Input:
+		return write_input(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -733,6 +746,53 @@ write_widget_stopped :: proc(w: io.Writer, m: Widget_Stopped) -> (err: Error) {
 }
 
 @(private)
+destroy_input :: proc(m: Input) {
+	delete(m.extension_id)
+	delete(m.payload)
+}
+
+@(private)
+decode_input :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Input
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_input(m)
+	}
+	m.extension_id, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.handler, ok = read_u32(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.payload, ok = read_bytes(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_input :: proc(w: io.Writer, m: Input) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_string(&payload, m.extension_id)
+	append_u32(&payload, m.handler)
+	append_bytes(&payload, m.payload)
+	return write_frame(w, KIND_INPUT, payload[:])
+}
+
+@(private)
 read_u8 :: proc(payload: []byte, off: ^int) -> (v: u8, ok: bool) {
 	if off^ + 1 > len(payload) {
 		return
@@ -750,6 +810,17 @@ read_u16 :: proc(payload: []byte, off: ^int) -> (v: u16, ok: bool) {
 	}
 	v, _ = endian.get_u16(payload[off^:off^ + 2], BYTE_ORDER)
 	off^ += 2
+	ok = true
+	return
+}
+
+@(private)
+read_u32 :: proc(payload: []byte, off: ^int) -> (v: u32, ok: bool) {
+	if off^ + 4 > len(payload) {
+		return
+	}
+	v, _ = endian.get_u32(payload[off^:off^ + 4], BYTE_ORDER)
+	off^ += 4
 	ok = true
 	return
 }

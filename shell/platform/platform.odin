@@ -16,12 +16,14 @@ Object :: NS.Object
 // visibility_changed reports every change, whether the shell asked for it or the user closed the window with Escape or an outside click.
 // ready, when set, is called once, when the window exists and window_size and attach_layer work.
 // display_tick, when set, is one display refresh while the display link is started, and never otherwise.
+// mouse_pressed, when set, is a left click in the popover at a point in window points from its top left.
 Events :: struct {
 	data:               rawptr,
 	ready:              proc(data: rawptr),
 	tray_clicked:       proc(data: rawptr),
 	visibility_changed: proc(data: rawptr, visible: bool),
 	display_tick:       proc(data: rawptr),
+	mouse_pressed:      proc(data: rawptr, x, y: f32),
 }
 
 foreign import libsystem "system:System"
@@ -314,6 +316,7 @@ panel_class :: proc() -> ObjC.Class {
 	cls := ObjC.objc_allocateClassPair(ObjC.objc_lookUpClass("NSPanel"), "DMPlatformPanel", 0)
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("canBecomeKeyWindow"), auto_cast can_become_key_window, "B@:")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("keyDown:"), auto_cast key_down, "v@:@")
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("mouseDown:"), auto_cast mouse_down, "v@:@")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("cancelOperation:"), auto_cast cancel_operation, "v@:@")
 	ObjC.objc_registerClassPair(cls)
 	return cls
@@ -362,6 +365,19 @@ key_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	if msg_send(u16, event, "keyCode") == KEY_ESCAPE {
 		hide()
 	}
+}
+
+// mouse_down reports a click in the popover. AppKit measures y up from the bottom of the window; the shell measures it
+// down from the top.
+@(private = "file")
+mouse_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
+	context = state.ctx
+	if state.events.mouse_pressed == nil {
+		return
+	}
+	at := msg_send(NS.Point, event, "locationInWindow")
+	_, height, _ := window_size()
+	state.events.mouse_pressed(state.events.data, f32(at.x), f32(height - f64(at.y)))
 }
 
 @(private = "file")

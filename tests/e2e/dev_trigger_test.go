@@ -38,7 +38,10 @@ func buildCore(t *testing.T, tags string) string {
 }
 
 // installHostDemo seeds the workspace under home and adds the fixture extension to it.
-func installHostDemo(t *testing.T, home string) {
+func installHostDemo(t *testing.T, home string) { installFixture(t, home, hostDemoID) }
+
+// installFixture seeds home's workspace and adds the testdata fixture id to it.
+func installFixture(t *testing.T, home, id string) {
 	t.Helper()
 	workspace := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
 	set, err := seed.Defaults()
@@ -48,13 +51,13 @@ func installHostDemo(t *testing.T, home string) {
 	if _, err := seed.Seed(workspace, set); err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join("testdata", hostDemoID, "view", "main.go"))
+	source, err := os.ReadFile(filepath.Join("testdata", id, "view", "main.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+hostDemoID, 1)
+	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
 	for name, content := range map[string]string{"go.mod": gomod, "view/main.go": string(source)} {
-		path := filepath.Join(workspace, hostDemoID, name)
+		path := filepath.Join(workspace, id, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}

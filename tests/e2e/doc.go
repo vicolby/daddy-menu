@@ -7,6 +7,7 @@
 //
 //	DM_NATIVE_UI_TEST=1 go test ./e2e -run TestNativeTrayClickClosesPopover
 //	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveHostStates -v
+//	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveClickPressesAKitButton -v
 //
 // Run them from the tests module with the pinned toolchain first on PATH.
 //
@@ -19,9 +20,10 @@
 //   - withholds every widget tree after announcing the widget list, so the popover shows each widget as loading;
 //   - releases the withheld trees on SIGUSR1, which clears loading. A widget reported stopped or removed while its
 //     tree is still held is left out of that release, so the first tree does not replace that state;
-//   - re-renders every widget on SIGUSR2. The hostdemo fixture (testdata/hostdemo) renders once and then spins, so its
+//   - syncs every widget on SIGUSR2. If any widget was already stopped before that sync, it then delivers shown,
+//     as a popover open would. The hostdemo fixture (testdata/hostdemo) renders once and then spins, so its
 //     second render runs past the hard deadline, the core cuts the instance off and sends widget_stopped, and the
-//     popover shows it as stopped responding. A third signal renders it on a fresh instance and its tree returns.
+//     popover shows it as stopped responding. The next SIGUSR2 recovers it through shown and its tree returns.
 //
 // TestLiveHostStates shows the loading, released, and stopped popover of that scenario in light and dark, with a real
 // tray click and window screenshots, and leaves the screenshots and the shell and core logs in DM_LIVE_EVIDENCE. It
@@ -31,9 +33,9 @@
 // The signal names and their effect are logged by the core as "dev trigger".
 //
 // TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals runs the signal sequence on the wire without a display, including
-// the third signal that brings the fixture's tree back.
+// the next SIGUSR2 that brings the fixture's tree back.
 // TestDevTriggerDropsHeldTreeBeforeRelease checks that a stopped or removed widget's held tree is not released, and
-// that a later render of a stopped widget still is. TestReleaseCoreIgnoresTheDevTrigger starts an untagged core with
+// that a later recovery tree is released. TestReleaseCoreIgnoresTheDevTrigger starts an untagged core with
 // the variable set and checks that the widget list is followed by both trees.
 //
 // # Core restarts

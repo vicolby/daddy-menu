@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
@@ -20,6 +21,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/turn"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/core/wireserver"
+	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
 const shellDeadline = 15 * time.Second
@@ -134,6 +136,9 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		Agent:     agent.Missing{},
 		Out:       srv,
 	})
+	// Input and visibility that arrive before the launch render is done wait in order and are replayed once the registry
+	// is ready, so an early press or open is not lost. The launch render delivers shown to each widget itself.
+	events := &earlyEvents{stderr: stderr}
 	messagesDone := make(chan struct{})
 	go func() {
 		defer close(messagesDone)
@@ -145,6 +150,12 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 			switch m := msg.(type) {
 			case wire.Visibility:
 				fmt.Fprintf(stderr, "core: popover visible=%t\n", m.Visible)
+				if m.Visible {
+					events.handle(ctx, m)
+				}
+			case wire.Input:
+				fmt.Fprintf(stderr, "core: input %s handler=%d\n", m.ExtensionID, m.Handler)
+				events.handle(ctx, m)
 			default:
 				fmt.Fprintf(stderr, "core: ignoring unexpected %T\n", msg)
 			}
@@ -155,6 +166,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		stopWork()
 		srv.Close()
 		<-messagesDone
+		events.wait()
 		runner.Wait()
 		if reg != nil {
 			reg.Close()
@@ -179,6 +191,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 			}
 		}
 	}
+	events.ready(ctx, reg)
 	if reg != nil {
 		armDevTrigger(reg)
 	}
@@ -188,4 +201,103 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	fmt.Fprintln(stderr, "core: shell gone, exiting")
 	return nil
+}
+
+// logDeliver logs a failed delivery. The registry reports a failure only when the wire or the core is going away.
+func logDeliver(stderr io.Writer, err error) {
+	if err != nil {
+		fmt.Fprintf(stderr, "core: deliver: %v\n", err)
+	}
+}
+
+// earlyEvents routes the shell's input and visibility to the registry, holding them until it exists.
+// Each widget has its own queue and worker, so events for one widget run in wire order while a slow widget holds up
+// neither the others nor the message loop.
+type earlyEvents struct {
+	stderr io.Writer
+
+	mu      sync.Mutex
+	reg     *registry.Registry
+	started bool
+	queue   []any
+	workers map[string]*eventQueue
+	wg      sync.WaitGroup
+}
+
+type eventQueue struct {
+	events []abi.Event
+}
+
+// handle delivers m to the registry, or queues it until ready is called.
+func (e *earlyEvents) handle(ctx context.Context, m any) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.started {
+		e.queue = append(e.queue, m)
+		return
+	}
+	e.dispatch(ctx, m)
+}
+
+// ready makes reg the destination, or none when there is no registry, and replays what arrived before it in order.
+func (e *earlyEvents) ready(ctx context.Context, reg *registry.Registry) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reg, e.started = reg, true
+	queue := e.queue
+	e.queue = nil
+	for _, m := range queue {
+		e.dispatch(ctx, m)
+	}
+}
+
+// wait returns when every queued delivery has finished; call it after the context is canceled.
+func (e *earlyEvents) wait() {
+	e.wg.Wait()
+}
+
+// dispatch is handle with e.mu held.
+func (e *earlyEvents) dispatch(ctx context.Context, m any) {
+	if e.reg == nil {
+		return
+	}
+	switch m := m.(type) {
+	case wire.Visibility:
+		for _, id := range e.reg.Extensions() {
+			e.enqueue(ctx, id, abi.Event{Kind: abi.EventShown})
+		}
+	case wire.Input:
+		e.enqueue(ctx, m.ExtensionID, abi.Event{Kind: abi.EventPress, Handler: m.Handler, Payload: m.Payload})
+	}
+}
+
+// enqueue appends event to the widget's queue, starting its worker on first use.
+func (e *earlyEvents) enqueue(ctx context.Context, id string, event abi.Event) {
+	q, ok := e.workers[id]
+	if ok {
+		q.events = append(q.events, event)
+		return
+	}
+	if e.workers == nil {
+		e.workers = map[string]*eventQueue{}
+	}
+	q = &eventQueue{events: []abi.Event{event}}
+	e.workers[id] = q
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		for {
+			e.mu.Lock()
+			if len(q.events) == 0 || ctx.Err() != nil {
+				delete(e.workers, id)
+				e.mu.Unlock()
+				return
+			}
+			event := q.events[0]
+			q.events[0] = abi.Event{}
+			q.events = q.events[1:]
+			e.mu.Unlock()
+			logDeliver(e.stderr, e.reg.Deliver(ctx, id, event))
+		}
+	}()
 }

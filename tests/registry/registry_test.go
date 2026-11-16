@@ -581,7 +581,7 @@ func main() {}
 func render(ptr, n uint32) uint64 { panic("no") }
 `
 
-func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextTree(t *testing.T) {
+func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextShown(t *testing.T) {
 	r := newRig(t)
 	r.extension("spinner", cutOffSource)
 	reg := r.start()
@@ -599,6 +599,12 @@ func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextTree(t *testing.T) {
 	}
 
 	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.drain(); len(got) != 0 {
+		t.Fatalf("a sync restarted the cut-off widget: %v", got)
+	}
+	if err := reg.Shown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	again := trees(t, r.drain())

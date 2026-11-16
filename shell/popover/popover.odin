@@ -83,3 +83,11 @@ connected :: proc(p: ^Popover) {
 	sync.guard(&p.lock)
 	p.link.send(p.link.data, wire.Visibility{visible = p.visible})
 }
+
+// input sends a user interaction to the core. A closed popover has nothing to press, so it sends nothing.
+input :: proc(p: ^Popover, msg: wire.Input) {
+	sync.guard(&p.lock)
+	if p.visible {
+		p.link.send(p.link.data, msg)
+	}
+}

@@ -256,10 +256,10 @@ func turnSettings(configDir, workspace string) (string, error) {
 		}
 	}
 	if configDir != "" {
-		excludes = append(excludes, filepath.Join(escapeGlobPath(configDir), "**"))
+		excludes = append(excludes, filepath.Join(escapeInstructionGlobPath(configDir), "**"))
 	}
 	for dir := filepath.Dir(workspace); dir != workspace; dir = filepath.Dir(dir) {
-		literalDir := escapeGlobPath(dir)
+		literalDir := escapeInstructionGlobPath(dir)
 		excludes = append(excludes,
 			filepath.Join(literalDir, "CLAUDE.md"),
 			filepath.Join(literalDir, "CLAUDE.local.md"),
@@ -278,6 +278,13 @@ func turnSettings(configDir, workspace string) (string, error) {
 	settings["claudeMdExcludes"], _ = json.Marshal(excludes)
 	data, err = json.Marshal(settings)
 	return string(data), err
+}
+
+// Instruction exclusions need a character class for a literal opening bracket;
+// Claude's instruction matcher does not honor backslash-escaped brackets.
+// Permission rules use a different matcher and retain their backslash escapes.
+func escapeInstructionGlobPath(path string) string {
+	return strings.NewReplacer(`\[`, `[[]`, `\]`, `]`).Replace(escapeGlobPath(path))
 }
 
 func escapeGlobPath(path string) string {

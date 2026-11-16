@@ -46,8 +46,15 @@ func devTrigger(ctx context.Context, out registry.Sender, stderr io.Writer) (reg
 						fmt.Fprintf(stderr, "core: dev trigger: released %d held trees err=%v\n", n, err)
 					case syscall.SIGUSR2:
 						fmt.Fprintf(stderr, "core: dev trigger: re-rendering every widget\n")
+						// A sync leaves a cut-off widget stopped; the shown a popover open sends is what restarts it.
+						restart := held.anyStopped()
 						if err := reg.Sync(ctx); err != nil {
 							fmt.Fprintf(stderr, "core: dev trigger: sync: %v\n", err)
+						}
+						if restart {
+							if err := reg.Shown(ctx); err != nil {
+								fmt.Fprintf(stderr, "core: dev trigger: shown: %v\n", err)
+							}
 						}
 					}
 				}
@@ -65,14 +72,40 @@ type holdingSender struct {
 	released bool
 	order    []string
 	latest   map[string]wire.WidgetTree
+	// stopped is the widgets last reported cut off, which only a shown event restarts.
+	stopped map[string]bool
+}
+
+// anyStopped reports whether a widget is reported cut off.
+func (h *holdingSender) anyStopped() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.stopped) > 0
+}
+
+func (h *holdingSender) track(id string, stopped bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !stopped {
+		delete(h.stopped, id)
+		return
+	}
+	if h.stopped == nil {
+		h.stopped = map[string]bool{}
+	}
+	h.stopped[id] = true
 }
 
 func (h *holdingSender) Send(msg any) error {
 	switch msg := msg.(type) {
 	case wire.WidgetStopped:
+		h.track(msg.ExtensionID, true)
 		h.drop(msg.ExtensionID)
 	case wire.WidgetRemoved:
+		h.track(msg.ExtensionID, false)
 		h.drop(msg.ExtensionID)
+	case wire.WidgetTree:
+		h.track(msg.ExtensionID, false)
 	}
 	tree, ok := msg.(wire.WidgetTree)
 	if !ok {

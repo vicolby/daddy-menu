@@ -213,3 +213,42 @@ func TestCutOffViewIgnoresInputUntilShownThenGetsAFreshInstance(t *testing.T) {
 		t.Fatalf("next shown sent %q, want a fresh instance %q", got, want)
 	}
 }
+
+func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
+	r := newRig(t)
+	r.counter("counter")
+	reg := r.start()
+	r.drain()
+	ctx := context.Background()
+
+	if err := reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventPress, Handler: 2}); err != nil {
+		t.Fatal(err)
+	}
+	r.drain()
+
+	r.extension("later", counterSource)
+	if err := reg.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := r.drain()
+	if s := states(t, got, "counter"); len(s) != 0 {
+		t.Fatalf("a sync restarted the cut-off view: %q", s)
+	}
+	if s := states(t, got, "later"); len(s) != 2 {
+		t.Fatalf("the new widget sent %q, want its first tree and shown", s)
+	}
+
+	if err := reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventPress, Handler: 1, Payload: []byte("p")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.drain(); len(got) != 0 {
+		t.Fatalf("the cut-off view took input after a sync: %v", got)
+	}
+
+	if err := reg.Shown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := states(t, r.drain(), "counter"); !slices.Equal(s, []string{"count=0 shown=1 last="}) {
+		t.Fatalf("shown sent %q, want a fresh instance", s)
+	}
+}

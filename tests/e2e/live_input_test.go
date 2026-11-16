@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -50,21 +51,25 @@ func TestLiveClickPressesAKitButton(t *testing.T) {
 	l.waitFor(`^core: popover visible=true$`)
 	// The counter's first tree arrives when its module is built, and a click that lands before it hits nothing, so
 	// the click repeats until the core reports the press.
-	done := make(chan struct{})
+	clickCtx, stopClicking := context.WithCancel(context.Background())
 	clicked := make(chan struct{})
+	t.Cleanup(func() {
+		stopClicking()
+		<-clicked
+	})
 	go func() {
 		defer close(clicked)
 		for {
 			select {
-			case <-done:
+			case <-clickCtx.Done():
 				return
 			case <-time.After(time.Second):
-				exec.Command("swift", "./testdata/live-popover.swift", strconv.Itoa(cmd.Process.Pid), "click", fmt.Sprint(addButtonX), fmt.Sprint(addButtonY)).Run()
+				exec.CommandContext(clickCtx, "swift", "./testdata/live-popover.swift", strconv.Itoa(cmd.Process.Pid), "click", fmt.Sprint(addButtonX), fmt.Sprint(addButtonY)).Run()
 			}
 		}
 	}()
 	l.waitFor(`^core: input counter handler=1`)
-	close(done)
+	stopClicking()
 	<-clicked
 	shot("pressed")
 

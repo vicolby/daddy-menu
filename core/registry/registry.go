@@ -70,9 +70,9 @@ type Registry struct {
 
 // widget is one extension the registry runs.
 type widget struct {
-	// mu serializes everything that touches the widget's instance and the fields below, in call order.
+	// mu serializes access to the widget's instance and the fields below.
 	mu sync.Mutex
-	// inst serves the widget; it is nil while the widget shows an error card.
+	// inst serves the widget; it is nil while the widget shows an error card or is stopped.
 	inst *exthost.Instance
 	// root is the root hash of the tree last sent, valid once sent is set.
 	root uint64
@@ -258,7 +258,7 @@ func (r *Registry) apply(id string, w *widget, o outcome) error {
 // Input for an unknown extension, an extension that shows an error card, or a view that exports no on_event is ignored.
 // A view whose instance was cut off ignores input until its next shown event, which runs on a fresh instance.
 // A call that cuts the instance off is reported with wire.WidgetStopped.
-// Deliveries to one widget run in call order, and a slow widget does not hold up the others.
+// Deliveries to one widget are serialized, and a slow widget does not hold up the others.
 func (r *Registry) Deliver(ctx context.Context, extensionID string, event abi.Event) error {
 	r.mu.Lock()
 	closed, w := r.closed, r.widgets[extensionID]

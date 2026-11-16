@@ -15,8 +15,8 @@ type EventKind uint8
 
 // The v1 event kinds. Zero is never a kind.
 const (
-	// EventShown says the widget is about to be seen: at launch after the first render, when the popover opens, and
-	// after a new widget's first render. It carries no handler or payload.
+	// EventShown asks the view to refresh as it is shown. It carries no handler or payload.
+	// Delivery occasions are documented in ARCHITECTURE.md under Extensions.
 	EventShown EventKind = iota + 1
 	// EventPress says the user pressed a node that declared a handler. Handler and Payload are the node's.
 	EventPress

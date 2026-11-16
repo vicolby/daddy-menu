@@ -17,9 +17,7 @@ import (
 )
 
 // devTriggerEnv turns the development trigger on in a build made with the devtrigger tag.
-// With it set, the core withholds every widget tree until SIGUSR1, which shows the loading state in the shell, and
-// re-renders every widget on each SIGUSR2, which cuts off a widget whose view stops responding on a later render.
-// A widget reported stopped or removed while its tree is still held drops that tree, so the release does not restore it.
+// The signal protocol and live-run setup are documented in tests/e2e/doc.go.
 const devTriggerEnv = "DM_DEV_TRIGGER"
 
 // devTrigger wraps the registry's output to hold trees back, and returns the hook that arms the signals once the
@@ -46,7 +44,7 @@ func devTrigger(ctx context.Context, out registry.Sender, stderr io.Writer) (reg
 						fmt.Fprintf(stderr, "core: dev trigger: released %d held trees err=%v\n", n, err)
 					case syscall.SIGUSR2:
 						fmt.Fprintf(stderr, "core: dev trigger: re-rendering every widget\n")
-						// A sync leaves a cut-off widget stopped; the shown a popover open sends is what restarts it.
+						// Simulate an open only if a widget was already stopped when the signal arrived.
 						restart := held.anyStopped()
 						if err := reg.Sync(ctx); err != nil {
 							fmt.Fprintf(stderr, "core: dev trigger: sync: %v\n", err)

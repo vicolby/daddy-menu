@@ -3,7 +3,7 @@
 //
 // The first line of the prompt is "fixture <name>". Behavior is otherwise fixed by the fixture, and every wait is on a file, never on time:
 //
-//	slow         after the fixture, start a child process, write both pids to FAKE_CLAUDE_PIDS, create FAKE_CLAUDE_STARTED, and block until killed
+//	slow         after the fixture, start tool processes, write their pids to FAKE_CLAUDE_PIDS, create FAKE_CLAUDE_STARTED, and block until killed
 //	truncated    after the fixture, exit with status 3 and no result
 //	resume_missing  is played whatever the arguments, and also when --resume names a session no earlier run produced
 //
@@ -22,9 +22,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "tool" {
+		child := exec.Command("sleep", "1000")
+		must(child.Start())
+		pids := strconv.Itoa(os.Getppid()) + "\n" + strconv.Itoa(os.Getpid()) + "\n" + strconv.Itoa(child.Process.Pid) + "\n"
+		must(os.WriteFile(os.Getenv("FAKE_CLAUDE_PIDS"), []byte(pids), 0o644))
+		must(os.WriteFile(os.Getenv("FAKE_CLAUDE_STARTED"), nil, 0o644))
+		must(child.Wait())
+		return
+	}
 	prompt, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fatal(err)
@@ -65,12 +75,18 @@ func main() {
 		learn(lines[0])
 	case "slow":
 		child := exec.Command("sleep", "1000")
+		if os.Getenv("FAKE_CLAUDE_DETACHED_TOOL") != "" {
+			child = exec.Command(os.Args[0], "tool")
+			child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		}
 		if err := child.Start(); err != nil {
 			fatal(err)
 		}
-		pids := strconv.Itoa(os.Getpid()) + "\n" + strconv.Itoa(child.Process.Pid) + "\n"
-		must(os.WriteFile(os.Getenv("FAKE_CLAUDE_PIDS"), []byte(pids), 0o644))
-		must(os.WriteFile(os.Getenv("FAKE_CLAUDE_STARTED"), nil, 0o644))
+		if os.Getenv("FAKE_CLAUDE_DETACHED_TOOL") == "" {
+			pids := strconv.Itoa(os.Getpid()) + "\n" + strconv.Itoa(child.Process.Pid) + "\n"
+			must(os.WriteFile(os.Getenv("FAKE_CLAUDE_PIDS"), []byte(pids), 0o644))
+			must(os.WriteFile(os.Getenv("FAKE_CLAUDE_STARTED"), nil, 0o644))
+		}
 		must(child.Wait())
 	case "truncated":
 		os.Exit(3)

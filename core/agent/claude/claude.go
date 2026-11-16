@@ -117,9 +117,9 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	cmd.Dir = workspace
 	cmd.Env = append(os.Environ(), "PATH="+path)
 	cmd.Env = append(cmd.Env, a.cfg.Env...)
-	// The CLI starts tool processes, so cancellation takes the whole process group down with it.
+	// Tools can start their own process groups, so cancellation also follows descendants.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error { return killProcessTree(cmd.Process.Pid) }
 	cmd.WaitDelay = killDelay
 	// The prompt goes in on stdin, so it is neither parsed as a flag nor visible in the process list.
 	cmd.Stdin = strings.NewReader(req.Prompt)
@@ -150,11 +150,11 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 			return failed(KindExit, fmt.Sprintf("Claude Code exited before finishing (exit status %d).", exit.ExitCode()))
 		}
 		return failed(KindExit, "Claude Code ended its output without finishing.")
+	case s.result.StopReason == "refusal":
+		return agent.End{Reason: agent.StopRefused, SessionID: s.sessionID, Error: message(KindRefused)}, KindRefused
 	case s.result.IsError:
 		kind, msg := classify(s.result, s.apiError)
 		return failed(kind, msg)
-	case s.result.StopReason == "refusal":
-		return agent.End{Reason: agent.StopRefused, SessionID: s.sessionID, Error: message(KindRefused)}, KindRefused
 	}
 	return agent.End{Reason: agent.StopCompleted, SessionID: s.sessionID}, ""
 }

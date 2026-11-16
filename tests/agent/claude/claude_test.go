@@ -563,6 +563,9 @@ func TestFailuresAreTypedAndSanitized(t *testing.T) {
 			if tc.reason == agent.StopFailed && end.SessionID != "" {
 				t.Fatalf("a failed turn must not hand back a session to resume: %+v", end)
 			}
+			if tc.reason == agent.StopRefused && end.SessionID != sessionID {
+				t.Fatalf("a refusal must preserve the conversation: %+v", end)
+			}
 			for _, call := range r.invocations() {
 				assertSettingsRemoved(t, call)
 			}
@@ -586,7 +589,18 @@ func updateTexts(updates []agent.Update) []string {
 }
 
 func TestCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T) {
+	for _, layout := range []string{"same process group", "detached tool group"} {
+		t.Run(layout, func(t *testing.T) {
+			testCancelingTheContextEndsTheCLIAndItsChildren(t, layout == "detached tool group")
+		})
+	}
+}
+
+func testCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T, detached bool) {
 	r := newRig(t)
+	if detached {
+		r.adapter = claude.New(claude.Config{Command: fakeBinary, Shell: loginShell(t, "/usr/bin", ""), Env: append(r.env(), "FAKE_CLAUDE_DETACHED_TOOL=1")})
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	type outcome struct {
@@ -601,6 +615,35 @@ func TestCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T) {
 
 	// The fake signals through a file once it is blocked, so cancellation never races its start.
 	waitFor(t, r.file("started"))
+	data, err := os.ReadFile(r.file("pids"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Fields(string(data))
+	wantPIDs := 2
+	if detached {
+		wantPIDs = 3
+	}
+	if len(pids) != wantPIDs {
+		t.Fatalf("pids %q", pids)
+	}
+	t.Cleanup(func() {
+		for _, p := range pids {
+			pid, _ := strconv.Atoi(p)
+			if pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	if detached {
+		cli, _ := strconv.Atoi(pids[0])
+		tool, _ := strconv.Atoi(pids[1])
+		cliGroup, cliErr := syscall.Getpgid(cli)
+		toolGroup, toolErr := syscall.Getpgid(tool)
+		if cliErr != nil || toolErr != nil || cliGroup == toolGroup {
+			t.Fatalf("tool must run in its own process group: CLI %d (%v), tool %d (%v)", cliGroup, cliErr, toolGroup, toolErr)
+		}
+	}
 	call := r.invocations()[0]
 	settingsPath := call.Args[slices.Index(call.Args, "--settings")+1]
 	if info, err := os.Stat(settingsPath); err != nil || info.Mode().Perm() != 0o600 {
@@ -623,18 +666,11 @@ func TestCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T) {
 		t.Fatalf("outcome %+v", got)
 	}
 	assertSettingsRemoved(t, call)
-	data, err := os.ReadFile(r.file("pids"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pids := strings.Fields(string(data))
-	if len(pids) != 2 {
-		t.Fatalf("pids %q", pids)
-	}
 	for _, p := range pids {
 		pid, _ := strconv.Atoi(p)
 		if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
-			t.Fatalf("process %d outlived the turn: %v", pid, err)
+			state, _ := exec.Command("/bin/ps", "-p", p, "-o", "pid=,ppid=,pgid=,stat=,comm=").Output()
+			t.Fatalf("process %d outlived the turn: %v\n%s", pid, err, state)
 		}
 	}
 }

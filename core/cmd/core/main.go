@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/agent/claude"
 	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
@@ -129,11 +129,10 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	defer stopLifetime()
 	fmt.Fprintf(stderr, "core: negotiated protocol %s\n", srv.Version())
 
-	// No agent adapter ships yet, so a turn is accepted, fails, and says so.
 	runner := turn.New(turn.Config{
 		Workspace: workspace,
 		Sessions:  snapshot.Adapter{Store: store},
-		Agent:     agent.Missing{},
+		Agent:     claude.New(claude.Config{}),
 		Out:       srv,
 	})
 	// Input and visibility that arrive before the launch render is done wait in order and are replayed once the registry

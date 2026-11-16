@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","cwd":"/workspace","session_id":"0f1e2d3c-4b5a-4968-8776-655443322110","tools":["Bash","Edit","Read","Write"],"mcp_servers":[],"model":"claude-sonnet-5-5","permissionMode":"bypassPermissions","slash_commands":[],"skills":[],"plugins":[],"claude_code_version":"2.1.311"}
+{"type":"assistant","message":{"model":"claude-sonnet-5-5","role":"assistant","type":"message","content":[{"type":"text","text":"I can't help with that."}]},"parent_tool_use_id":null,"session_id":"0f1e2d3c-4b5a-4968-8776-655443322110"}
+{"type":"assistant","error":"invalid_request","message":{"content":[{"type":"text","text":"API Error: FAKE-TOKEN refusal payload"}]},"session_id":"0f1e2d3c-4b5a-4968-8776-655443322110"}
+{"type":"result","subtype":"success","is_error":true,"num_turns":1,"result":"I can't help with that.","stop_reason":"refusal","session_id":"0f1e2d3c-4b5a-4968-8776-655443322110","terminal_reason":"api_error"}

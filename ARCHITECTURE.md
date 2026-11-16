@@ -45,7 +45,7 @@ Extensions never reach the filesystem, network, or a process except through host
   Two processes rather than one Go c-archive linked into the shell, because a crash in extension hosting, agent handling, or a host function must not take the popover with it, and because keeping secrets in a process that never draws is the same boundary baby-menu drew between main and renderer.
 - **Shell survives core restarts.**
   The shell keeps the last view tree per widget for its own lifetime, so a core restart shows the last real render plus an explicit "core restarting" state, never a blank popover.
-  The supervisor's restarting and down states are the only new drawing input: the store holds a banner above the widgets, which says "Core restarting" while the supervisor waits to retry, and "Core is down" with how to recover (quit and open Daddy Menu again) at the backoff cap.
+  The supervisor's restarting and down states are the only new drawing input: the store holds a banner above the widgets, which says "Core restarting" during recovery, and "Core is down" with how to recover (quit and open Daddy Menu again) when retries end or protocol negotiation is refused.
   A reconnect is a fresh launch render with no replay protocol: the new core's `widget_list` drops widgets it no longer lists, each `widget_tree` replaces its widget's tree in place, and the banner clears once every widget in that list has delivered a launch result (`widget_tree`, `widget_stopped`, or `widget_removed`), or immediately for an empty list.
 - **Agent CLI only during a turn.**
   With a CLI adapter, the core starts the agent subprocess when a turn is accepted and reaps it before reporting the result.
@@ -146,7 +146,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
   The painter follows the system appearance, read each time the popover opens.
-  Its tests require a Metal device in a macOS GUI session ([development setup](docs/development.md)) and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, and the core's error-card tree in light and dark at 1x and 2x.
+  Its tests require a Metal device in a macOS GUI session ([development setup](docs/development.md)) and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, each core banner, and the core's error-card tree in light and dark at 1x and 2x.
   `PATH="$(toolchain/toolchain.sh bin):$PATH" DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
   How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**

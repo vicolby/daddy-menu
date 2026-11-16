@@ -8,7 +8,7 @@
 // the last widget list, the built-in column rule; a widget the list does not name follows the listed ones, ordered by id.
 // A widget the list names before its first tree arrives holds the loading tree from the kit, so the column never has a
 // blank where a widget is. set_host_state shows a host state until that widget's next tree.
-// set_core_state shows a banner above the column while the core is not connected, and every widget keeps its last tree
+// set_core_state shows a banner above the column while the core is restarting or down, and every widget keeps its last tree
 // under it. The store outlives the wire, so a restarted core's launch render replaces trees in place: its widget list
 // drops what the new core no longer has, and the banner clears once every listed widget has a launch result.
 // A store is used from one thread.
@@ -65,7 +65,7 @@ Entry :: struct {
 	launch_pending: bool,
 }
 
-// Core_State is the supervisor's state, the only drawing input the store has that the core's messages do not give it.
+// Core_State is the store's displayed state, which can lag the supervisor's connected wire until launch completes.
 Core_State :: enum {
 	Connected,
 	Restarting,

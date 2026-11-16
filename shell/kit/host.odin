@@ -50,7 +50,7 @@ host_tree :: proc(state: Host_State, title: string, allocator := context.allocat
 	return out[:]
 }
 
-// Core_Banner is what the shell says above every widget while the core is not connected. The widgets under it keep
+// Core_Banner is what the shell says above every widget during core recovery or downtime. The widgets under it keep
 // their last real trees.
 Core_Banner :: enum u8 {
 	Restarting,

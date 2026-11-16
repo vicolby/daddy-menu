@@ -28,7 +28,7 @@ Core :: struct {
 	inbox:      session.Inbox,
 	fallback:   layout.Fixed_Measurer,
 	scale:      f32,
-	// notify, when set, is called from the supervise thread after a widget message is pushed to inbox.
+	// notify, when set, is called from the supervise thread after a widget message or core state change is pushed to inbox.
 	notify:     proc(core: ^Core),
 	socket:     string,
 	dir:        string,

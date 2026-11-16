@@ -1,6 +1,6 @@
 // Package registry owns the set of running extensions.
 // It hides discovery, the builder, the host, error card generation, and root-hash deduplication
-// behind Start, Sync, Close, and generic wire messages. Startup integration and shell support
+// behind Start, Sync, Deliver, Shown, Close, and generic wire messages. Startup integration and shell support
 // are described in ARCHITECTURE.md under Data flow and Rendering.
 package registry
 
@@ -72,6 +72,10 @@ type widget struct {
 	// root is the root hash of the tree last sent, valid once sent is set.
 	root uint64
 	sent bool
+	// stopped is set while the widget's instance is cut off, until its next shown event gives it a fresh one.
+	stopped bool
+	// needShown is set until the widget's current instance has been sent the shown event.
+	needShown bool
 }
 
 // outcome is what one widget's render attempt produced.
@@ -194,26 +198,114 @@ func (r *Registry) Sync(ctx context.Context) error {
 		}
 		w := r.widgets[o.id]
 		if w == nil {
-			w = &widget{}
+			w = &widget{needShown: true}
 			r.widgets[o.id] = w
 		}
-		w.inst = o.inst
-		if o.stopped {
-			if err := r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: o.id}); err != nil {
-				return err
-			}
-			w.sent = false
-			continue
-		}
-		if w.sent && w.root == o.root {
-			continue
-		}
-		if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: o.id, Tree: o.tree}); err != nil {
+		if err := r.apply(o.id, w, o); err != nil {
 			return err
 		}
-		w.root, w.sent = o.root, true
+		if w.needShown && w.inst != nil {
+			if err := r.deliver(ctx, o.id, w, abi.Event{Kind: abi.EventShown}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// apply records o as the widget's state and sends what changed.
+func (r *Registry) apply(id string, w *widget, o outcome) error {
+	w.inst = o.inst
+	if o.stopped {
+		w.stopped, w.needShown, w.sent = true, true, false
+		return r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id})
+	}
+	w.stopped = false
+	if w.sent && w.root == o.root {
+		return nil
+	}
+	if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: id, Tree: o.tree}); err != nil {
+		return err
+	}
+	w.root, w.sent = o.root, true
+	return nil
+}
+
+// Deliver sends event to the extension's on_event, renders, and sends the new tree unless it is unchanged.
+// Input for an unknown extension, an extension that shows an error card, or a view that exports no on_event is ignored.
+// A view whose instance was cut off ignores input until its next shown event, which runs on a fresh instance.
+// A call that cuts the instance off is reported with wire.WidgetStopped.
+func (r *Registry) Deliver(ctx context.Context, extensionID string, event abi.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errors.New("registry: closed")
+	}
+	w := r.widgets[extensionID]
+	if w == nil {
+		return nil
+	}
+	return r.deliver(ctx, extensionID, w, event)
+}
+
+// Shown delivers the shown event to every widget, in built-in column order, as the popover opens.
+func (r *Registry) Shown(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errors.New("registry: closed")
+	}
+	for _, id := range slices.Sorted(mapKeys(r.widgets)) {
+		if err := r.deliver(ctx, id, r.widgets[id], abi.Event{Kind: abi.EventShown}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deliver is Deliver with r.mu held.
+func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.Event) error {
+	fresh := false
+	if w.inst == nil {
+		if !w.stopped || event.Kind != abi.EventShown {
+			return nil
+		}
+		inst, failed := r.load(ctx, id)
+		if failed != nil {
+			return r.finish(ctx, id, w, *failed)
+		}
+		w.inst, w.stopped, fresh = inst, false, true
+	}
+	var o outcome
+	_, err := w.inst.Call(ctx, exthost.OnEvent, abi.EncodeEvent(event))
+	var missing *exthost.NoExportError
+	switch {
+	case errors.As(err, &missing):
+		if !fresh {
+			return nil
+		}
+		o = r.render(ctx, id, w.inst)
+	case err != nil:
+		o = r.recover(ctx, id, w.inst, "Event failed", err)
+	default:
+		o = r.render(ctx, id, w.inst)
+	}
+	if event.Kind == abi.EventShown {
+		w.needShown = false
+	}
+	return r.finish(ctx, id, w, o)
+}
+
+// finish applies o unless ctx ended, in which case o's instance is closed and nothing is sent.
+func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) error {
+	if err := ctx.Err(); err != nil {
+		if o.inst != nil {
+			o.inst.Close(ctx)
+		}
+		w.inst = nil
+		return err
+	}
+	return r.apply(id, w, o)
 }
 
 func mapKeys[V any](m map[string]V) func(func(string) bool) {
@@ -234,16 +326,32 @@ func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
 		inst = w.inst
 	}
 	if inst == nil {
-		dir := filepath.Join(r.cfg.Workspace, id, "view")
-		mod, err := r.builder.Build(ctx, dir)
-		if err != nil {
-			return r.fail(ctx, id, "Build failed", err)
-		}
-		inst, err = r.host.Load(ctx, mod.Wasm, exthost.KindView, exthost.WithLog(r.logExtension(id)))
-		if err != nil {
-			return r.fail(ctx, id, "Could not start", err)
+		var failed *outcome
+		if inst, failed = r.load(ctx, id); failed != nil {
+			return *failed
 		}
 	}
+	return r.render(ctx, id, inst)
+}
+
+// load builds and instantiates the widget's view module. A failure is returned as its error card outcome.
+func (r *Registry) load(ctx context.Context, id string) (*exthost.Instance, *outcome) {
+	dir := filepath.Join(r.cfg.Workspace, id, "view")
+	mod, err := r.builder.Build(ctx, dir)
+	if err != nil {
+		o := r.fail(ctx, id, "Build failed", err)
+		return nil, &o
+	}
+	inst, err := r.host.Load(ctx, mod.Wasm, exthost.KindView, exthost.WithLog(r.logExtension(id)))
+	if err != nil {
+		o := r.fail(ctx, id, "Could not start", err)
+		return nil, &o
+	}
+	return inst, nil
+}
+
+// render calls the instance's render.
+func (r *Registry) render(ctx context.Context, id string, inst *exthost.Instance) outcome {
 	res, err := inst.Call(ctx, exthost.Render, nil)
 	if err == nil {
 		var tree abi.Tree
@@ -252,6 +360,11 @@ func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
 		}
 		err = fmt.Errorf("render returned an invalid view tree: %w", err)
 	}
+	return r.recover(ctx, id, inst, "Render failed", err)
+}
+
+// recover closes inst after a failed call. A cut-off is reported as stopped, and every other failure as an error card.
+func (r *Registry) recover(ctx context.Context, id string, inst *exthost.Instance, what string, err error) outcome {
 	inst.Close(ctx)
 	var cut *exthost.CutOff
 	if errors.As(err, &cut) && ctx.Err() == nil {
@@ -260,7 +373,7 @@ func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
 		}
 		return outcome{stopped: true}
 	}
-	return r.fail(ctx, id, "Render failed", err)
+	return r.fail(ctx, id, what, err)
 }
 
 // fail is the outcome of a widget that cannot be served: the error card carrying the sanitized reason.

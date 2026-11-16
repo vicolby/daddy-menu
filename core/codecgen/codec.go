@@ -140,6 +140,12 @@ func (r *cursor) fields(fields []Field, v reflect.Value) error {
 				return err
 			}
 			dst.SetUint(uint64(r.order.Uint16(b)))
+		case U32:
+			b, err := r.take(4)
+			if err != nil {
+				return err
+			}
+			dst.SetUint(uint64(r.order.Uint32(b)))
 		case Bool:
 			b, err := r.take(1)
 			if err != nil {
@@ -212,6 +218,8 @@ func appendFields(order binary.ByteOrder, dst []byte, fields []Field, v reflect.
 			dst = append(dst, byte(fv.Uint()))
 		case U16:
 			dst = appendUint16(order, dst, uint16(fv.Uint()))
+		case U32:
+			dst = appendUint32(order, dst, uint32(fv.Uint()))
 		case Bool:
 			b := byte(0)
 			if fv.Bool() {

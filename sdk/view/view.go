@@ -209,3 +209,15 @@ func appendPropHeader(props []byte, id abi.PropID, typ abi.PropType) []byte {
 	props = binary.LittleEndian.AppendUint16(props, uint16(id))
 	return append(props, byte(typ))
 }
+
+// Event is what on_event receives: its kind, and for a press the pressed node's handler and payload.
+type Event = abi.Event
+
+// DecodeEvent decodes the input of an on_event call. It reports false for input it does not understand.
+func DecodeEvent(input []byte) (Event, bool) { return abi.DecodeEvent(input) }
+
+// The event kinds an on_event handler switches on.
+const (
+	EventShown = abi.EventShown
+	EventPress = abi.EventPress
+)

@@ -23,6 +23,7 @@ type Scalar int
 const (
 	U8 Scalar = iota
 	U16
+	U32
 	// Bool is one byte, 0 or 1. Any other byte is a protocol error.
 	Bool
 	// String is a u32 byte count and then that many bytes of valid UTF-8. Anything else is a protocol error.
@@ -64,7 +65,7 @@ func (r Record) minBytes() int {
 			n++
 		case U16:
 			n += 2
-		case String, Bytes:
+		case U32, String, Bytes:
 			n += 4
 		}
 	}
@@ -90,7 +91,7 @@ type Schema struct {
 	Messages      []Message
 }
 
-// Describe reads exported uint8, uint16, bool, and string fields in source order.
+// Describe reads exported uint8, uint16, uint32, bool, and string fields in source order.
 // A []byte is Bytes. A slice of structs of those types is a List.
 func Describe(values ...interface{ Kind() uint16 }) []Message {
 	out := make([]Message, 0, len(values))
@@ -129,6 +130,8 @@ func scalarOf(t reflect.Type) Scalar {
 		return U8
 	case reflect.Uint16:
 		return U16
+	case reflect.Uint32:
+		return U32
 	case reflect.Bool:
 		return Bool
 	case reflect.String:
@@ -142,6 +145,8 @@ func (s Scalar) odin() string {
 	switch s {
 	case U8:
 		return "u8"
+	case U32:
+		return "u32"
 	case Bool:
 		return "bool"
 	case String:
@@ -158,6 +163,8 @@ func (s Scalar) kind() string {
 		return "u8"
 	case U16:
 		return "u16"
+	case U32:
+		return "u32"
 	case Bool:
 		return "bool"
 	case String:

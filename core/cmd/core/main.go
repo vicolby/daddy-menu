@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
@@ -20,6 +21,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/turn"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/core/wireserver"
+	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
 const shellDeadline = 15 * time.Second
@@ -134,6 +136,9 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		Agent:     agent.Missing{},
 		Out:       srv,
 	})
+	// live is the registry once its launch render is done. Input and visibility before that are ignored: nothing is
+	// drawn yet to press, and the launch render delivers shown itself.
+	var live atomic.Pointer[registry.Registry]
 	messagesDone := make(chan struct{})
 	go func() {
 		defer close(messagesDone)
@@ -145,6 +150,14 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 			switch m := msg.(type) {
 			case wire.Visibility:
 				fmt.Fprintf(stderr, "core: popover visible=%t\n", m.Visible)
+				if reg := live.Load(); reg != nil && m.Visible {
+					logDeliver(stderr, reg.Shown(ctx))
+				}
+			case wire.Input:
+				if reg := live.Load(); reg != nil {
+					event := abi.Event{Kind: abi.EventPress, Handler: m.Handler, Payload: m.Payload}
+					logDeliver(stderr, reg.Deliver(ctx, m.ExtensionID, event))
+				}
 			default:
 				fmt.Fprintf(stderr, "core: ignoring unexpected %T\n", msg)
 			}
@@ -180,6 +193,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		}
 	}
 	if reg != nil {
+		live.Store(reg)
 		armDevTrigger(reg)
 	}
 	<-messagesDone
@@ -188,4 +202,11 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	fmt.Fprintln(stderr, "core: shell gone, exiting")
 	return nil
+}
+
+// logDeliver logs a failed delivery. The registry reports a failure only when the wire or the core is going away.
+func logDeliver(stderr io.Writer, err error) {
+	if err != nil {
+		fmt.Fprintf(stderr, "core: deliver: %v\n", err)
+	}
 }

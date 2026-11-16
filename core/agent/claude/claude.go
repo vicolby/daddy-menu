@@ -92,10 +92,14 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	if err != nil {
 		return failed(KindExit, "could not open the extension workspace.")
 	}
+	settings, err := turnSettings(a.configDir(), workspace)
+	if err != nil {
+		return failed(KindExit, "could not read the extension workspace's local Claude Code settings.")
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, bin, args(a.configDir(), workspace, req.SessionID)...)
+	cmd := exec.CommandContext(runCtx, bin, args(settings, req.SessionID)...)
 	cmd.Dir = workspace
 	cmd.Env = append(os.Environ(), "PATH="+path)
 	cmd.Env = append(cmd.Env, a.cfg.Env...)
@@ -172,13 +176,13 @@ func (a *Adapter) configDir() string {
 //	--strict-mcp-config          with no --mcp-config, no MCP servers at all
 //	--disable-slash-commands     no skills and no slash commands
 //	--permission-mode            no permission prompts; the change session is the safety boundary
-func args(configDir, workspace, sessionID string) []string {
+func args(settings, sessionID string) []string {
 	a := []string{
 		"-p",
 		"--output-format", "stream-json",
 		"--verbose",
-		"--setting-sources", "project,local",
-		"--settings", excludeUserInstructions(configDir, workspace),
+		"--setting-sources", "project",
+		"--settings", settings,
 		"--strict-mcp-config",
 		"--disable-slash-commands",
 		"--permission-mode", "bypassPermissions",
@@ -189,8 +193,26 @@ func args(configDir, workspace, sessionID string) []string {
 	return a
 }
 
-func excludeUserInstructions(configDir, workspace string) string {
-	excludes := []string{}
+func turnSettings(configDir, workspace string) (string, error) {
+	settings := map[string]json.RawMessage{}
+	data, err := os.ReadFile(filepath.Join(workspace, ".claude", "settings.local.json"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, &settings); err != nil {
+			return "", err
+		}
+		if settings == nil {
+			return "", errors.New("settings must be an object")
+		}
+	}
+	var excludes []string
+	if raw, ok := settings["claudeMdExcludes"]; ok {
+		if err := json.Unmarshal(raw, &excludes); err != nil {
+			return "", err
+		}
+	}
 	if configDir != "" {
 		excludes = append(excludes, filepath.Join(configDir, "**"))
 	}
@@ -199,14 +221,20 @@ func excludeUserInstructions(configDir, workspace string) string {
 			filepath.Join(dir, "CLAUDE.md"),
 			filepath.Join(dir, "CLAUDE.local.md"),
 			filepath.Join(dir, "AGENTS.md"),
-			filepath.Join(dir, ".claude", "**"),
+			filepath.Join(dir, ".claude", "CLAUDE.md"),
+			filepath.Join(dir, ".claude", "AGENTS.md"),
+			filepath.Join(dir, ".claude", "rules", "**"),
 		)
 		if dir == filepath.Dir(dir) {
 			break
 		}
 	}
-	data, _ := json.Marshal(map[string]any{"claudeMdExcludes": excludes})
-	return string(data)
+	if excludes == nil {
+		excludes = []string{}
+	}
+	settings["claudeMdExcludes"], _ = json.Marshal(excludes)
+	data, err = json.Marshal(settings)
+	return string(data), err
 }
 
 // failed ends the turn. It carries no session id, so a session that never held a conversation is not resumed next turn.

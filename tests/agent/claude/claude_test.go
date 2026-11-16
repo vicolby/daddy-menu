@@ -150,8 +150,12 @@ func TestATurnProducesUpdatesAndACompletedEnd(t *testing.T) {
 	}
 }
 
-func assertInstructionExclusions(t *testing.T, inv invocation, configDir string) {
+func assertInstructionExclusions(t *testing.T, inv invocation, configDir string, additional ...string) {
 	t.Helper()
+	sources := slices.Index(inv.Args, "--setting-sources")
+	if sources < 0 || sources+1 >= len(inv.Args) || inv.Args[sources+1] != "project" {
+		t.Fatalf("automatic settings must be workspace project settings only: %q", inv.Args)
+	}
 	var settings struct {
 		Excludes []string `json:"claudeMdExcludes"`
 	}
@@ -162,9 +166,9 @@ func assertInstructionExclusions(t *testing.T, inv invocation, configDir string)
 	if err := json.Unmarshal([]byte(inv.Args[i+1]), &settings); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(configDir, "**")}
+	want := append([]string{filepath.Join(configDir, "**")}, additional...)
 	for dir := filepath.Dir(inv.Cwd); dir != inv.Cwd; dir = filepath.Dir(dir) {
-		for _, name := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/**"} {
+		for _, name := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/AGENTS.md", ".claude/rules/**"} {
 			want = append(want, filepath.Join(dir, name))
 		}
 		if dir == filepath.Dir(dir) {
@@ -175,6 +179,139 @@ func assertInstructionExclusions(t *testing.T, inv invocation, configDir string)
 	slices.Sort(settings.Excludes)
 	if !reflect.DeepEqual(settings.Excludes, want) {
 		t.Fatalf("instruction exclusions %q, want %q", settings.Excludes, want)
+	}
+}
+
+func TestLocalSettingsStayInsideTheWorkspace(t *testing.T) {
+	for _, layout := range []string{"repository", "worktree"} {
+		t.Run(layout, func(t *testing.T) {
+			r := newRig(t)
+			repo := r.file("repository")
+			if err := os.MkdirAll(repo, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			git := func(dir string, args ...string) {
+				t.Helper()
+				cmd := exec.Command("git", append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@example.com"}, args...)...)
+				cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			git(repo, "init", "-q", "-b", "main")
+			git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+			checkout := repo
+			if layout == "worktree" {
+				checkout = r.file("linked")
+				git(repo, "worktree", "add", "-q", "-b", "linked", checkout)
+			}
+			r.workspace = filepath.Join(checkout, ".daddy-menu", "extensions")
+			for _, dir := range []string{filepath.Join(repo, ".claude"), filepath.Join(checkout, ".claude")} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(`{"apiKeyHelper":"OUTSIDE-SECRET","env":{"OUTSIDE_SETTING":"1"}}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.MkdirAll(filepath.Join(r.workspace, ".claude"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			end, kind, _ := r.run(context.Background(), "success", "")
+			if end.Reason != agent.StopCompleted || kind != "" {
+				t.Fatalf("end %+v kind %q", end, kind)
+			}
+			first := r.invocations()[0]
+			assertInstructionExclusions(t, first, r.file("userconfig"))
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(first.Args[slices.Index(first.Args, "--settings")+1]), &settings); err != nil {
+				t.Fatal(err)
+			}
+			if len(settings) != 1 {
+				t.Fatalf("settings without a workspace local file must contain only instruction exclusions: %v", settings)
+			}
+			local := `{"model":"workspace-model","env":{"WORKSPACE_SETTING":"yes"},"permissions":{"deny":["Read(./.env)"]},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"workspace-hook"}]}]},"claudeMdExcludes":["**/ignored/CLAUDE.md"]}`
+			if err := os.WriteFile(filepath.Join(r.workspace, ".claude", "settings.local.json"), []byte(local), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, session := range []string{"", sessionID, "gone-session"} {
+				end, kind, _ := r.run(context.Background(), "success", session)
+				if end.Reason != agent.StopCompleted || kind != "" {
+					t.Fatalf("end %+v kind %q", end, kind)
+				}
+			}
+			calls := r.invocations()[1:]
+			if len(calls) != 4 {
+				t.Fatalf("invocations %+v, want fresh, resume, failed resume, recovery", calls)
+			}
+			for _, call := range calls {
+				assertInstructionExclusions(t, call, r.file("userconfig"), "**/ignored/CLAUDE.md")
+				var got, want map[string]any
+				if err := json.Unmarshal([]byte(call.Args[slices.Index(call.Args, "--settings")+1]), &got); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal([]byte(local), &want); err != nil {
+					t.Fatal(err)
+				}
+				delete(got, "claudeMdExcludes")
+				delete(want, "claudeMdExcludes")
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("local settings %v, want workspace settings %v", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestInvalidLocalSettingsDoNotStartTheCLI(t *testing.T) {
+	for _, contents := range []string{"", "null", "[]", "{FAKE-SECRET", `{"claudeMdExcludes":"FAKE-SECRET"}`} {
+		t.Run(contents, func(t *testing.T) {
+			r := newRig(t)
+			dir := filepath.Join(r.workspace, ".claude")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(contents), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			end, kind, updates := r.run(context.Background(), "success", "gone-session")
+			if end.Reason != agent.StopFailed || kind != claude.KindExit || end.SessionID != "" || len(updates) != 0 || !strings.Contains(end.Error, "settings") || strings.Contains(end.Error, "FAKE-SECRET") || strings.Contains(end.Error, r.workspace) {
+				t.Fatalf("end %+v kind %q updates %+v", end, kind, updates)
+			}
+			if _, err := os.Stat(r.file("log")); !os.IsNotExist(err) {
+				t.Fatalf("the CLI must not start for invalid settings: %v", err)
+			}
+		})
+	}
+}
+
+func TestInstructionsRemainEnabledInsideAClaudeWorktree(t *testing.T) {
+	r := newRig(t)
+	r.workspace = r.file("repository/.claude/worktrees/feature/.daddy-menu/extensions")
+	if err := os.MkdirAll(r.workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	end, kind, _ := r.run(context.Background(), "success", "")
+	if end.Reason != agent.StopCompleted || kind != "" {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	for _, call := range r.invocations() {
+		assertInstructionExclusions(t, call, r.file("userconfig"))
+		var settings struct {
+			Excludes []string `json:"claudeMdExcludes"`
+		}
+		if err := json.Unmarshal([]byte(call.Args[slices.Index(call.Args, "--settings")+1]), &settings); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/AGENTS.md", ".claude/CLAUDE.md", ".claude/rules/nested/style.md"} {
+			file := filepath.Join(r.workspace, name)
+			for _, excluded := range settings.Excludes {
+				prefix, recursive := strings.CutSuffix(excluded, "/**")
+				if excluded == file || (recursive && strings.HasPrefix(file, prefix+"/")) {
+					t.Fatalf("workspace instruction %q excluded by %q", file, excluded)
+				}
+			}
+		}
 	}
 }
 

@@ -33,7 +33,7 @@ func main() {
 	cwd, _ := os.Getwd()
 	record(map[string]any{"args": args, "cwd": cwd, "path": os.Getenv("PATH"), "prompt": string(prompt)})
 	for _, want := range [][]string{
-		{"-p"}, {"--output-format", "stream-json"}, {"--verbose"}, {"--setting-sources", "project,local"}, {"--settings"},
+		{"-p"}, {"--output-format", "stream-json"}, {"--verbose"}, {"--setting-sources", "project"}, {"--settings"},
 		{"--strict-mcp-config"}, {"--disable-slash-commands"}, {"--permission-mode", "bypassPermissions"},
 	} {
 		if !contains(args, want) {

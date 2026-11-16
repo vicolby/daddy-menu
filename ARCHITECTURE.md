@@ -69,7 +69,7 @@ Seeding failures are logged with the affected path and do not stop launch.
 
 The module table below describes the target contract. The current [extension host](core/exthost/host.go)
 supports only view modules, with `dm_view.log` and `dm_view.clock`; `invoke`, server and layout kinds,
-and lifecycle event delivery remain planned. Startup integration is described under [Launch](#data-flow).
+and the `shown` and press events, delivered through `on_event`, are the only lifecycle events so far. Startup integration is described under [Launch](#data-flow).
 
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The [`draw` renderer seam](shell/draw/draw.odin) passes damaged regions and ordered operations to a painter; its recording painter is the test adapter, and the [Metal painter's package comment](shell/metal/painter.odin) documents its supported operations and canvas rendering.
   The shell feeds it from the core's `widget_list`, `widget_tree`, `widget_stopped`, and `widget_removed` messages, handed from the supervisor's thread to the main thread through a [`session` inbox](shell/session/session.odin); the widget list orders the built-in column.
   The same pipeline runs in the [development test driver](shell/testdriver/testdriver.odin), whose package comment documents the control channel.
-  Accepted input is recorded locally there; input over the wire, including core and Wasm integration, remains pending.
+  A click is hit-tested against the retained tree by the [`input` package](shell/input/input.odin); a hit on a kit button with a handler id becomes a generic `input(extension id, handler id, payload)` message, sent only while the popover is open. The core's registry `Deliver` calls the view's `on_event`, then `render`, and sends the new tree unless its root hash is unchanged; input for an unknown, error-card, cut-off, or `on_event`-less widget is ignored, and a cut-off view takes input again only at its next `shown`, which loads a fresh instance. The event encoding is in [`sdk/abi/event.go`](sdk/abi/event.go). Kit pressed and hover states are not drawn yet.
   The current background-only popover requests frames through the [`platform` interface](shell/platform/platform.odin), using AppKit invalidation without a timer or continuous display link.
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
@@ -169,7 +169,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   After the wire handshake at every core start, including a restart, the [extension registry](core/registry/registry.go) discovers workspace extensions with a `view/` directory, excluding the host-owned SDK and hidden entries. It builds and instantiates each view module and calls its `render` once without waiting for a shell request.
   The registry sends the widget list in extension id order before sending any trees; trees follow as they become ready, independently of list order. The generic messages are defined in the [wire schema](core/wire/schema.go); root-hash deduplication follows [Rendering](#rendering).
   Build, instantiate, invalid-tree, and render failures are presented as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
-  Root layout rendering and `shown` delivery remain planned; shell integration status is described under [Rendering](#rendering). In the target flow, the core also renders the root layout with the popover still closed, then delivers `shown` to each widget; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
+  Root layout rendering remains planned; shell integration status is described under [Rendering](#rendering). The core delivers `shown` through `on_event` to each widget after its first render at launch, again on every popover open, and after a newly added widget's first render. In the target flow, the core also renders the root layout with the popover still closed; a view that wants data calls `invoke` from it, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
   The shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.

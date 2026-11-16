@@ -516,8 +516,14 @@ type driver struct {
 
 func startDriver(t *testing.T, env ...string) (*exec.Cmd, *logs, *driver) {
 	t.Helper()
+	return startDriverIn(t, shortTemp(t), env...)
+}
+
+// startDriverIn is startDriver with the given HOME, so a test can seed the workspace first.
+func startDriverIn(t *testing.T, home string, env ...string) (*exec.Cmd, *logs, *driver) {
+	t.Helper()
 	cmd := exec.Command(filepath.Join(binaries(t), "shell"), "--test-driver")
-	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
+	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+home)
 	cmd.Env = append(cmd.Env, env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

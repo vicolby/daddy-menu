@@ -7,6 +7,7 @@
 //
 //	DM_NATIVE_UI_TEST=1 go test ./e2e -run TestNativeTrayClickClosesPopover
 //	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveHostStates -v
+//	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveClickPressesAKitButton -v
 //
 // Run them from the tests module with the pinned toolchain first on PATH.
 //

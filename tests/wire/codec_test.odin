@@ -437,7 +437,7 @@ golden_widget_stopped :: proc(t: ^testing.T) {
 
 @(test)
 golden_input :: proc(t: ^testing.T) {
-	spec := []byte{15, 0, 0, 0, 13, 0, 1, 0, 0, 0, 'a', 4, 3, 2, 1, 2, 0, 0, 0, 9, 8}
+	spec := []byte{17, 0, 0, 0, 13, 0, 1, 0, 0, 0, 'a', 4, 3, 2, 1, 2, 0, 0, 0, 9, 8}
 	got, werr := write_bytes(wire.Input{extension_id = "a", handler = 0x01020304, payload = []byte{9, 8}})
 	defer delete(got)
 	testing.expect(t, werr.kind == .None)

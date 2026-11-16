@@ -155,6 +155,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 				}
 			case wire.Input:
 				if reg := live.Load(); reg != nil {
+					fmt.Fprintf(stderr, "core: input %s handler=%d\n", m.ExtensionID, m.Handler)
 					event := abi.Event{Kind: abi.EventPress, Handler: m.Handler, Payload: m.Payload}
 					logDeliver(stderr, reg.Deliver(ctx, m.ExtensionID, event))
 				}

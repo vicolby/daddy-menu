@@ -7,6 +7,7 @@ import ApplicationServices
 //	swift live-popover.swift <shell pid> open            click the tray button if the popover is closed
 //	swift live-popover.swift <shell pid> close           click the tray button if the popover is open
 //	swift live-popover.swift <shell pid> capture <png>   save the popover window, which must be open
+//	swift live-popover.swift <shell pid> click <x> <y>   left-click at a point in points from the popover's top-left corner
 
 func fail(_ message: String) -> Never {
     fputs("\(message)\n", stderr)
@@ -24,6 +25,15 @@ func popoverWindowID() -> CGWindowID? {
     }
     let window = windows.first { $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == 101 }
     return (window?[kCGWindowNumber as String] as? Int).map { CGWindowID($0) }
+}
+
+func popoverBounds() -> CGRect? {
+    guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+          let window = windows.first(where: { $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == 101 }),
+          let bounds = window[kCGWindowBounds as String] as? NSDictionary else {
+        return nil
+    }
+    return CGRect(dictionaryRepresentation: bounds)
 }
 
 func waitForVisibility(_ visible: Bool) {
@@ -114,6 +124,17 @@ case "capture":
     try shot.run()
     shot.waitUntilExit()
     guard shot.terminationStatus == 0 else { fail("screencapture failed") }
+case "click":
+    guard CommandLine.arguments.count == 5, let x = Double(CommandLine.arguments[3]), let y = Double(CommandLine.arguments[4]) else {
+        fail("click needs x and y")
+    }
+    guard CGPreflightPostEventAccess(), let bounds = popoverBounds() else { fail("the popover is not open or event posting is not allowed") }
+    let point = CGPoint(x: bounds.origin.x + x, y: bounds.origin.y + y)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.2)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.05)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
 default:
     fail("unknown command \(command)")
 }

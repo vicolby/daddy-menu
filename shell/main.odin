@@ -7,6 +7,7 @@ import "core:path/filepath"
 import "core:thread"
 import CA "vendor:darwin/QuartzCore"
 import "atlas"
+import "input"
 import "layout"
 import "metal"
 import "platform"
@@ -142,6 +143,12 @@ main :: proc() {
 		},
 		display_tick = proc(data: rawptr) {
 			metal.on_display_link(&(^Core)(data).painter)
+		},
+		mouse_pressed = proc(data: rawptr, x, y: f32) {
+			core := (^Core)(data)
+			if msg, ok := input.click(&core.store, x, y); ok {
+				popover.input(&core.popover, msg)
+			}
 		},
 	})
 }

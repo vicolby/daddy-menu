@@ -10,13 +10,13 @@
 // Commands arrive one per line on stdin and each is answered on stdout.
 // A command is answered "ok", except put-tree returns "ok stored" or "ok unchanged", and core-state returns "ok <state>".
 // Failures return "error: <why>". A query is answered "ok <n>" followed by n lines.
-// Pending frames are recorded before the reply is printed. Input is recorded locally, not sent to the core.
+// Pending frames are recorded before the reply is printed. A click is sent to the core as the app sends it, and also recorded locally.
 //
 //	open-popover, close-popover   open or close the popover, as a tray click would
 //	put-tree <widget> <hex>       hand the retained store a widget's view tree, in place of the wire
 //	host-state <widget> <state>   show loading or stopped in the widget's place until its next tree
 //	remove <widget>               drop a widget, as the core's widget-removed message does
-//	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center
+//	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center, and send it to the core
 //	type <text>                   record non-empty text while the popover is visible
 //	core-state                    the store's displayed state: connected, restarting, or down
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, pending, painted, and host state
@@ -34,6 +34,7 @@ import "core:strconv"
 import "core:strings"
 import "../atlas"
 import "../draw"
+import "../input"
 import "../layout"
 import "../popover"
 import "../kit"
@@ -293,6 +294,10 @@ click :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply
 	handler, takes_input := node.handler.?
 	if !takes_input {
 		return {err = fmt.aprintf("node %d of widget %q does not take input", key, widget, allocator = allocator)}
+	}
+	msg, sends := input.click(&d.store, node.rect.x + node.rect.w / 2, node.rect.y + node.rect.h / 2)
+	if sends {
+		popover.input(d.popover, msg)
 	}
 	payload := hex.encode(node.payload, context.temp_allocator)
 	append(&d.events, fmt.aprintf("click widget=%s key=%d handler=%d payload=%s", widget, key, handler, string(payload)))

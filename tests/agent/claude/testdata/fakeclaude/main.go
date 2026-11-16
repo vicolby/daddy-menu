@@ -31,7 +31,6 @@ func main() {
 	}
 	args := os.Args[1:]
 	cwd, _ := os.Getwd()
-	record(map[string]any{"args": args, "cwd": cwd, "path": os.Getenv("PATH"), "prompt": string(prompt)})
 	for _, want := range [][]string{
 		{"-p"}, {"--output-format", "stream-json"}, {"--verbose"}, {"--setting-sources", "project"}, {"--settings"},
 		{"--strict-mcp-config"}, {"--disable-slash-commands"}, {"--permission-mode", "bypassPermissions"},
@@ -40,6 +39,18 @@ func main() {
 			fatal(fmt.Errorf("missing argument %v", want))
 		}
 	}
+	i := slices.Index(args, "--settings")
+	if i+1 >= len(args) {
+		fatal(fmt.Errorf("missing settings path"))
+	}
+	settings, err := os.ReadFile(args[i+1])
+	must(err)
+	info, err := os.Stat(args[i+1])
+	must(err)
+	record(map[string]any{
+		"args": args, "cwd": cwd, "path": os.Getenv("PATH"), "prompt": string(prompt),
+		"settings": json.RawMessage(settings), "settings_mode": info.Mode().Perm(),
+	})
 
 	name := strings.TrimSpace(strings.TrimPrefix(strings.SplitN(string(prompt), "\n", 2)[0], "fixture "))
 	if i := slices.Index(args, "--resume"); i >= 0 && name != "resume_missing" && !known(args[i+1]) {
@@ -107,7 +118,7 @@ func learn(initLine string) {
 func record(entry map[string]any) {
 	data, err := json.Marshal(entry)
 	must(err)
-	f, err := os.OpenFile(os.Getenv("FAKE_CLAUDE_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(os.Getenv("FAKE_CLAUDE_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	must(err)
 	defer f.Close()
 	fmt.Fprintf(f, "%s\n", data)

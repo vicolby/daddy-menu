@@ -96,10 +96,24 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	if err != nil {
 		return failed(KindExit, "could not read the extension workspace's local Claude Code settings.")
 	}
+	tmpDir, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return failed(KindExit, "could not prepare private Claude Code settings.")
+	}
+	settingsFile, err := os.CreateTemp(tmpDir, "daddy-menu-claude-*.json")
+	if err != nil {
+		return failed(KindExit, "could not prepare private Claude Code settings.")
+	}
+	defer os.Remove(settingsFile.Name())
+	_, writeErr := settingsFile.WriteString(settings)
+	closeErr := settingsFile.Close()
+	if writeErr != nil || closeErr != nil {
+		return failed(KindExit, "could not prepare private Claude Code settings.")
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, bin, args(settings, req.SessionID)...)
+	cmd := exec.CommandContext(runCtx, bin, args(settingsFile.Name(), req.SessionID)...)
 	cmd.Dir = workspace
 	cmd.Env = append(os.Environ(), "PATH="+path)
 	cmd.Env = append(cmd.Env, a.cfg.Env...)
@@ -176,13 +190,13 @@ func (a *Adapter) configDir() string {
 //	--strict-mcp-config          with no --mcp-config, no MCP servers at all
 //	--disable-slash-commands     no skills and no slash commands
 //	--permission-mode            no permission prompts; the change session is the safety boundary
-func args(settings, sessionID string) []string {
+func args(settingsPath, sessionID string) []string {
 	a := []string{
 		"-p",
 		"--output-format", "stream-json",
 		"--verbose",
 		"--setting-sources", "project",
-		"--settings", settings,
+		"--settings", settingsPath,
 		"--strict-mcp-config",
 		"--disable-slash-commands",
 		"--permission-mode", "bypassPermissions",

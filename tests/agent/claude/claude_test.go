@@ -56,10 +56,12 @@ type rig struct {
 
 // invocation is what the fake recorded about one process.
 type invocation struct {
-	Args   []string `json:"args"`
-	Cwd    string   `json:"cwd"`
-	Path   string   `json:"path"`
-	Prompt string   `json:"prompt"`
+	Args         []string        `json:"args"`
+	Cwd          string          `json:"cwd"`
+	Path         string          `json:"path"`
+	Prompt       string          `json:"prompt"`
+	Settings     json.RawMessage `json:"settings"`
+	SettingsMode uint32          `json:"settings_mode"`
 }
 
 func newRig(t *testing.T) *rig {
@@ -152,6 +154,7 @@ func TestATurnProducesUpdatesAndACompletedEnd(t *testing.T) {
 
 func assertInstructionExclusions(t *testing.T, inv invocation, configDir string, additional ...string) {
 	t.Helper()
+	assertSettingsRemoved(t, inv)
 	sources := slices.Index(inv.Args, "--setting-sources")
 	if sources < 0 || sources+1 >= len(inv.Args) || inv.Args[sources+1] != "project" {
 		t.Fatalf("automatic settings must be workspace project settings only: %q", inv.Args)
@@ -159,11 +162,7 @@ func assertInstructionExclusions(t *testing.T, inv invocation, configDir string,
 	var settings struct {
 		Excludes []string `json:"claudeMdExcludes"`
 	}
-	i := slices.Index(inv.Args, "--settings")
-	if i < 0 || i+1 >= len(inv.Args) {
-		t.Fatalf("missing settings: %+v", inv.Args)
-	}
-	if err := json.Unmarshal([]byte(inv.Args[i+1]), &settings); err != nil {
+	if err := json.Unmarshal(inv.Settings, &settings); err != nil {
 		t.Fatal(err)
 	}
 	want := append([]string{filepath.Join(configDir, "**")}, additional...)
@@ -179,6 +178,20 @@ func assertInstructionExclusions(t *testing.T, inv invocation, configDir string,
 	slices.Sort(settings.Excludes)
 	if !reflect.DeepEqual(settings.Excludes, want) {
 		t.Fatalf("instruction exclusions %q, want %q", settings.Excludes, want)
+	}
+}
+
+func assertSettingsRemoved(t *testing.T, inv invocation) {
+	t.Helper()
+	i := slices.Index(inv.Args, "--settings")
+	if i < 0 || i+1 >= len(inv.Args) || !filepath.IsAbs(inv.Args[i+1]) {
+		t.Fatalf("settings must be passed as an absolute file path: %q", inv.Args)
+	}
+	if inv.SettingsMode != 0o600 {
+		t.Fatalf("settings file mode %o, want 600", inv.SettingsMode)
+	}
+	if _, err := os.Stat(inv.Args[i+1]); !os.IsNotExist(err) {
+		t.Fatalf("settings file outlived the attempt: %v", err)
 	}
 }
 
@@ -224,13 +237,13 @@ func TestLocalSettingsStayInsideTheWorkspace(t *testing.T) {
 			first := r.invocations()[0]
 			assertInstructionExclusions(t, first, r.file("userconfig"))
 			var settings map[string]any
-			if err := json.Unmarshal([]byte(first.Args[slices.Index(first.Args, "--settings")+1]), &settings); err != nil {
+			if err := json.Unmarshal(first.Settings, &settings); err != nil {
 				t.Fatal(err)
 			}
 			if len(settings) != 1 {
 				t.Fatalf("settings without a workspace local file must contain only instruction exclusions: %v", settings)
 			}
-			local := `{"model":"workspace-model","env":{"WORKSPACE_SETTING":"yes"},"permissions":{"deny":["Read(./.env)"]},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"workspace-hook"}]}]},"claudeMdExcludes":["**/ignored/CLAUDE.md"]}`
+			local := `{"model":"workspace-model","env":{"WORKSPACE_SETTING":"yes","ANTHROPIC_API_KEY":"WORKSPACE-FAKE-SECRET"},"permissions":{"deny":["Read(./.env)"]},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"workspace-hook"}]}]},"claudeMdExcludes":["**/ignored/CLAUDE.md"]}`
 			if err := os.WriteFile(filepath.Join(r.workspace, ".claude", "settings.local.json"), []byte(local), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -246,8 +259,13 @@ func TestLocalSettingsStayInsideTheWorkspace(t *testing.T) {
 			}
 			for _, call := range calls {
 				assertInstructionExclusions(t, call, r.file("userconfig"), "**/ignored/CLAUDE.md")
+				for _, arg := range call.Args {
+					if strings.Contains(arg, "WORKSPACE-FAKE-SECRET") {
+						t.Fatalf("credential exposed in argv: %q", call.Args)
+					}
+				}
 				var got, want map[string]any
-				if err := json.Unmarshal([]byte(call.Args[slices.Index(call.Args, "--settings")+1]), &got); err != nil {
+				if err := json.Unmarshal(call.Settings, &got); err != nil {
 					t.Fatal(err)
 				}
 				if err := json.Unmarshal([]byte(local), &want); err != nil {
@@ -285,6 +303,60 @@ func TestInvalidLocalSettingsDoNotStartTheCLI(t *testing.T) {
 	}
 }
 
+func TestSettingsCleanupWhenTheCLICannotStart(t *testing.T) {
+	r := newRig(t)
+	tmp := r.file("temporary")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	invalid := r.file("invalid-cli")
+	if err := os.WriteFile(invalid, []byte("invalid executable\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.adapter = claude.New(claude.Config{Command: invalid, Shell: loginShell(t, "/usr/bin", ""), Env: r.env()})
+	t.Setenv("TMPDIR", tmp)
+	end, kind, _ := r.run(context.Background(), "success", "")
+	if end.Reason != agent.StopFailed || kind != claude.KindExit {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	entries, err := os.ReadDir(tmp)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("temporary settings left after startup failure: %v (%v)", entries, err)
+	}
+}
+
+func TestRelativeTemporaryDirectoryIsResolvedBeforeChangingWorkspace(t *testing.T) {
+	r := newRig(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.Rel(cwd, r.scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", dir)
+	end, kind, _ := r.run(context.Background(), "success", "")
+	if end.Reason != agent.StopCompleted || kind != "" {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	for _, call := range r.invocations() {
+		assertInstructionExclusions(t, call, r.file("userconfig"))
+	}
+}
+
+func TestAnUnavailableTemporaryDirectoryDoesNotStartTheCLI(t *testing.T) {
+	r := newRig(t)
+	t.Setenv("TMPDIR", r.file("missing-temporary-directory"))
+	end, kind, updates := r.run(context.Background(), "success", "gone-session")
+	if end.Reason != agent.StopFailed || kind != claude.KindExit || end.SessionID != "" || len(updates) != 0 || !strings.Contains(end.Error, "settings") || strings.Contains(end.Error, r.scratch) {
+		t.Fatalf("end %+v kind %q updates %+v", end, kind, updates)
+	}
+	if _, err := os.Stat(r.file("log")); !os.IsNotExist(err) {
+		t.Fatalf("the CLI must not start without private settings: %v", err)
+	}
+}
+
 func TestInstructionsRemainEnabledInsideAClaudeWorktree(t *testing.T) {
 	r := newRig(t)
 	r.workspace = r.file("repository/.claude/worktrees/feature/.daddy-menu/extensions")
@@ -300,7 +372,7 @@ func TestInstructionsRemainEnabledInsideAClaudeWorktree(t *testing.T) {
 		var settings struct {
 			Excludes []string `json:"claudeMdExcludes"`
 		}
-		if err := json.Unmarshal([]byte(call.Args[slices.Index(call.Args, "--settings")+1]), &settings); err != nil {
+		if err := json.Unmarshal(call.Settings, &settings); err != nil {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/AGENTS.md", ".claude/CLAUDE.md", ".claude/rules/nested/style.md"} {
@@ -491,6 +563,9 @@ func TestFailuresAreTypedAndSanitized(t *testing.T) {
 			if tc.reason == agent.StopFailed && end.SessionID != "" {
 				t.Fatalf("a failed turn must not hand back a session to resume: %+v", end)
 			}
+			for _, call := range r.invocations() {
+				assertSettingsRemoved(t, call)
+			}
 			for _, text := range append([]string{end.Error}, updateTexts(updates)...) {
 				for _, leak := range []string{"FAKE-TOKEN", "sk-ant", "api_error", "{", "request ", "Invalid API key", "hit your limit"} {
 					if strings.Contains(text, leak) {
@@ -526,6 +601,11 @@ func TestCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T) {
 
 	// The fake signals through a file once it is blocked, so cancellation never races its start.
 	waitFor(t, r.file("started"))
+	call := r.invocations()[0]
+	settingsPath := call.Args[slices.Index(call.Args, "--settings")+1]
+	if info, err := os.Stat(settingsPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("settings must remain private and available during the turn: %v", err)
+	}
 	select {
 	case got := <-done:
 		t.Fatalf("the CLI ended before cancellation: %+v", got)
@@ -542,6 +622,7 @@ func TestCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T) {
 	if got.end.Reason != agent.StopFailed || got.kind != claude.KindCanceled || !strings.Contains(got.end.Error, "canceled") {
 		t.Fatalf("outcome %+v", got)
 	}
+	assertSettingsRemoved(t, call)
 	data, err := os.ReadFile(r.file("pids"))
 	if err != nil {
 		t.Fatal(err)

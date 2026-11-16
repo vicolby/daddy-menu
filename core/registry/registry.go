@@ -58,8 +58,9 @@ type Registry struct {
 	host      *exthost.Host
 	sanitizer sanitizer
 
-	// mu guards closed, widgets, and ids. A widget's own state is guarded by its mu, which is never taken before this one is
+	// mu guards closed and widgets. A widget's own state is guarded by its mu, which is never taken before this one is
 	// released, so a slow call on one widget holds up nothing else.
+	syncMu  sync.Mutex
 	mu      sync.Mutex
 	closed  bool
 	widgets map[string]*widget
@@ -78,21 +79,19 @@ type widget struct {
 	sent bool
 	// stopped is set while the widget's instance is cut off, until its next shown event gives it a fresh one.
 	stopped bool
+	retired bool
 	// needShown is set until the widget's current instance has been sent the shown event.
 	needShown bool
 }
 
 // outcome is what one widget's render attempt produced.
 type outcome struct {
-	id string
 	// inst is the instance that rendered tree, nil for an error card.
 	inst *exthost.Instance
 	tree []byte
 	root uint64
 	// stopped is set when the render cut the instance off, so there is no tree.
 	stopped bool
-	// unlock releases the widget's lock, which prepare's caller holds until the outcome is applied.
-	unlock func()
 }
 
 // Start returns a registry after its launch render: the widget list has been sent, and each widget has been sent
@@ -134,27 +133,47 @@ func resolved(path string) string {
 // last one sent for it sends nothing. A cut-off widget stays stopped through a sync, which does not render it: its next
 // shown event runs it on a fresh instance and sends its tree even if it equals the last one.
 func (r *Registry) Sync(ctx context.Context) error {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
 		return errors.New("registry: closed")
 	}
 	ids, err := discover(r.cfg.Workspace)
 	if err != nil {
 		return &UnavailableError{Err: err}
 	}
-	for _, id := range slices.Sorted(mapKeys(r.widgets)) {
-		if slices.Contains(ids, id) {
-			continue
+	r.mu.Lock()
+	removed := map[string]*widget{}
+	for id, w := range r.widgets {
+		if !slices.Contains(ids, id) {
+			removed[id] = w
+			delete(r.widgets, id)
 		}
+	}
+	todo := make([]*widget, len(ids))
+	for i, id := range ids {
 		w := r.widgets[id]
+		if w == nil {
+			w = &widget{needShown: true}
+			r.widgets[id] = w
+		}
+		todo[i] = w
+	}
+	r.mu.Unlock()
+	for _, id := range slices.Sorted(mapKeys(removed)) {
+		w := removed[id]
 		w.mu.Lock()
+		w.retired = true
 		if w.inst != nil {
 			w.inst.Close(ctx)
+			w.inst = nil
 		}
+		err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id})
 		w.mu.Unlock()
-		delete(r.widgets, id)
-		if err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id}); err != nil {
+		if err != nil {
 			return err
 		}
 	}
@@ -169,95 +188,49 @@ func (r *Registry) Sync(ctx context.Context) error {
 		r.ids = ids
 	}
 
-	// A cut-off widget stays stopped until a shown event gives it a fresh instance; a sync does not restart it.
-	var todo []string
-	for _, id := range ids {
-		if w := r.widgets[id]; w != nil && w.isStopped() {
-			continue
-		}
-		todo = append(todo, id)
-	}
-
 	ctx, cancel := context.WithCancel(ctx)
-	results := make(chan outcome, len(todo))
+	defer cancel()
+	results := make(chan error, len(todo))
 	slots := make(chan struct{}, maxParallelBuilds)
 	var wg sync.WaitGroup
-	defer func() {
-		cancel()
-		wg.Wait()
-		close(results)
-		for o := range results {
-			if o.unlock != nil {
-				o.unlock()
-			}
-		}
-	}()
-	for _, id := range todo {
+	for i, w := range todo {
 		wg.Add(1)
 		go func(id string, w *widget) {
 			defer wg.Done()
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if w.stopped || w.retired {
+				return
+			}
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():
 				return
 			}
-			defer func() { <-slots }()
-			if w != nil {
-				w.mu.Lock()
-			}
 			o := r.prepare(ctx, id, w)
-			o.id = id
-			if w != nil {
-				o.unlock = w.mu.Unlock
+			<-slots
+			if err := r.settle(ctx, id, w, o); err != nil {
+				results <- err
+				cancel()
 			}
-			results <- o
-		}(id, r.widgets[id])
+		}(ids[i], w)
 	}
-	for range todo {
-		var o outcome
-		select {
-		case o = <-results:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		err := r.settle(ctx, o)
-		if o.unlock != nil {
-			o.unlock()
-		}
-		if err != nil {
-			return err
-		}
+	wg.Wait()
+	close(results)
+	var errs []error
+	for err := range results {
+		errs = append(errs, err)
 	}
-	return nil
-}
-
-// isStopped reports whether the widget's instance is cut off.
-func (w *widget) isStopped() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.stopped
+	return errors.Join(append(errs, ctx.Err())...)
 }
 
 // settle applies a prepared outcome and, for a widget that has not seen it, delivers shown.
-func (r *Registry) settle(ctx context.Context, o outcome) error {
-	if err := ctx.Err(); err != nil {
-		if o.inst != nil {
-			o.inst.Close(ctx)
-		}
-		return err
-	}
-	w := r.widgets[o.id]
-	if w == nil {
-		w = &widget{needShown: true}
-		r.widgets[o.id] = w
-		w.mu.Lock()
-		defer w.mu.Unlock()
-	}
-	if err := r.apply(o.id, w, o); err != nil {
+func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) error {
+	if err := r.finish(ctx, id, w, o); err != nil {
 		return err
 	}
 	if w.needShown && w.inst != nil {
-		return r.deliver(ctx, o.id, w, abi.Event{Kind: abi.EventShown})
+		return r.deliver(ctx, id, w, abi.Event{Kind: abi.EventShown})
 	}
 	return nil
 }
@@ -326,6 +299,9 @@ func (r *Registry) Shown(ctx context.Context) error {
 
 // deliver is Deliver with w.mu held.
 func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.Event) error {
+	if w.retired {
+		return nil
+	}
 	fresh := false
 	if w.inst == nil {
 		if !w.stopped || event.Kind != abi.EventShown {
@@ -382,10 +358,7 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 // prepare builds, instantiates, and renders the widget's view module.
 // A cut-off render is reported as stopped; every other failure becomes an error card.
 func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
-	var inst *exthost.Instance
-	if w != nil {
-		inst = w.inst
-	}
+	inst := w.inst
 	if inst == nil {
 		var failed *outcome
 		if inst, failed = r.load(ctx, id); failed != nil {
@@ -461,15 +434,23 @@ func (r *Registry) logExtension(id string) func(exthost.Stream, []byte) {
 
 // Close closes every instance and the host. It is safe to call more than once.
 func (r *Registry) Close() {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return
 	}
 	r.closed = true
-	ctx := context.Background()
+	widgets := make([]*widget, 0, len(r.widgets))
 	for _, w := range r.widgets {
+		widgets = append(widgets, w)
+	}
+	r.mu.Unlock()
+	ctx := context.Background()
+	for _, w := range widgets {
 		w.mu.Lock()
+		w.retired = true
 		if w.inst != nil {
 			w.inst.Close(ctx)
 			w.inst = nil

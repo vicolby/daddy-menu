@@ -3,9 +3,16 @@ package registry_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -250,5 +257,247 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 	}
 	if s := states(t, r.drain(), "counter"); !slices.Equal(s, []string{"count=0 shown=1 last="}) {
 		t.Fatalf("shown sent %q, want a fresh instance", s)
+	}
+}
+
+func TestLaunchSettlementsProgressIndependently(t *testing.T) {
+	r := newRig(t)
+	r.counter("alpha")
+	r.counter("beta")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	alpha, beta := make(chan struct{}), make(chan struct{})
+	var alphaOnce, betaOnce sync.Once
+	out := senderFunc(func(msg any) error {
+		if tree, ok := msg.(wire.WidgetTree); ok {
+			switch tree.ExtensionID {
+			case "alpha":
+				alphaOnce.Do(func() { close(alpha) })
+				select {
+				case <-beta:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			case "beta":
+				select {
+				case <-alpha:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				betaOnce.Do(func() { close(beta) })
+			}
+		}
+		return r.srv.Send(msg)
+	})
+	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+	if err != nil {
+		t.Fatalf("one widget's settlement blocked another: %v", err)
+	}
+	defer reg.Close()
+	got := r.drain()
+	for _, id := range []string{"alpha", "beta"} {
+		if states := states(t, got, id); len(states) != 2 {
+			t.Fatalf("%s launch states %q", id, states)
+		}
+	}
+}
+
+func TestSyncBuildDoesNotBlockHealthyWidgetInput(t *testing.T) {
+	r := newRig(t)
+	r.counter("counter")
+	reg := r.start()
+	r.drain()
+	r.widget("later", "new")
+	tinygo, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(r.scratch, "bin")
+	started, release := filepath.Join(r.scratch, "started"), filepath.Join(r.scratch, "release")
+	write(t, filepath.Join(bin, "tinygo"), fmt.Sprintf(`#!/bin/sh
+if [ "$1" = build ]; then
+ case "$PWD" in
+  */later/view)
+   : > "$DM_BUILD_STARTED"
+   while [ ! -f "$DM_BUILD_RELEASE" ]; do sleep 0.01; done
+   ;;
+ esac
+fi
+exec %q "$@"
+`, tinygo))
+	if err := os.Chmod(filepath.Join(bin, "tinygo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DM_BUILD_STARTED", started)
+	t.Setenv("DM_BUILD_RELEASE", release)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	synced := make(chan error, 1)
+	syncDone := make(chan struct{})
+	go func() { defer close(syncDone); synced <- reg.Sync(ctx) }()
+	defer func() { cancel(); <-syncDone }()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("new widget build never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	delivered := make(chan error, 1)
+	go func() {
+		reg.Extensions()
+		delivered <- reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventPress, Handler: 1, Payload: []byte("p")})
+	}()
+	select {
+	case err := <-delivered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("new widget build blocked healthy widget input")
+	}
+	if got := states(t, r.drain(), "counter"); !slices.Equal(got, []string{"count=1 shown=1 last=p"}) {
+		t.Fatalf("healthy input sent %q", got)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncRacingWithCutOffDoesNotRestartTheWidget(t *testing.T) {
+	r := newRig(t)
+	r.counter("counter")
+	var mu sync.Mutex
+	var messages []any
+	out := senderFunc(func(msg any) error { mu.Lock(); defer mu.Unlock(); messages = append(messages, msg); return nil })
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	for round := 0; round < 32; round++ {
+		mu.Lock()
+		messages = nil
+		mu.Unlock()
+		start := make(chan struct{})
+		errs := make(chan error, 2)
+		go func() { <-start; errs <- reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventPress, Handler: 2}) }()
+		go func() { <-start; runtime.Gosched(); errs <- reg.Sync(ctx) }()
+		close(start)
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := reg.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventPress, Handler: 1}); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		got := slices.Clone(messages)
+		mu.Unlock()
+		stopped := false
+		for _, msg := range got {
+			switch m := msg.(type) {
+			case wire.WidgetStopped:
+				if m.ExtensionID == "counter" {
+					stopped = true
+				}
+			case wire.WidgetTree:
+				if m.ExtensionID == "counter" && stopped {
+					t.Fatalf("round %d: sync restarted a cut-off widget", round)
+				}
+			}
+		}
+		if !stopped {
+			t.Fatal("handler was not cut off")
+		}
+		if err := reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventShown}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPendingDeliveriesCannotResurrectARemovedWidget(t *testing.T) {
+	for _, kind := range []abi.EventKind{abi.EventPress, abi.EventShown} {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) {
+			r := newRig(t)
+			r.counter("counter")
+			var mu sync.Mutex
+			var messages []any
+			out := senderFunc(func(msg any) error { mu.Lock(); defer mu.Unlock(); messages = append(messages, msg); return nil })
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+			reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reg.Close()
+			for round := 0; round < 8; round++ {
+				if kind == abi.EventShown {
+					if err := reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventPress, Handler: 2}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				mu.Lock()
+				messages = nil
+				mu.Unlock()
+				if err := os.RemoveAll(filepath.Join(r.workspace, "counter")); err != nil {
+					t.Fatal(err)
+				}
+				start := make(chan struct{})
+				errs := make(chan error, 65)
+				for range 64 {
+					go func() { <-start; errs <- reg.Deliver(ctx, "counter", abi.Event{Kind: kind, Handler: 1}) }()
+				}
+				go func() { <-start; errs <- reg.Sync(ctx) }()
+				close(start)
+				for range 65 {
+					if err := <-errs; err != nil {
+						t.Fatal(err)
+					}
+				}
+				mu.Lock()
+				got := slices.Clone(messages)
+				mu.Unlock()
+				removed := false
+				for _, msg := range got {
+					switch m := msg.(type) {
+					case wire.WidgetRemoved:
+						if m.ExtensionID == "counter" {
+							removed = true
+						}
+					case wire.WidgetTree:
+						if m.ExtensionID == "counter" && removed {
+							t.Fatalf("round %d: pending delivery resurrected removed widget", round)
+						}
+					case wire.WidgetStopped:
+						if m.ExtensionID == "counter" && removed {
+							t.Fatalf("round %d: pending delivery stopped removed widget", round)
+						}
+					}
+				}
+				if !removed {
+					t.Fatal("widget was not removed")
+				}
+				r.counter("counter")
+				if err := reg.Sync(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

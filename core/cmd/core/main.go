@@ -220,8 +220,12 @@ type earlyEvents struct {
 	reg     *registry.Registry
 	started bool
 	queue   []any
-	workers map[string]chan abi.Event
+	workers map[string]*eventQueue
 	wg      sync.WaitGroup
+}
+
+type eventQueue struct {
+	events []abi.Event
 }
 
 // handle delivers m to the registry, or queues it until ready is called.
@@ -249,12 +253,6 @@ func (e *earlyEvents) ready(ctx context.Context, reg *registry.Registry) {
 
 // wait returns when every queued delivery has finished; call it after the context is canceled.
 func (e *earlyEvents) wait() {
-	e.mu.Lock()
-	for _, ch := range e.workers {
-		close(ch)
-	}
-	e.workers = nil
-	e.mu.Unlock()
 	e.wg.Wait()
 }
 
@@ -275,24 +273,31 @@ func (e *earlyEvents) dispatch(ctx context.Context, m any) {
 
 // enqueue appends event to the widget's queue, starting its worker on first use.
 func (e *earlyEvents) enqueue(ctx context.Context, id string, event abi.Event) {
-	ch, ok := e.workers[id]
-	if !ok {
-		if e.workers == nil {
-			e.workers = map[string]chan abi.Event{}
-		}
-		ch = make(chan abi.Event, 64)
-		e.workers[id] = ch
-		e.wg.Add(1)
-		go func() {
-			defer e.wg.Done()
-			for event := range ch {
-				logDeliver(e.stderr, e.reg.Deliver(ctx, id, event))
+	q, ok := e.workers[id]
+	if ok {
+		q.events = append(q.events, event)
+		return
+	}
+	if e.workers == nil {
+		e.workers = map[string]*eventQueue{}
+	}
+	q = &eventQueue{events: []abi.Event{event}}
+	e.workers[id] = q
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		for {
+			e.mu.Lock()
+			if len(q.events) == 0 || ctx.Err() != nil {
+				delete(e.workers, id)
+				e.mu.Unlock()
+				return
 			}
-		}()
-	}
-	select {
-	case ch <- event:
-	default:
-		fmt.Fprintf(e.stderr, "core: %s is not keeping up, dropped an event\n", id)
-	}
+			event := q.events[0]
+			q.events[0] = abi.Event{}
+			q.events = q.events[1:]
+			e.mu.Unlock()
+			logDeliver(e.stderr, e.reg.Deliver(ctx, id, event))
+		}
+	}()
 }

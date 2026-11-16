@@ -46,7 +46,7 @@ Extensions never reach the filesystem, network, or a process except through host
 - **Shell survives core restarts.**
   The shell keeps the last view tree per widget for its own lifetime, so a core restart shows the last real render plus an explicit "core restarting" state, never a blank popover.
   The supervisor's restarting and down states are the only new drawing input: the store holds a banner above the widgets, which says "Core restarting" while the supervisor waits to retry, and "Core is down" with how to recover (quit and open Daddy Menu again) at the backoff cap.
-  A reconnect is a fresh launch render with no replay protocol: the new core's `widget_list` drops widgets it no longer lists, each `widget_tree` replaces its widget's tree in place, and the first message from the new core clears the banner.
+  A reconnect is a fresh launch render with no replay protocol: the new core's `widget_list` drops widgets it no longer lists, each `widget_tree` replaces its widget's tree in place, and the banner clears once every widget in that list has delivered a launch result (`widget_tree`, `widget_stopped`, or `widget_removed`), or immediately for an empty list.
 - **Agent CLI only during a turn.**
   With a CLI adapter, the core starts the agent subprocess when a turn is accepted and reaps it before reporting the result.
   The runner retains the returned agent session ID in memory for later turns; durable conversation storage remains planned.

@@ -10,7 +10,7 @@
 // blank where a widget is. set_host_state shows a host state until that widget's next tree.
 // set_core_state shows a banner above the column while the core is not connected, and every widget keeps its last tree
 // under it. The store outlives the wire, so a restarted core's launch render replaces trees in place: its widget list
-// drops what the new core no longer has, and its first message clears the banner.
+// drops what the new core no longer has, and the banner clears once every listed widget has a launch result.
 // A store is used from one thread.
 package retained
 
@@ -61,6 +61,8 @@ Entry :: struct {
 	next_layout: layout.Tree,
 	next_ready:  bool,
 	damage:      [dynamic]layout.Rect,
+
+	launch_pending: bool,
 }
 
 // Core_State is the supervisor's state, the only drawing input the store has that the core's messages do not give it.
@@ -91,6 +93,8 @@ Store :: struct {
 	force_full: bool,
 	prepared:   bool,
 	damage:     [dynamic]layout.Rect,
+
+	awaiting_launch_list: bool,
 }
 
 init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
@@ -229,6 +233,15 @@ set_list :: proc(s: ^Store, ids: []string, prune := false) {
 			delete(tree)
 		}
 	}
+	if prune && s.awaiting_launch_list {
+		for e in s.order {
+			e.launch_pending = e.id in s.listed
+		}
+		s.awaiting_launch_list = false
+	}
+	if prune {
+		_ = finish_launch(s)
+	}
 	sort_order(s)
 	s.force_full = true
 	invalidate(s)
@@ -250,6 +263,10 @@ set_host_state :: proc(s: ^Store, widget: string, state: kit.Host_State) -> bool
 // Restarting and down put a banner above the widgets, and connected takes it away. reason says why the core is down.
 set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
 	s.core = state
+	s.awaiting_launch_list = state != .Connected
+	for e in s.order {
+		e.launch_pending = false
+	}
 	switch state {
 	case .Connected:
 		return remove(s, BANNER)
@@ -259,6 +276,28 @@ set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
 		return banner(s, .Down, reason)
 	}
 	return false
+}
+
+launch_result :: proc(s: ^Store, widget: string) -> bool {
+	e := s.entries[widget] or_return
+	if !e.launch_pending {
+		return false
+	}
+	e.launch_pending = false
+	return finish_launch(s)
+}
+
+@(private)
+finish_launch :: proc(s: ^Store) -> bool {
+	if s.core == .Connected || s.awaiting_launch_list {
+		return false
+	}
+	for e in s.order {
+		if e.launch_pending {
+			return false
+		}
+	}
+	return set_core_state(s, .Connected)
 }
 
 @(private)

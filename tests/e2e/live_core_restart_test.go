@@ -76,8 +76,8 @@ func TestLiveCoreRestart(t *testing.T) {
 				popover("open")
 				l.waitFor(`^core: popover visible=true$`)
 
+				time.Sleep(firstTreeSettle)
 				if run.last == "restarted" {
-					time.Sleep(firstTreeSettle)
 					shot("1-connected")
 					kill(m)
 					l.waitFor(`shell: core restarting attempt=1`)

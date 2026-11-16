@@ -4,7 +4,7 @@
 //
 // The store outlives the wire. A core that is restarting or down puts a banner over the widgets, which keep their last
 // trees, and a reconnect is a fresh launch render: the new core's widget list prunes the widgets it no longer has, its
-// trees replace the old ones in place, and its first message clears the banner. There is no replay protocol.
+// trees replace the old ones in place, and the banner clears once every listed widget has a launch result. There is no replay protocol.
 package session
 
 import "core:strings"
@@ -99,34 +99,30 @@ drain :: proc(i: ^Inbox, s: ^retained.Store) -> (changed: bool) {
 
 // apply is one widget message's effect on the store, and whether it changed anything.
 // A tree the store rejects is dropped and the widget keeps what it had.
-// Any message from the core means it is connected and sending its launch render, so a banner is cleared by it, and its
-// widget list, which opens the launch render, is the whole set of widgets there are.
 apply :: proc(s: ^retained.Store, msg: wire.Message) -> bool {
-	reconnected := retained.core_state(s) != .Connected
-	changed := apply_message(s, msg, prune = reconnected)
-	if reconnected {
-		changed |= retained.set_core_state(s, .Connected)
-	}
-	return changed
-}
-
-@(private)
-apply_message :: proc(s: ^retained.Store, msg: wire.Message, prune: bool) -> bool {
 	#partial switch m in msg {
 	case wire.Widget_List:
 		ids := make([]string, len(m.widgets), context.temp_allocator)
 		for w, n in m.widgets {
 			ids[n] = w.extension_id
 		}
-		retained.set_list(s, ids, prune)
+		retained.set_list(s, ids, prune = retained.core_state(s) != .Connected)
 		return true
 	case wire.Widget_Tree:
 		result, _ := retained.put(s, m.extension_id, m.tree)
-		return result == .Stored
+		if result == .Rejected {
+			return false
+		}
+		completed := retained.launch_result(s, m.extension_id)
+		return result == .Stored || completed
 	case wire.Widget_Removed:
-		return retained.remove(s, m.extension_id)
+		completed := retained.launch_result(s, m.extension_id)
+		removed := retained.remove(s, m.extension_id)
+		return removed || completed
 	case wire.Widget_Stopped:
-		return retained.set_host_state(s, m.extension_id, .Stopped_Responding)
+		changed := retained.set_host_state(s, m.extension_id, .Stopped_Responding)
+		completed := retained.launch_result(s, m.extension_id)
+		return changed || completed
 	}
 	return false
 }

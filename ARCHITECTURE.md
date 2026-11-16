@@ -49,16 +49,20 @@ Extensions never reach the filesystem, network, or a process except through host
   A reconnect is a fresh launch render with no replay protocol: the new core's `widget_list` drops widgets it no longer lists, each `widget_tree` replaces its widget's tree in place, and the banner clears once every widget in that list has delivered a launch result (`widget_tree`, `widget_stopped`, or `widget_removed`), or immediately for an empty list.
 - **Agent CLI only during a turn.**
   With a CLI adapter, the core starts the agent subprocess when a turn is accepted and reaps it before reporting the result.
-  The runner retains the returned agent session ID in memory for later turns; durable conversation storage remains planned.
+  The runner retains the returned agent session ID in memory for later turns; restarting the core loses that reference.
   Built-in agent adapters are Go packages in the core, so no Node runtime ships with the app.
   ACP is the shape of the core's agent seam, `core/agent`: a prompt in, a stream of updates out, then one end with a stop reason.
   Each built-in adapter translates its CLI's own protocol to that seam, so a native ACP adapter can be added without changing the turn runner.
   The current [core entry point](core/cmd/core/main.go) uses the [Claude Code adapter](core/agent/claude/claude.go); the [fake adapter](core/agent/fake/fake.go) runs the scripted helper in wire-level tests.
-  The Claude adapter runs one print-mode `claude` process per turn with streaming JSON output, in the extension workspace, loading only project and local settings (no user-level instructions, hooks, skills, slash commands, or MCP servers) with permission prompts bypassed, because the change session is the safety boundary.
-  It threads the CLI's session id into the next turn and, when the CLI cannot resume it, starts fresh once.
-  Failures are typed (CLI not found, sign-in, rate limit, provider, unreadable output, early exit) and their messages are written by the adapter, so no provider payload or credential reaches the shell.
+  The Claude adapter runs a print-mode `claude` process per attempt with streaming JSON output, in the extension workspace, with permission prompts bypassed because the change session is the safety boundary.
+  Automatic settings loading is restricted to project settings; the adapter reads only the extension workspace's `.claude/settings.local.json` for local settings, so repository ancestors and a worktree's main checkout cannot supply local settings.
+  It merges instruction exclusions into those local settings and passes them through a private `0600` temporary file, removed after each attempt, so credentials in settings never enter process arguments. The prompt arrives on stdin.
+  Instructions in the user's Claude configuration directory and ancestor instruction files and rules outside the workspace are excluded; workspace instructions remain eligible. User-level settings and hooks are not loaded, and skills, slash commands, and MCP servers are disabled.
+  When the CLI cannot resume the retained session id, the adapter tells the user and starts a fresh process once.
+  Failures are typed (CLI not found, sign-in, rate limit, provider, unreadable output, early exit) and their messages are written by the adapter, so failure text carries no raw provider payload or credential to the shell.
+  Tool progress uses fixed activity summaries, never raw tool arguments or unknown tool names.
   A GUI launch inherits launchd's minimal `PATH`, so the adapter asks the user's login shell for its `PATH` once and finds the CLI there; a missing CLI is reported with how to install it.
-  Cancelling a turn kills the CLI's whole process group.
+  Cancelling a turn kills the CLI's process group and follows descendants, including tools that start their own process groups.
 - **All extensions in one core.**
   Every extension module runs as its own wazero module instance inside the core, not as its own process.
   Wasm already gives each instance separate linear memory and a separate import list, so per-process isolation would multiply memory for no extra boundary.

@@ -26,6 +26,13 @@ To bump a tool, change its row in `toolchain/pins.txt` with the new version, the
 
 Go modules are fetched by `go` into the usual module cache, which an offline machine must already hold.
 
+## Embedded agent setup
+
+Running turns in the app requires an installed Claude Code CLI, separate from the build toolchain.
+Run `claude` in a terminal to sign in before submitting a request in the composer.
+The CLI must be on your login shell's `PATH`; a missing CLI or rejected credentials produces an actionable turn failure.
+See [the agent process model](../ARCHITECTURE.md#process-model) for workspace configuration isolation and session handling.
+
 ## Tests that need a GPU session
 
 The `tests/metal` tests render offscreen with Metal and compare against the [reference images](../tests/metal/testdata), so they need a Metal device.

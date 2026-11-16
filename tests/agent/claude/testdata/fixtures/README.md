@@ -1,7 +1,7 @@
 # Claude Code stream fixtures
 
-Each file is the stdout of one `claude -p --output-format stream-json --verbose` process, which the fake `claude` in `../fakeclaude` replays.
-Paths and session ids are scrubbed, and the init line is trimmed to the fields the adapter reads.
+Each file models the stdout of one `claude -p --output-format stream-json --verbose` process, which the fake `claude` in `../fakeclaude` replays.
+Paths and session ids are scrubbed, and init lines omit unrelated fields. The table distinguishes captured output from hand-written fixtures.
 
 | Fixture | Origin |
 | --- | --- |

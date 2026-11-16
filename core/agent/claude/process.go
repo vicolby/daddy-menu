@@ -27,7 +27,7 @@ func killProcessTree(pid int) (err error) {
 		for _, child := range pids[1:] {
 			for syscall.Kill(child, 0) != syscall.ESRCH {
 				if time.Now().After(deadline) {
-					err = errors.Join(err, errors.New("Claude Code tool processes did not exit"))
+					err = errors.Join(err, errors.New("tools started by Claude Code did not exit"))
 					return
 				}
 				time.Sleep(time.Millisecond)

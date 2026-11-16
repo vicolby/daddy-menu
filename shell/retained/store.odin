@@ -3,11 +3,14 @@
 // dirty subtrees when safe, otherwise the whole widget, and produces a draw list for the damaged region.
 // While none is visible it only stores trees.
 //
-// The interface is put, get, the widget list, set_host_state, remove, the dirty-region query, and frame. It hides
+// The interface is put, get, the widget list, set_host_state, set_core_state, remove, the dirty-region query, and frame. It hides
 // decoding, key and hash diffing, subtree layout, and damage computation. Widgets stack in one column in the order of
 // the last widget list, the built-in column rule; a widget the list does not name follows the listed ones, ordered by id.
 // A widget the list names before its first tree arrives holds the loading tree from the kit, so the column never has a
 // blank where a widget is. set_host_state shows a host state until that widget's next tree.
+// set_core_state shows a banner above the column while the core is not connected, and every widget keeps its last tree
+// under it. The store outlives the wire, so a restarted core's launch render replaces trees in place: its widget list
+// drops what the new core no longer has, and its first message clears the banner.
 // A store is used from one thread.
 package retained
 
@@ -60,8 +63,20 @@ Entry :: struct {
 	damage:      [dynamic]layout.Rect,
 }
 
+// Core_State is the supervisor's state, the only drawing input the store has that the core's messages do not give it.
+Core_State :: enum {
+	Connected,
+	Restarting,
+	Down,
+}
+
+// BANNER is the id of the entry that holds the core banner. No widget has it, since an extension id is never empty.
+@(private)
+BANNER :: ""
+
 Store :: struct {
 	m:          layout.Measurer,
+	core:       Core_State,
 	width:      f32,
 	visible:    bool,
 	counters:   Counters,
@@ -188,8 +203,9 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 
 // set_list gives the column the order of ids, which replaces the previous list whole. A widget it names that has no
 // tree yet shows the loading state until its first tree arrives, and a widget it no longer names that never had one is
-// dropped. A widget with a tree that it does not name stays, after the listed ones, until remove.
-set_list :: proc(s: ^Store, ids: []string) {
+// dropped. A widget with a tree that it does not name stays, after the listed ones, until remove, unless prune is set:
+// then the list is a new core's whole set, and every widget it does not name is dropped.
+set_list :: proc(s: ^Store, ids: []string, prune := false) {
 	for id in s.listed {
 		delete(id)
 	}
@@ -202,7 +218,7 @@ set_list :: proc(s: ^Store, ids: []string) {
 	order := slice.clone(s.order[:])
 	defer delete(order)
 	for e in order {
-		if _, named := s.listed[e.id]; !named && e.host == kit.Host_State.Loading {
+		if _, named := s.listed[e.id]; !named && e.id != BANNER && (prune || e.host == kit.Host_State.Loading) {
 			remove(s, e.id)
 		}
 	}
@@ -228,6 +244,34 @@ set_host_state :: proc(s: ^Store, widget: string, state: kit.Host_State) -> bool
 	defer delete(tree)
 	_, _ = install(s, widget, tree, state)
 	return true
+}
+
+// set_core_state tells the store what the supervisor says of the core, and reports whether that changed what it holds.
+// Restarting and down put a banner above the widgets, and connected takes it away. reason says why the core is down.
+set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
+	s.core = state
+	switch state {
+	case .Connected:
+		return remove(s, BANNER)
+	case .Restarting:
+		return banner(s, .Restarting, "")
+	case .Down:
+		return banner(s, .Down, reason)
+	}
+	return false
+}
+
+@(private)
+banner :: proc(s: ^Store, kind: kit.Core_Banner, reason: string) -> bool {
+	tree := kit.banner_tree(kind, reason)
+	defer delete(tree)
+	result, _ := install(s, BANNER, tree, nil)
+	return result == .Stored
+}
+
+// core_state is the last state set_core_state was given.
+core_state :: proc(s: ^Store) -> Core_State {
+	return s.core
 }
 
 // remove drops widget and its tree, and clears where it was painted in the next frame.
@@ -267,6 +311,9 @@ sort_order :: proc(s: ^Store) {
 // before is whether a is above b in the column.
 @(private)
 before :: proc(s: ^Store, a, b: ^Entry) -> bool {
+	if a.id == BANNER || b.id == BANNER {
+		return a.id == BANNER && b.id != BANNER
+	}
 	rank_a, listed_a := s.listed[a.id]
 	rank_b, listed_b := s.listed[b.id]
 	switch {
@@ -298,13 +345,16 @@ get :: proc(s: ^Store, widget: string) -> (bytes: []byte, ok: bool) {
 	return current(e).bytes, true
 }
 
-// widgets returns every widget id in column order. The slice is the caller's; the ids are the store's.
+// widgets returns every widget id in column order, without the core banner. The slice is the caller's; the ids are the
+// store's.
 widgets :: proc(s: ^Store, allocator := context.allocator) -> []string {
-	out := make([]string, len(s.order), allocator)
-	for e, i in s.order {
-		out[i] = e.id
+	out := make([dynamic]string, 0, len(s.order), allocator)
+	for e in s.order {
+		if e.id != BANNER {
+			append(&out, e.id)
+		}
 	}
-	return out
+	return out[:]
 }
 
 Summary :: struct {

@@ -35,4 +35,15 @@
 // TestDevTriggerDropsHeldTreeBeforeRelease checks that a stopped or removed widget's held tree is not released, and
 // that a later render of a stopped widget still is. TestReleaseCoreIgnoresTheDevTrigger starts an untagged core with
 // the variable set and checks that the widget list is followed by both trees.
+//
+// # Core restarts
+//
+// TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState, TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState
+// and TestACoreThatKeepsDyingEndsDownWithHowToRecover drive the dev bundle's test driver, whose DM_TEST_BACKOFF_MS
+// shortens the supervisor's backoff. They kill the core and assert the retained trees and the "Core restarting"
+// banner, the replacement of those trees by the new core's launch render with the banner gone, and, after enough
+// crashes, the "Core is down" banner with the recovery text on a shell that is still running.
+//
+// TestLiveCoreRestart shows the same three on the real display in light and dark, by killing the core under an
+// open popover and capturing it connected, restarting, restarted, and down. Run with DM_NATIVE_UI_TEST=1.
 package e2e

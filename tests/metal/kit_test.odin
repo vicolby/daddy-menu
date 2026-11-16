@@ -15,7 +15,7 @@ import "../../shell/session"
 import "../../shell/wire"
 import "../treegen"
 
-// The kit's reference images: each node of kit.SURFACE and each host state, in light and dark, at 1x and 2x.
+// The kit's reference images: each node of kit.SURFACE, each host state, and each core banner, in light and dark, at 1x and 2x.
 // A scene is the tree the node is drawn from, laid out with Core Text in a WIDTH wide popover and painted through the
 // retained store and the Metal painter, as the shell paints it.
 // The error card is not a scene built here. Its images are the widget_tree the core sends for a build failure.
@@ -32,7 +32,7 @@ Scene :: struct {
 	tree: []byte,
 }
 
-// kit_scenes is the tree of every node and host state. The tree is the caller's.
+// kit_scenes is the tree of every node, host state, and core banner. The tree is the caller's.
 kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 	Spec :: treegen.Spec
 	for entry in kit.SURFACE {
@@ -61,6 +61,9 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 	}
 	for state in kit.Host_State {
 		append(&scenes, Scene{kit.HOST_STATE_NAMES[state], kit.host_tree(state, "Widget")})
+	}
+	for banner in kit.Core_Banner {
+		append(&scenes, Scene{kit.CORE_BANNER_NAMES[banner], kit.banner_tree(banner, "the core stopped 8 times in a row")})
 	}
 	return
 }

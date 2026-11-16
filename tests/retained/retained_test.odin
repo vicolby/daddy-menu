@@ -902,3 +902,191 @@ a_stopped_message_from_the_core_shows_the_stopped_state_until_the_next_tree :: p
 	sum, _ = retained.summary(&f.store, "a")
 	testing.expect_value(t, sum.host, nil)
 }
+
+// push_list pushes a widget list the inbox owns, as the wire codec would allocate it.
+push_list :: proc(inbox: ^session.Inbox, ids: []string) {
+	entries := make([]wire.Widget_Entry, len(ids))
+	for id, i in ids {
+		entries[i] = {extension_id = strings.clone(id)}
+	}
+	session.push(inbox, wire.Widget_List{widgets = entries})
+}
+
+// launch_render is the messages a core sends at every start: the widget list, then a tree per widget.
+launch_render :: proc(inbox: ^session.Inbox, ids: []string, trees: [][]byte) {
+	push_list(inbox, ids)
+	for id, i in ids {
+		session.push(inbox, wire.Widget_Tree{extension_id = strings.clone(id), tree = slice.clone(trees[i])})
+	}
+}
+
+// texts_of paints the next frame in full and returns what it drew.
+texts_of :: proc(t: ^testing.T, f: ^Fixture) -> [dynamic]string {
+	retained.set_visible(&f.store, false)
+	retained.set_visible(&f.store, true)
+	testing.expect(t, paint(f))
+	return glyph_texts(f.rec.last.list)
+}
+
+has_text_prefix :: proc(texts: []string, prefix: string) -> bool {
+	for text in texts {
+		if strings.has_prefix(text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+@(test)
+a_restarting_core_keeps_every_tree_under_a_restarting_banner :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	inbox: session.Inbox
+	defer session.destroy(&inbox)
+	one, two := card("Alpha real"), card("Zulu real")
+	defer delete(one)
+	defer delete(two)
+	launch_render(&inbox, {"alpha", "zulu"}, {one, two})
+	testing.expect(t, session.drain(&inbox, &f.store))
+	testing.expect(t, paint(&f))
+	before_bytes, _ := retained.get(&f.store, "alpha")
+	kept := slice.clone(before_bytes)
+	defer delete(kept)
+
+	session.push_core_change(&inbox, .Restarting, "wire to the core closed")
+	testing.expect(t, session.drain(&inbox, &f.store))
+	testing.expect_value(t, retained.core_state(&f.store), retained.Core_State.Restarting)
+	testing.expect(t, paint(&f))
+
+	// Every widget is still there, with the tree the dead core sent, and the banner is above them.
+	ids := retained.widgets(&f.store)
+	defer delete(ids)
+	testing.expect_value(t, len(ids), 2)
+	after_bytes, _ := retained.get(&f.store, "alpha")
+	testing.expect_value(t, string(after_bytes), string(kept))
+	sum, _ := retained.summary(&f.store, "alpha")
+	testing.expect_value(t, sum.host, nil)
+	texts := texts_of(t, &f)
+	defer delete(texts)
+	testing.expect_value(t, len(texts), 4)
+	testing.expect_value(t, texts[0], kit.CORE_RESTARTING)
+	testing.expect(t, strings.has_prefix(texts[1], "Showing"))
+	testing.expect_value(t, texts[2], "Alpha real")
+	testing.expect_value(t, texts[3], "Zulu real")
+
+	// A second restart changes nothing the banner says.
+	session.push_core_change(&inbox, .Restarting, "core exited before listening")
+	testing.expect(t, !session.drain(&inbox, &f.store))
+}
+
+@(test)
+the_restarted_cores_launch_render_replaces_trees_in_place_and_clears_the_banner :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	inbox: session.Inbox
+	defer session.destroy(&inbox)
+	old_a, old_z := card("Alpha old"), card("Zulu old")
+	new_a := card("Alpha new")
+	defer delete(old_a)
+	defer delete(old_z)
+	defer delete(new_a)
+	launch_render(&inbox, {"alpha", "zulu"}, {old_a, old_z})
+	session.push_core_change(&inbox, .Restarting, "wire to the core closed")
+	testing.expect(t, session.drain(&inbox, &f.store))
+	testing.expect(t, paint(&f))
+
+	// The new core's widget list alone keeps the old trees and the banner is still up until its first message.
+	push_list(&inbox, {"alpha", "zulu"})
+	testing.expect(t, session.drain(&inbox, &f.store))
+	testing.expect_value(t, retained.core_state(&f.store), retained.Core_State.Connected)
+	got, _ := retained.get(&f.store, "zulu")
+	testing.expect_value(t, string(got), string(old_z))
+
+	session.push(&inbox, wire.Widget_Tree{extension_id = strings.clone("alpha"), tree = slice.clone(new_a)})
+	testing.expect(t, session.drain(&inbox, &f.store))
+	testing.expect(t, paint(&f))
+	texts := glyph_texts(f.rec.last.list)
+	defer delete(texts)
+	// Only alpha changed, and the banner's rows were given back to the column.
+	testing.expect(t, slice.contains(texts[:], "Alpha new"))
+	all := texts_of(t, &f)
+	defer delete(all)
+	testing.expect_value(t, len(all), 2)
+	testing.expect_value(t, all[0], "Alpha new")
+	testing.expect_value(t, all[1], "Zulu old")
+	testing.expect(t, !has_text_prefix(all[:], "Core"))
+}
+
+@(test)
+a_connection_alone_does_not_clear_the_banner :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	inbox: session.Inbox
+	defer session.destroy(&inbox)
+	one := card("Alpha real")
+	defer delete(one)
+	launch_render(&inbox, {"alpha"}, {one})
+	session.push_core_change(&inbox, .Restarting, "wire to the core closed")
+	testing.expect(t, session.drain(&inbox, &f.store))
+	testing.expect_value(t, retained.core_state(&f.store), retained.Core_State.Restarting)
+	// The supervisor's connected state is never pushed, so nothing but a message from the new core clears it.
+	testing.expect(t, !session.drain(&inbox, &f.store))
+	testing.expect_value(t, retained.core_state(&f.store), retained.Core_State.Restarting)
+}
+
+@(test)
+a_restarted_cores_widget_list_drops_widgets_it_no_longer_has :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	inbox: session.Inbox
+	defer session.destroy(&inbox)
+	a, b := card("Alpha"), card("Gone")
+	defer delete(a)
+	defer delete(b)
+	launch_render(&inbox, {"alpha", "gone"}, {a, b})
+	testing.expect(t, session.drain(&inbox, &f.store))
+	session.push_core_change(&inbox, .Restarting, "wire to the core closed")
+	push_list(&inbox, {"alpha", "fresh"})
+	testing.expect(t, session.drain(&inbox, &f.store))
+
+	ids := retained.widgets(&f.store)
+	defer delete(ids)
+	testing.expect_value(t, len(ids), 2)
+	testing.expect_value(t, ids[0], "alpha")
+	testing.expect_value(t, ids[1], "fresh")
+	sum, _ := retained.summary(&f.store, "fresh")
+	testing.expect_value(t, sum.host, kit.Host_State.Loading)
+	_, found := retained.get(&f.store, "gone")
+	testing.expect(t, !found)
+}
+
+@(test)
+a_down_core_keeps_every_tree_and_says_how_to_recover :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	inbox: session.Inbox
+	defer session.destroy(&inbox)
+	one := card("Alpha real")
+	defer delete(one)
+	launch_render(&inbox, {"alpha"}, {one})
+	session.push_core_change(&inbox, .Restarting, "wire to the core closed")
+	session.push_core_change(&inbox, .Down, "the core stopped 8 times in a row")
+	testing.expect(t, session.drain(&inbox, &f.store))
+	testing.expect_value(t, retained.core_state(&f.store), retained.Core_State.Down)
+	testing.expect(t, paint(&f))
+
+	texts := texts_of(t, &f)
+	defer delete(texts)
+	testing.expect_value(t, texts[0], kit.CORE_DOWN)
+	testing.expect(t, strings.has_prefix(texts[1], "Quit Daddy Menu"))
+	testing.expect(t, slice.contains(texts[:], "Alpha real"))
+	testing.expect(t, !has_text_prefix(texts[:], "Core restarting"))
+	ids := retained.widgets(&f.store)
+	defer delete(ids)
+	testing.expect_value(t, len(ids), 1)
+}

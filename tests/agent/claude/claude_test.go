@@ -1,0 +1,366 @@
+package claude_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/agent/claude"
+)
+
+// hangGuard only fails a test that would otherwise hang; no test waits for it to pass.
+const hangGuard = 60 * time.Second
+
+// sessionID is the id every fixture's init line carries.
+const sessionID = "0f1e2d3c-4b5a-4968-8776-655443322110"
+
+var fakeBinary, fixtures string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "dm-fakeclaude")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fakeBinary = filepath.Join(dir, "claude")
+	build := exec.Command("go", "build", "-o", fakeBinary, "./testdata/fakeclaude")
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build fakeclaude: %v\n%s", err, out)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	fixtures, _ = filepath.Abs("testdata/fixtures")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// rig is an adapter over the fake CLI, with a scratch directory the fake logs into.
+type rig struct {
+	t         *testing.T
+	scratch   string
+	workspace string
+	adapter   *claude.Adapter
+}
+
+// invocation is what the fake recorded about one process.
+type invocation struct {
+	Args   []string `json:"args"`
+	Cwd    string   `json:"cwd"`
+	Path   string   `json:"path"`
+	Prompt string   `json:"prompt"`
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	scratch, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(scratch, "extensions")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{t: t, scratch: scratch, workspace: workspace}
+	r.adapter = claude.New(claude.Config{Command: fakeBinary, Shell: loginShell(t, "/usr/bin", ""), Env: r.env()})
+	return r
+}
+
+func (r *rig) env() []string {
+	return []string{
+		"CLAUDE_CONFIG_DIR=" + r.file("userconfig"),
+		"FAKE_CLAUDE_FIXTURES=" + fixtures,
+		"FAKE_CLAUDE_LOG=" + r.file("log"),
+		"FAKE_CLAUDE_STATE=" + r.file("state"),
+		"FAKE_CLAUDE_PIDS=" + r.file("pids"),
+		"FAKE_CLAUDE_STARTED=" + r.file("started"),
+	}
+}
+
+func (r *rig) file(name string) string { return filepath.Join(r.scratch, name) }
+
+// run runs one turn that replays the named fixture.
+func (r *rig) run(ctx context.Context, fixture, session string) (agent.End, claude.Kind, []agent.Update) {
+	r.t.Helper()
+	var got []agent.Update
+	end, kind := r.adapter.Turn(ctx, agent.Request{Workspace: r.workspace, SessionID: session, Prompt: "fixture " + fixture + "\nmake a weather widget"}, func(u agent.Update) {
+		got = append(got, u)
+	})
+	return end, kind, got
+}
+
+func (r *rig) invocations() []invocation {
+	r.t.Helper()
+	data, err := os.ReadFile(r.file("log"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var all []invocation
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var inv invocation
+		if err := json.Unmarshal([]byte(line), &inv); err != nil {
+			r.t.Fatalf("log line %q: %v", line, err)
+		}
+		all = append(all, inv)
+	}
+	return all
+}
+
+func resumes(inv invocation) string {
+	if i := slices.Index(inv.Args, "--resume"); i >= 0 {
+		return inv.Args[i+1]
+	}
+	return ""
+}
+
+func TestATurnProducesUpdatesAndACompletedEnd(t *testing.T) {
+	r := newRig(t)
+	end, kind, updates := r.run(context.Background(), "success", "")
+
+	if end.Reason != agent.StopCompleted || end.SessionID != sessionID || end.Error != "" || kind != "" {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	want := []agent.Update{
+		{Kind: agent.UpdateTool, Text: "Write hello.txt"},
+		{Kind: agent.UpdateText, Text: "Done"},
+	}
+	if !reflect.DeepEqual(updates, want) {
+		t.Fatalf("updates %+v, want %+v", updates, want)
+	}
+
+	// The fake rejects any process missing the isolation flags, so reaching a result proves them; the rest is what the CLI saw.
+	inv := r.invocations()
+	if len(inv) != 1 || inv[0].Cwd != r.workspace {
+		t.Fatalf("invocations %+v, want one in %s", inv, r.workspace)
+	}
+	settings := inv[0].Args[slices.Index(inv[0].Args, "--settings")+1]
+	if want := `{"claudeMdExcludes":["` + r.file("userconfig") + `/**"]}`; settings != want {
+		t.Fatalf("settings %s, want %s", settings, want)
+	}
+	if !strings.HasPrefix(inv[0].Prompt, "fixture success\n") || slices.Contains(inv[0].Args, inv[0].Prompt) {
+		t.Fatalf("the prompt must arrive on stdin, not argv: %+v", inv[0])
+	}
+}
+
+func TestTheSessionIDThreadsIntoTheNextTurn(t *testing.T) {
+	r := newRig(t)
+	first, _, _ := r.run(context.Background(), "success", "")
+	second, kind, _ := r.run(context.Background(), "success", first.SessionID)
+
+	if second.Reason != agent.StopCompleted || kind != "" {
+		t.Fatalf("second turn %+v kind %q", second, kind)
+	}
+	inv := r.invocations()
+	if len(inv) != 2 || resumes(inv[0]) != "" || resumes(inv[1]) != sessionID {
+		t.Fatalf("resume flags %q and %q, want none and %q", resumes(inv[0]), resumes(inv[1]), sessionID)
+	}
+}
+
+func TestAnUnresumableSessionStartsFreshOnce(t *testing.T) {
+	t.Run("recovers", func(t *testing.T) {
+		r := newRig(t)
+		end, kind, updates := r.run(context.Background(), "success", "gone-session")
+
+		if end.Reason != agent.StopCompleted || end.SessionID != sessionID || kind != "" {
+			t.Fatalf("end %+v kind %q", end, kind)
+		}
+		inv := r.invocations()
+		if len(inv) != 2 || resumes(inv[0]) != "gone-session" || resumes(inv[1]) != "" {
+			t.Fatalf("invocations %+v, want a resume of the missing session and then a fresh start", inv)
+		}
+		if len(updates) == 0 || !strings.Contains(updates[0].Text, "could not be resumed") {
+			t.Fatalf("the user is told the conversation was lost: %+v", updates)
+		}
+	})
+	t.Run("retries only once", func(t *testing.T) {
+		r := newRig(t)
+		end, kind, _ := r.run(context.Background(), "resume_missing", "gone-session")
+
+		if end.Reason != agent.StopFailed || kind != claude.KindSession || end.SessionID != "" {
+			t.Fatalf("end %+v kind %q", end, kind)
+		}
+		if n := len(r.invocations()); n != 2 {
+			t.Fatalf("%d processes ran, want the resume and one fresh start", n)
+		}
+	})
+	t.Run("a fresh turn is never retried", func(t *testing.T) {
+		r := newRig(t)
+		if _, kind, _ := r.run(context.Background(), "resume_missing", ""); kind != claude.KindSession {
+			t.Fatalf("kind %q", kind)
+		}
+		if n := len(r.invocations()); n != 1 {
+			t.Fatalf("%d processes ran, want 1", n)
+		}
+	})
+}
+
+func TestFailuresAreTypedAndSanitized(t *testing.T) {
+	for _, tc := range []struct {
+		fixture string
+		reason  agent.StopReason
+		kind    claude.Kind
+		contain string
+	}{
+		{"auth_error", agent.StopFailed, claude.KindAuth, "sign in"},
+		{"rate_limit", agent.StopFailed, claude.KindRateLimit, "rate limit"},
+		{"provider_error", agent.StopFailed, claude.KindProvider, "status 500"},
+		{"refusal", agent.StopRefused, claude.KindRefused, "declined"},
+		{"malformed", agent.StopFailed, claude.KindProtocol, "could not read"},
+		{"truncated", agent.StopFailed, claude.KindExit, "exit status 3"},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			r := newRig(t)
+			end, kind, updates := r.run(context.Background(), tc.fixture, "")
+
+			if end.Reason != tc.reason || kind != tc.kind || !strings.Contains(end.Error, tc.contain) {
+				t.Fatalf("end %+v kind %q, want %v %q containing %q", end, kind, tc.reason, tc.kind, tc.contain)
+			}
+			if tc.reason == agent.StopFailed && end.SessionID != "" {
+				t.Fatalf("a failed turn must not hand back a session to resume: %+v", end)
+			}
+			for _, text := range append([]string{end.Error}, updateTexts(updates)...) {
+				for _, leak := range []string{"FAKE-TOKEN", "sk-ant", "api_error", "{", "request ", "Invalid API key", "hit your limit"} {
+					if strings.Contains(text, leak) {
+						t.Fatalf("%q leaks %q", text, leak)
+					}
+				}
+			}
+		})
+	}
+}
+
+func updateTexts(updates []agent.Update) []string {
+	var texts []string
+	for _, u := range updates {
+		texts = append(texts, u.Text)
+	}
+	return texts
+}
+
+func TestCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type outcome struct {
+		end  agent.End
+		kind claude.Kind
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		end, kind, _ := r.run(ctx, "slow", "")
+		done <- outcome{end, kind}
+	}()
+
+	// The fake signals through a file once it is blocked, so cancellation never races its start.
+	waitFor(t, r.file("started"))
+	cancel()
+	var got outcome
+	select {
+	case got = <-done:
+	case <-time.After(hangGuard):
+		t.Fatal("the turn did not end after cancellation")
+	}
+
+	if got.end.Reason != agent.StopFailed || got.kind != claude.KindCanceled || !strings.Contains(got.end.Error, "canceled") {
+		t.Fatalf("outcome %+v", got)
+	}
+	data, err := os.ReadFile(r.file("pids"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Fields(string(data))
+	if len(pids) != 2 {
+		t.Fatalf("pids %q", pids)
+	}
+	for _, p := range pids {
+		pid, _ := strconv.Atoi(p)
+		if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+			t.Fatalf("process %d outlived the turn: %v", pid, err)
+		}
+	}
+}
+
+func waitFor(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(hangGuard)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never appeared", path)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestAMissingCLIGivesAnActionableError(t *testing.T) {
+	empty := t.TempDir()
+	adapter := claude.New(claude.Config{Command: "claude-not-installed", Shell: loginShell(t, empty, "")})
+	end, kind := adapter.Turn(context.Background(), agent.Request{Workspace: empty, Prompt: "hi"}, func(agent.Update) {
+		t.Fatal("no process ran, so there is nothing to report")
+	})
+
+	if end.Reason != agent.StopFailed || kind != claude.KindNotFound {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	for _, want := range []string{"Claude Code", "not found", "Install", "sign in", "PATH"} {
+		if !strings.Contains(end.Error, want) {
+			t.Fatalf("message %q lacks %q", end.Error, want)
+		}
+	}
+}
+
+// loginShell writes a shell that, like zsh -ilc, prints a banner and runs the command it is given with PATH set to dir.
+// Each run appends a line to count when count is not empty.
+func loginShell(t *testing.T, dir, count string) string {
+	t.Helper()
+	script := "#!/bin/sh\necho 'Welcome back'\n"
+	if count != "" {
+		script += "echo run >> '" + count + "'\n"
+	}
+	script += "PATH='" + dir + ":/usr/bin:/bin'\neval \"$2\"\n"
+	path := filepath.Join(t.TempDir(), "shell")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestTheCLIIsFoundOnTheLoginShellPATHAndTheShellRunsOnce(t *testing.T) {
+	r := newRig(t)
+	// A directory only the login shell knows, as with a GUI launch that inherits launchd's PATH.
+	bin := t.TempDir()
+	if err := os.Symlink(fakeBinary, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	count := r.file("shell-runs")
+	r.adapter = claude.New(claude.Config{Shell: loginShell(t, bin, count), Env: r.env()})
+
+	for range 2 {
+		if end, kind, _ := r.run(context.Background(), "success", ""); end.Reason != agent.StopCompleted || kind != "" {
+			t.Fatalf("end %+v kind %q", end, kind)
+		}
+	}
+
+	data, err := os.ReadFile(count)
+	if err != nil || strings.Count(string(data), "run") != 1 {
+		t.Fatalf("the login shell ran %q (%v), want once", data, err)
+	}
+	for _, inv := range r.invocations() {
+		if !strings.HasPrefix(inv.Path, bin+":") {
+			t.Fatalf("the CLI's PATH %q does not start with the login shell's", inv.Path)
+		}
+	}
+}

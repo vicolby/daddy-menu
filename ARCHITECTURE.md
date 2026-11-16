@@ -53,7 +53,12 @@ Extensions never reach the filesystem, network, or a process except through host
   Built-in agent adapters are Go packages in the core, so no Node runtime ships with the app.
   ACP is the shape of the core's agent seam, `core/agent`: a prompt in, a stream of updates out, then one end with a stop reason.
   Each built-in adapter translates its CLI's own protocol to that seam, so a native ACP adapter can be added without changing the turn runner.
-  The current [core entry point](core/cmd/core/main.go) uses `agent.Missing`, which reports that no embedded agent is installed; the [fake adapter](core/agent/fake/fake.go) runs the scripted helper in wire-level tests.
+  The current [core entry point](core/cmd/core/main.go) uses the [Claude Code adapter](core/agent/claude/claude.go); the [fake adapter](core/agent/fake/fake.go) runs the scripted helper in wire-level tests.
+  The Claude adapter runs one print-mode `claude` process per turn with streaming JSON output, in the extension workspace, loading only project and local settings (no user-level instructions, hooks, skills, slash commands, or MCP servers) with permission prompts bypassed, because the change session is the safety boundary.
+  It threads the CLI's session id into the next turn and, when the CLI cannot resume it, starts fresh once.
+  Failures are typed (CLI not found, sign-in, rate limit, provider, unreadable output, early exit) and their messages are written by the adapter, so no provider payload or credential reaches the shell.
+  A GUI launch inherits launchd's minimal `PATH`, so the adapter asks the user's login shell for its `PATH` once and finds the CLI there; a missing CLI is reported with how to install it.
+  Cancelling a turn kills the CLI's whole process group.
 - **All extensions in one core.**
   Every extension module runs as its own wazero module instance inside the core, not as its own process.
   Wasm already gives each instance separate linear memory and a separate import list, so per-process isolation would multiply memory for no extra boundary.

@@ -1,9 +1,10 @@
 // Package claude is the agent adapter for the Claude Code CLI.
-// It runs one print-mode process per turn with streaming JSON output and translates the stream to the agent seam.
+// It runs one print-mode process per attempt with streaming JSON output and translates the stream to the agent seam.
 // It hides argv construction, environment isolation, stream parsing, session id threading, recovery from an unresumable session,
 // and the mapping of failures to typed messages that carry no provider payload or credential.
 //
-// Protocol fixtures captured from the real CLI live in tests/agent/claude/testdata/fixtures, and the fake CLI replays them.
+// The fake CLI replays protocol fixtures from tests/agent/claude/testdata/fixtures;
+// that directory's README records their provenance.
 package claude
 
 import (
@@ -241,6 +242,8 @@ func turnSettings(configDir, workspace string) (string, error) {
 					continue
 				}
 				pattern = strings.TrimSuffix(pattern, ")")
+				// A single leading slash anchors to the settings source; use a filesystem-absolute
+				// pattern so moving local settings to a temporary file preserves the workspace target.
 				if strings.HasPrefix(pattern, "/") && !strings.HasPrefix(pattern, "//") {
 					rules[i] = tool + "(/" + escapeGlobPath(strings.TrimSuffix(workspace, "/")) + pattern + ")"
 				}

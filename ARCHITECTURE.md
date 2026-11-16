@@ -57,6 +57,7 @@ Extensions never reach the filesystem, network, or a process except through host
   The Claude adapter runs a print-mode `claude` process per attempt with streaming JSON output, in the extension workspace, with permission prompts bypassed because the change session is the safety boundary.
   Automatic settings loading is restricted to project settings; the adapter reads only the extension workspace's `.claude/settings.local.json` for local settings, so repository ancestors and a worktree's main checkout cannot supply local settings.
   It merges instruction exclusions into those local settings and passes them through a private `0600` temporary file, removed after each attempt, so credentials in settings never enter process arguments. The prompt arrives on stdin.
+  Source-relative `Read` and `Edit` rules in local `permissions.allow`, `permissions.ask`, and `permissions.deny` retain their workspace targets when moved to that file.
   Instructions in the user's Claude configuration directory and ancestor instruction files and rules outside the workspace are excluded; workspace instructions remain eligible. User-level settings and hooks are not loaded, and skills, slash commands, and MCP servers are disabled.
   When the CLI cannot resume the retained session id, the adapter tells the user and starts a fresh process once.
   Failures are typed (CLI not found, sign-in, rate limit, provider, unreadable output, early exit) and their messages are written by the adapter, so failure text carries no raw provider payload or credential to the shell.

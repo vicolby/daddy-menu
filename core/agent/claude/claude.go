@@ -221,6 +221,34 @@ func turnSettings(configDir, workspace string) (string, error) {
 			return "", errors.New("settings must be an object")
 		}
 	}
+	if raw, ok := settings["permissions"]; ok {
+		var permissions map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &permissions); err != nil {
+			return "", err
+		}
+		for _, scope := range []string{"allow", "ask", "deny"} {
+			raw, ok := permissions[scope]
+			if !ok {
+				continue
+			}
+			var rules []string
+			if err := json.Unmarshal(raw, &rules); err != nil {
+				return "", err
+			}
+			for i, rule := range rules {
+				tool, pattern, ok := strings.Cut(rule, "(")
+				if !ok || (tool != "Read" && tool != "Edit") || !strings.HasSuffix(pattern, ")") {
+					continue
+				}
+				pattern = strings.TrimSuffix(pattern, ")")
+				if strings.HasPrefix(pattern, "/") && !strings.HasPrefix(pattern, "//") {
+					rules[i] = tool + "(/" + escapeGlobPath(strings.TrimSuffix(workspace, "/")) + pattern + ")"
+				}
+			}
+			permissions[scope], _ = json.Marshal(rules)
+		}
+		settings["permissions"], _ = json.Marshal(permissions)
+	}
 	var excludes []string
 	if raw, ok := settings["claudeMdExcludes"]; ok {
 		if err := json.Unmarshal(raw, &excludes); err != nil {
@@ -228,16 +256,17 @@ func turnSettings(configDir, workspace string) (string, error) {
 		}
 	}
 	if configDir != "" {
-		excludes = append(excludes, filepath.Join(configDir, "**"))
+		excludes = append(excludes, filepath.Join(escapeGlobPath(configDir), "**"))
 	}
 	for dir := filepath.Dir(workspace); dir != workspace; dir = filepath.Dir(dir) {
+		literalDir := escapeGlobPath(dir)
 		excludes = append(excludes,
-			filepath.Join(dir, "CLAUDE.md"),
-			filepath.Join(dir, "CLAUDE.local.md"),
-			filepath.Join(dir, "AGENTS.md"),
-			filepath.Join(dir, ".claude", "CLAUDE.md"),
-			filepath.Join(dir, ".claude", "AGENTS.md"),
-			filepath.Join(dir, ".claude", "rules", "**"),
+			filepath.Join(literalDir, "CLAUDE.md"),
+			filepath.Join(literalDir, "CLAUDE.local.md"),
+			filepath.Join(literalDir, "AGENTS.md"),
+			filepath.Join(literalDir, ".claude", "CLAUDE.md"),
+			filepath.Join(literalDir, ".claude", "AGENTS.md"),
+			filepath.Join(literalDir, ".claude", "rules", "**"),
 		)
 		if dir == filepath.Dir(dir) {
 			break
@@ -249,6 +278,14 @@ func turnSettings(configDir, workspace string) (string, error) {
 	settings["claudeMdExcludes"], _ = json.Marshal(excludes)
 	data, err = json.Marshal(settings)
 	return string(data), err
+}
+
+func escapeGlobPath(path string) string {
+	return strings.NewReplacer(
+		`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`,
+		`{`, `\{`, `}`, `\}`, `(`, `\(`, `)`, `\)`, `!`, `\!`,
+		`+`, `\+`, `@`, `\@`, `|`, `\|`,
+	).Replace(path)
 }
 
 // failed ends the turn. It carries no session id, so a session that never held a conversation is not resumed next turn.

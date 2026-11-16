@@ -281,8 +281,170 @@ func TestLocalSettingsStayInsideTheWorkspace(t *testing.T) {
 	}
 }
 
+func TestSourceRelativePermissionsKeepTheirWorkspaceTargets(t *testing.T) {
+	r := newRig(t)
+	r.workspace = r.file("client[prod]/extensions")
+	if err := os.MkdirAll(filepath.Join(r.workspace, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sourceRules := []struct{ rule, target string }{
+		{"Read(/secrets/**)", "secrets/nested/token"},
+		{"Edit(/protected/**)", "protected/nested/file"},
+		{"Read(/Finance (2024)/token)", "Finance (2024)/token"},
+		{"Edit(/protected/file)", "protected/file"},
+		{"Read(/)", ""},
+	}
+	unchanged := []string{"Read(//outside/**)", "Edit(~/notes/**)", "Read(./.env)", "Edit(src/**)", "Read", "Edit", "Bash(/usr/bin/env)", "WebFetch(domain:example.com)"}
+	var rules []string
+	for _, rule := range sourceRules {
+		rules = append(rules, rule.rule)
+	}
+	rules = append(rules, unchanged...)
+	permissions := map[string]any{"allow": rules, "ask": rules, "deny": rules, "defaultMode": "default"}
+	data, err := json.Marshal(map[string]any{"permissions": permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.workspace, ".claude", "settings.local.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []string{"", sessionID, "gone-session"} {
+		end, kind, _ := r.run(context.Background(), "success", session)
+		if end.Reason != agent.StopCompleted || kind != "" {
+			t.Fatalf("end %+v kind %q", end, kind)
+		}
+	}
+	calls := r.invocations()
+	if len(calls) != 4 {
+		t.Fatalf("got %d calls, want fresh, resume, failed resume, recovery", len(calls))
+	}
+	for _, call := range calls {
+		assertSettingsRemoved(t, call)
+		var settings struct {
+			Permissions map[string]json.RawMessage `json:"permissions"`
+		}
+		if err := json.Unmarshal(call.Settings, &settings); err != nil {
+			t.Fatal(err)
+		}
+		for _, scope := range []string{"allow", "ask", "deny"} {
+			var got []string
+			if err := json.Unmarshal(settings.Permissions[scope], &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(rules) || !reflect.DeepEqual(got[len(sourceRules):], unchanged) {
+				t.Fatalf("%s rules changed unrelated permissions: %q", scope, got)
+			}
+			for i, rule := range sourceRules {
+				tool, pattern, _ := strings.Cut(got[i], "(")
+				pattern = strings.TrimSuffix(pattern, ")")
+				wantTool, _, _ := strings.Cut(rule.rule, "(")
+				if tool != wantTool || !strings.HasPrefix(pattern, "//") {
+					t.Fatalf("%s rule %q must keep its tool and use a filesystem-absolute target", scope, got[i])
+				}
+				if !matchesPathGlob(t, strings.TrimSuffix(pattern[1:], "/"), filepath.Join(r.workspace, rule.target)) || matchesPathGlob(t, strings.TrimSuffix(pattern[1:], "/"), r.file(rule.target)) {
+					t.Fatalf("%s rule %q must target only the workspace's %s", scope, got[i], rule.target)
+				}
+			}
+		}
+		if string(settings.Permissions["defaultMode"]) != `"default"` {
+			t.Fatalf("unrelated permission settings changed: %s", call.Settings)
+		}
+	}
+}
+
+func matchesPathGlob(t *testing.T, pattern, file string) bool {
+	t.Helper()
+	if prefix, recursive := strings.CutSuffix(pattern, "/**"); recursive {
+		pattern = prefix
+		file = filepath.Dir(file)
+		for {
+			matched, err := filepath.Match(pattern, file)
+			if err != nil {
+				t.Fatalf("invalid generated path glob %q: %v", pattern, err)
+			}
+			if matched {
+				return true
+			}
+			if file == filepath.Dir(file) {
+				return false
+			}
+			file = filepath.Dir(file)
+		}
+	}
+	matched, err := filepath.Match(pattern, file)
+	if err != nil {
+		t.Fatalf("invalid generated path glob %q: %v", pattern, err)
+	}
+	return matched
+}
+
+func TestInstructionExclusionsTreatDirectoryNamesLiterally(t *testing.T) {
+	for _, name := range []string{"client[prod]", "client*?", `client\prod`, "client{prod,dev}", "client+(prod)", "client!@|name"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.scratch = r.file(name)
+			r.workspace = r.file("repository/.claude/worktrees/feature/.daddy-menu/extensions")
+			if err := os.MkdirAll(r.workspace, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r.adapter = claude.New(claude.Config{Command: fakeBinary, Shell: loginShell(t, "/usr/bin", ""), Env: r.env()})
+			for _, session := range []string{"", sessionID, "gone-session"} {
+				end, kind, _ := r.run(context.Background(), "success", session)
+				if end.Reason != agent.StopCompleted || kind != "" {
+					t.Fatalf("end %+v kind %q", end, kind)
+				}
+			}
+			calls := r.invocations()
+			if len(calls) != 4 {
+				t.Fatalf("got %d calls, want fresh, resume, failed resume, recovery", len(calls))
+			}
+			for _, call := range calls {
+				assertSettingsRemoved(t, call)
+				var settings struct {
+					Excludes []string `json:"claudeMdExcludes"`
+				}
+				if err := json.Unmarshal(call.Settings, &settings); err != nil {
+					t.Fatal(err)
+				}
+				excluded := func(file string) bool {
+					return slices.ContainsFunc(settings.Excludes, func(pattern string) bool {
+						return matchesPathGlob(t, pattern, file)
+					})
+				}
+				for _, file := range []string{r.file("userconfig/CLAUDE.md"), r.file("userconfig/rules/nested/private.md")} {
+					if !excluded(file) {
+						t.Fatalf("user instruction %q remains eligible", file)
+					}
+				}
+				for _, neighbor := range []string{"clientp", "clientXX", "clientprod", "clientdev", "clientxprod"} {
+					for _, file := range []string{"userconfig/CLAUDE.md", ".claude/rules/nested/private.md"} {
+						if excluded(filepath.Join(filepath.Dir(r.scratch), neighbor, file)) {
+							t.Fatalf("literal directory %q matched neighboring directory %q", name, neighbor)
+						}
+					}
+				}
+				for dir := filepath.Dir(r.workspace); ; dir = filepath.Dir(dir) {
+					for _, file := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/AGENTS.md", ".claude/rules/nested/private.md"} {
+						if !excluded(filepath.Join(dir, file)) {
+							t.Fatalf("outside instruction %q remains eligible", filepath.Join(dir, file))
+						}
+					}
+					if dir == filepath.Dir(dir) {
+						break
+					}
+				}
+				for _, file := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/AGENTS.md", ".claude/rules/nested/style.md"} {
+					if excluded(filepath.Join(r.workspace, file)) {
+						t.Fatalf("workspace instruction %q was excluded", file)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestInvalidLocalSettingsDoNotStartTheCLI(t *testing.T) {
-	for _, contents := range []string{"", "null", "[]", "{FAKE-SECRET", `{"claudeMdExcludes":"FAKE-SECRET"}`} {
+	for _, contents := range []string{"", "null", "[]", "{FAKE-SECRET", `{"claudeMdExcludes":"FAKE-SECRET"}`, `{"permissions":"FAKE-SECRET"}`, `{"permissions":{"allow":"FAKE-SECRET"}}`, `{"permissions":{"ask":"FAKE-SECRET"}}`, `{"permissions":{"deny":"FAKE-SECRET"}}`} {
 		t.Run(contents, func(t *testing.T) {
 			r := newRig(t)
 			dir := filepath.Join(r.workspace, ".claude")
@@ -298,6 +460,39 @@ func TestInvalidLocalSettingsDoNotStartTheCLI(t *testing.T) {
 			}
 			if _, err := os.Stat(r.file("log")); !os.IsNotExist(err) {
 				t.Fatalf("the CLI must not start for invalid settings: %v", err)
+			}
+		})
+	}
+}
+
+func TestEmptyPermissionsArePreserved(t *testing.T) {
+	for _, permissions := range []string{`null`, `{}`, `{"allow":[],"ask":null,"deny":[]}`} {
+		t.Run(permissions, func(t *testing.T) {
+			r := newRig(t)
+			if err := os.MkdirAll(filepath.Join(r.workspace, ".claude"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.workspace, ".claude", "settings.local.json"), []byte(`{"permissions":`+permissions+`}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			end, kind, _ := r.run(context.Background(), "success", "")
+			if end.Reason != agent.StopCompleted || kind != "" {
+				t.Fatalf("end %+v kind %q", end, kind)
+			}
+			call := r.invocations()[0]
+			assertSettingsRemoved(t, call)
+			var got struct {
+				Permissions any `json:"permissions"`
+			}
+			var want any
+			if err := json.Unmarshal(call.Settings, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(permissions), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Permissions, want) {
+				t.Fatalf("empty permissions changed: got %v, want %v", got.Permissions, want)
 			}
 		})
 	}

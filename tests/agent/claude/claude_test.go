@@ -132,7 +132,7 @@ func TestATurnProducesUpdatesAndACompletedEnd(t *testing.T) {
 		t.Fatalf("end %+v kind %q", end, kind)
 	}
 	want := []agent.Update{
-		{Kind: agent.UpdateTool, Text: "Write hello.txt"},
+		{Kind: agent.UpdateTool, Text: "Writing files"},
 		{Kind: agent.UpdateText, Text: "Done"},
 	}
 	if !reflect.DeepEqual(updates, want) {
@@ -144,12 +144,134 @@ func TestATurnProducesUpdatesAndACompletedEnd(t *testing.T) {
 	if len(inv) != 1 || inv[0].Cwd != r.workspace {
 		t.Fatalf("invocations %+v, want one in %s", inv, r.workspace)
 	}
-	settings := inv[0].Args[slices.Index(inv[0].Args, "--settings")+1]
-	if want := `{"claudeMdExcludes":["` + r.file("userconfig") + `/**"]}`; settings != want {
-		t.Fatalf("settings %s, want %s", settings, want)
-	}
+	assertInstructionExclusions(t, inv[0], r.file("userconfig"))
 	if !strings.HasPrefix(inv[0].Prompt, "fixture success\n") || slices.Contains(inv[0].Args, inv[0].Prompt) {
 		t.Fatalf("the prompt must arrive on stdin, not argv: %+v", inv[0])
+	}
+}
+
+func assertInstructionExclusions(t *testing.T, inv invocation, configDir string) {
+	t.Helper()
+	var settings struct {
+		Excludes []string `json:"claudeMdExcludes"`
+	}
+	i := slices.Index(inv.Args, "--settings")
+	if i < 0 || i+1 >= len(inv.Args) {
+		t.Fatalf("missing settings: %+v", inv.Args)
+	}
+	if err := json.Unmarshal([]byte(inv.Args[i+1]), &settings); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(configDir, "**")}
+	for dir := filepath.Dir(inv.Cwd); dir != inv.Cwd; dir = filepath.Dir(dir) {
+		for _, name := range []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/**"} {
+			want = append(want, filepath.Join(dir, name))
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	slices.Sort(want)
+	slices.Sort(settings.Excludes)
+	if !reflect.DeepEqual(settings.Excludes, want) {
+		t.Fatalf("instruction exclusions %q, want %q", settings.Excludes, want)
+	}
+}
+
+func TestWorkspaceInstructionExclusions(t *testing.T) {
+	for _, form := range []string{"absolute", "relative", "symlink"} {
+		t.Run(form, func(t *testing.T) {
+			r := newRig(t)
+			workspace := r.workspace
+			switch form {
+			case "relative":
+				cwd, err := os.Getwd()
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.workspace, err = filepath.Rel(cwd, workspace)
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				link := r.file("workspace-link")
+				if err := os.Symlink(workspace, link); err != nil {
+					t.Fatal(err)
+				}
+				r.workspace = link
+			}
+			end, kind, _ := r.run(context.Background(), "success", "gone-session")
+			if end.Reason != agent.StopCompleted || kind != "" {
+				t.Fatalf("end %+v kind %q", end, kind)
+			}
+			inv := r.invocations()
+			if len(inv) != 2 {
+				t.Fatalf("invocations %+v, want resume and recovery", inv)
+			}
+			for _, call := range inv {
+				if call.Cwd != workspace {
+					t.Fatalf("cwd %q, want %q", call.Cwd, workspace)
+				}
+				assertInstructionExclusions(t, call, r.file("userconfig"))
+			}
+		})
+	}
+}
+
+func TestAnUnavailableWorkspaceDoesNotStartTheCLI(t *testing.T) {
+	r := newRig(t)
+	r.workspace = r.file("missing-workspace")
+	end, kind, updates := r.run(context.Background(), "success", "")
+	if end.Reason != agent.StopFailed || kind != claude.KindExit || end.SessionID != "" || len(updates) != 0 || strings.Contains(end.Error, r.workspace) {
+		t.Fatalf("end %+v kind %q updates %+v", end, kind, updates)
+	}
+	if _, err := os.Stat(r.file("log")); !os.IsNotExist(err) {
+		t.Fatalf("the CLI must not start for an unavailable workspace: %v", err)
+	}
+}
+
+func TestToolProgressNeverCopiesToolArgumentsOrUnknownNames(t *testing.T) {
+	r := newRig(t)
+	var content []map[string]any
+	var want []agent.Update
+	for _, tc := range []struct{ name, field, summary string }{
+		{"Read", "file_path", "Reading files"},
+		{"Write", "file_path", "Writing files"},
+		{"Edit", "path", "Editing files"},
+		{"MultiEdit", "path", "Editing files"},
+		{"NotebookEdit", "notebook_path", "Editing a notebook"},
+		{"Bash", "command", "Running a command"},
+		{"Grep", "pattern", "Searching files"},
+		{"Glob", "pattern", "Searching files"},
+		{"WebFetch", "url", "Fetching a web page"},
+		{"WebSearch", "description", "Searching the web"},
+		{"mcp__FAKE-TOKEN__tool", "description", "Using a tool"},
+		{"", "", "Using a tool"},
+	} {
+		content = append(content, map[string]any{
+			"type": "tool_use", "name": tc.name,
+			"input": map[string]any{tc.field: "curl -H 'Authorization: Bearer FAKE-TOKEN' https://user:FAKE-TOKEN@example.com/?key=FAKE-TOKEN"},
+		})
+		want = append(want, agent.Update{Kind: agent.UpdateTool, Text: tc.summary})
+	}
+	var data []byte
+	for _, event := range []map[string]any{
+		{"type": "assistant", "message": map[string]any{"content": content}},
+		{"type": "result", "subtype": "success", "is_error": false, "session_id": sessionID},
+	} {
+		line, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = append(data, append(line, '\n')...)
+	}
+	if err := os.WriteFile(r.file("tool_secrets.jsonl"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.adapter = claude.New(claude.Config{Command: fakeBinary, Shell: loginShell(t, "/usr/bin", ""), Env: append(r.env(), "FAKE_CLAUDE_FIXTURES="+r.scratch)})
+	end, kind, updates := r.run(context.Background(), "tool_secrets", "")
+	if end.Reason != agent.StopCompleted || kind != "" || !reflect.DeepEqual(updates, want) {
+		t.Fatalf("end %+v kind %q updates %+v, want %+v", end, kind, updates, want)
 	}
 }
 
@@ -164,6 +286,9 @@ func TestTheSessionIDThreadsIntoTheNextTurn(t *testing.T) {
 	inv := r.invocations()
 	if len(inv) != 2 || resumes(inv[0]) != "" || resumes(inv[1]) != sessionID {
 		t.Fatalf("resume flags %q and %q, want none and %q", resumes(inv[0]), resumes(inv[1]), sessionID)
+	}
+	for _, call := range inv {
+		assertInstructionExclusions(t, call, r.file("userconfig"))
 	}
 }
 
@@ -264,6 +389,11 @@ func TestCancelingTheContextEndsTheCLIAndItsChildren(t *testing.T) {
 
 	// The fake signals through a file once it is blocked, so cancellation never races its start.
 	waitFor(t, r.file("started"))
+	select {
+	case got := <-done:
+		t.Fatalf("the CLI ended before cancellation: %+v", got)
+	case <-time.After(100 * time.Millisecond):
+	}
 	cancel()
 	var got outcome
 	select {

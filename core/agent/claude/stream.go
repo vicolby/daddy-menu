@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"path/filepath"
 	"strings"
 
 	"github.com/vicolby/daddy-menu/core/agent"
@@ -13,9 +12,6 @@ import (
 
 // maxLine bounds one stream line. A longer line, such as a tool result holding a large file, is skipped unread.
 const maxLine = 32 << 20
-
-// maxTool bounds the one-line description of tool activity.
-const maxTool = 120
 
 // event is one line of the CLI's stream-json output, with only the fields the adapter reads.
 type event struct {
@@ -39,10 +35,9 @@ type result struct {
 }
 
 type block struct {
-	Type  string         `json:"type"`
-	Text  string         `json:"text"`
-	Name  string         `json:"name"`
-	Input map[string]any `json:"input"`
+	Type string `json:"type"`
+	Text string `json:"text"`
+	Name string `json:"name"`
 }
 
 // stream is what one CLI process said.
@@ -95,7 +90,7 @@ func (s *stream) handle(ev event, updates func(agent.Update)) {
 					updates(agent.Update{Kind: agent.UpdateText, Text: b.Text})
 				}
 			case "tool_use":
-				updates(agent.Update{Kind: agent.UpdateTool, Text: describe(b)})
+				updates(agent.Update{Kind: agent.UpdateTool, Text: describe(b.Name)})
 			}
 		}
 	case "result":
@@ -122,28 +117,24 @@ func readLine(r *bufio.Reader) (line []byte, ok bool, err error) {
 	}
 }
 
-// describe is the one-line tool activity the user sees: the tool and what it works on.
-func describe(b block) string {
-	target := ""
-	for _, key := range []string{"file_path", "path", "notebook_path", "command", "pattern", "url", "description"} {
-		if v, ok := b.Input[key].(string); ok && v != "" {
-			target = v
-			break
-		}
+func describe(name string) string {
+	switch name {
+	case "Read":
+		return "Reading files"
+	case "Write":
+		return "Writing files"
+	case "Edit", "MultiEdit":
+		return "Editing files"
+	case "NotebookEdit":
+		return "Editing a notebook"
+	case "Bash":
+		return "Running a command"
+	case "Grep", "Glob":
+		return "Searching files"
+	case "WebFetch":
+		return "Fetching a web page"
+	case "WebSearch":
+		return "Searching the web"
 	}
-	name := b.Name
-	if name == "" {
-		name = "tool"
-	}
-	if target == "" {
-		return name
-	}
-	if filepath.IsAbs(target) {
-		target = filepath.Base(target)
-	}
-	target = strings.Join(strings.Fields(target), " ")
-	if r := []rune(target); len(r) > maxTool {
-		target = string(r[:maxTool]) + "..."
-	}
-	return name + " " + target
+	return "Using a tool"
 }

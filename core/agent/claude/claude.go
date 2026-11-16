@@ -85,11 +85,18 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	if err != nil {
 		return failed(KindNotFound, message(KindNotFound))
 	}
+	workspace, err := filepath.Abs(req.Workspace)
+	if err == nil {
+		workspace, err = filepath.EvalSymlinks(workspace)
+	}
+	if err != nil {
+		return failed(KindExit, "could not open the extension workspace.")
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, bin, args(a.configDir(), req.SessionID)...)
-	cmd.Dir = req.Workspace
+	cmd := exec.CommandContext(runCtx, bin, args(a.configDir(), workspace, req.SessionID)...)
+	cmd.Dir = workspace
 	cmd.Env = append(os.Environ(), "PATH="+path)
 	cmd.Env = append(cmd.Env, a.cfg.Env...)
 	// The CLI starts tool processes, so cancellation takes the whole process group down with it.
@@ -162,18 +169,16 @@ func (a *Adapter) configDir() string {
 // args is the CLI's argv for one turn.
 //
 //	-p, stream-json, --verbose   print mode with one JSON event per line; stream-json requires --verbose
-//	--setting-sources            project and local settings only, so no user-level settings, instructions, or hooks
-//	--settings                   excludes the user's CLAUDE.md files, which --setting-sources does not cover
 //	--strict-mcp-config          with no --mcp-config, no MCP servers at all
 //	--disable-slash-commands     no skills and no slash commands
 //	--permission-mode            no permission prompts; the change session is the safety boundary
-func args(configDir, sessionID string) []string {
+func args(configDir, workspace, sessionID string) []string {
 	a := []string{
 		"-p",
 		"--output-format", "stream-json",
 		"--verbose",
 		"--setting-sources", "project,local",
-		"--settings", excludeUserInstructions(configDir),
+		"--settings", excludeUserInstructions(configDir, workspace),
 		"--strict-mcp-config",
 		"--disable-slash-commands",
 		"--permission-mode", "bypassPermissions",
@@ -184,12 +189,21 @@ func args(configDir, sessionID string) []string {
 	return a
 }
 
-// excludeUserInstructions is the --settings value that keeps the user's CLAUDE.md and rules out of the turn.
-// Restricting the setting sources leaves them loaded, and a path glob over the CLI's config directory is what excludes them.
-func excludeUserInstructions(configDir string) string {
+func excludeUserInstructions(configDir, workspace string) string {
 	excludes := []string{}
 	if configDir != "" {
 		excludes = append(excludes, filepath.Join(configDir, "**"))
+	}
+	for dir := filepath.Dir(workspace); dir != workspace; dir = filepath.Dir(dir) {
+		excludes = append(excludes,
+			filepath.Join(dir, "CLAUDE.md"),
+			filepath.Join(dir, "CLAUDE.local.md"),
+			filepath.Join(dir, "AGENTS.md"),
+			filepath.Join(dir, ".claude", "**"),
+		)
+		if dir == filepath.Dir(dir) {
+			break
+		}
 	}
 	data, _ := json.Marshal(map[string]any{"claudeMdExcludes": excludes})
 	return string(data)

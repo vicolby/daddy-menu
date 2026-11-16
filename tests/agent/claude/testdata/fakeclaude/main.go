@@ -60,7 +60,7 @@ func main() {
 		pids := strconv.Itoa(os.Getpid()) + "\n" + strconv.Itoa(child.Process.Pid) + "\n"
 		must(os.WriteFile(os.Getenv("FAKE_CLAUDE_PIDS"), []byte(pids), 0o644))
 		must(os.WriteFile(os.Getenv("FAKE_CLAUDE_STARTED"), nil, 0o644))
-		select {}
+		must(child.Wait())
 	case "truncated":
 		os.Exit(3)
 	case "auth_error", "rate_limit", "provider_error", "resume_missing":

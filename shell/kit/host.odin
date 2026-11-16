@@ -50,6 +50,70 @@ host_tree :: proc(state: Host_State, title: string, allocator := context.allocat
 	return out[:]
 }
 
+// Core_Banner is what the shell says above every widget during core recovery or downtime. The widgets under it keep
+// their last real trees.
+Core_Banner :: enum u8 {
+	Restarting,
+	Down,
+}
+
+// CORE_BANNER_NAMES is the name the reference images of each banner carry.
+@(rodata)
+CORE_BANNER_NAMES := [Core_Banner]string {
+	.Restarting = "core-restarting",
+	.Down       = "core-down",
+}
+
+CORE_RESTARTING :: "Core restarting"
+CORE_RESTARTING_DETAIL :: "Showing each widget's last render"
+CORE_DOWN :: "Core is down"
+// RECOVERY is how a person brings a down core back. The supervisor has stopped trying, so only a new shell does.
+RECOVERY :: "Quit Daddy Menu and open it again to start the core"
+
+// banner_tree encodes the banner of a core state: a card titled by the state. A restarting core gets one status line. A
+// down core gets the recovery text, then reason, why the supervisor gave up, as text lines that wrap, since a status
+// line would cut the recovery text short. The result is the caller's.
+banner_tree :: proc(banner: Core_Banner, reason: string, allocator := context.allocator) -> []byte {
+	Line :: struct {
+		kind:  abi.Node_Kind,
+		text:  string,
+		state: u32,
+	}
+	title: string
+	lines: [2]Line
+	count := 0
+	switch banner {
+	case .Restarting:
+		title = CORE_RESTARTING
+		lines[0] = {.Status, CORE_RESTARTING_DETAIL, u32(abi.Status_State.Stale)}
+		count = 1
+	case .Down:
+		title = CORE_DOWN
+		lines[0] = {.Text, RECOVERY, 0}
+		count = 1
+		if reason != "" {
+			lines[1] = {.Text, reason, 0}
+			count = 2
+		}
+	}
+	out := make([dynamic]byte, allocator)
+	put_u16(&out, abi.ABI_MAJOR)
+	put_u16(&out, abi.ABI_MINOR)
+	put_u32(&out, u32(1 + count))
+
+	root_hash := mix(mix(SEED, u64(abi.Node_Kind.Card)), hash_text(title))
+	hashes: [2]u64
+	for line, i in lines[:count] {
+		hashes[i] = mix(mix(mix(SEED, u64(line.kind)), hash_text(line.text)), u64(line.state))
+		root_hash = mix(root_hash, hashes[i])
+	}
+	put_node(&out, 1, .Card, abi.ROOT_PARENT, root_hash, title, nil)
+	for &line, i in lines[:count] {
+		put_node(&out, u64(i + 2), line.kind, 0, hashes[i], line.text, line.kind == .Status ? &line.state : nil)
+	}
+	return out[:]
+}
+
 @(private)
 SEED :: u64(14695981039346656037)
 

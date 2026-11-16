@@ -28,7 +28,7 @@ Core :: struct {
 	inbox:      session.Inbox,
 	fallback:   layout.Fixed_Measurer,
 	scale:      f32,
-	// notify, when set, is called from the supervise thread after a widget message is pushed to inbox.
+	// notify, when set, is called from the supervise thread after a widget message or core state change is pushed to inbox.
 	notify:     proc(core: ^Core),
 	socket:     string,
 	dir:        string,
@@ -72,6 +72,7 @@ main :: proc() {
 	}
 
 	when TEST_DRIVER {
+		set_test_backoff(&core.supervisor)
 		if len(os.args) == 2 && os.args[1] == "--test-driver" {
 			run_test_driver(&core, link)
 		}
@@ -152,7 +153,9 @@ paint :: proc(core: ^Core) {
 	}
 }
 
-// supervise runs on its own thread, blocked on the wire, and ends the process when the core is down for good.
+// supervise runs on its own thread, blocked on the wire, and hands what the core says and the supervisor's state to the
+// main thread. When the core is down for good the thread ends and the popover says so: the shell stays, because a
+// blank or missing popover would not tell anyone how to recover.
 supervise :: proc(core: ^Core) {
 	for {
 		switch e in supervisor.next(&core.supervisor) {
@@ -171,10 +174,19 @@ supervise :: proc(core: ^Core) {
 			#partial switch e.kind {
 			case .Connected:
 				popover.connected(&core.popover)
+			case .Restarting:
+				session.push_core_change(&core.inbox, .Restarting, e.reason)
+				if core.notify != nil {
+					core.notify(core)
+				}
 			case .Down:
+				session.push_core_change(&core.inbox, .Down, e.reason)
 				_ = os.remove(core.socket)
 				_ = os.remove(core.dir)
-				os.exit(1)
+				if core.notify != nil {
+					core.notify(core)
+				}
+				return
 			}
 		}
 	}

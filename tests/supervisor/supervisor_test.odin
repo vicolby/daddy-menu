@@ -194,9 +194,7 @@ backoff_doubles_to_the_cap_and_reports_each_restart :: proc(t: ^testing.T) {
 	setup(&f, &s)
 
 	MS :: time.Millisecond
-	want := [?]time.Duration {
-		250 * MS, 500 * MS, 1000 * MS, 2000 * MS, 4000 * MS, 8000 * MS, 16000 * MS, 30000 * MS, 30000 * MS, 30000 * MS,
-	}
+	want := [?]time.Duration{250 * MS, 500 * MS, 1000 * MS, 2000 * MS, 4000 * MS, 8000 * MS, 16000 * MS}
 	testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Connected)
 	for delay, i in want {
 		state := next_state(t, &s)
@@ -209,6 +207,74 @@ backoff_doubles_to_the_cap_and_reports_each_restart :: proc(t: ^testing.T) {
 		testing.expect_value(t, f.stops[i], 1001 + i)
 		testing.expect_value(t, f.spawns, i + 2)
 	}
+}
+
+@(test)
+reaching_the_backoff_cap_is_down_and_never_retried :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	s: supervisor.Supervisor
+	setup(&f, &s)
+
+	// Seven restarts wait 250ms up to 16s; the eighth would wait the 30s cap.
+	testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Connected)
+	for _ in 0 ..< 7 {
+		testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Restarting)
+		testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Connected)
+	}
+	spawns, sleeps := f.spawns, len(f.sleeps)
+	down := next_state(t, &s)
+	testing.expect_value(t, down.kind, supervisor.State_Kind.Down)
+	testing.expect_value(t, down.attempt, 8)
+	testing.expect_value(t, down.reason, "the core stopped 8 times in a row: wire to the core closed")
+	testing.expect_value(t, len(f.stops), 8)
+
+	again := next_state(t, &s)
+	testing.expect_value(t, again.kind, supervisor.State_Kind.Down)
+	testing.expect_value(t, again.reason, down.reason)
+	testing.expect_value(t, f.spawns, spawns)
+	testing.expect_value(t, len(f.sleeps), sleeps)
+	testing.expect_value(t, supervisor.send(&s, core_hello()).kind, wire.Error_Kind.Closed)
+}
+
+@(test)
+a_core_that_ran_a_while_starts_the_backoff_over :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	s: supervisor.Supervisor
+	setup(&f, &s)
+
+	testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Connected)
+	for _ in 0 ..< 5 {
+		testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Restarting)
+		testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Connected)
+	}
+	f.now += supervisor.STABLE_AFTER
+	state := next_state(t, &s)
+	testing.expect_value(t, state.kind, supervisor.State_Kind.Restarting)
+	testing.expect_value(t, state.attempt, 1)
+	testing.expect_value(t, state.delay, supervisor.BACKOFF_INITIAL)
+}
+
+@(test)
+set_backoff_moves_the_first_delay_and_the_cap :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	s: supervisor.Supervisor
+	setup(&f, &s)
+	supervisor.set_backoff(&s, 10 * time.Millisecond, 40 * time.Millisecond)
+
+	testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Connected)
+	for delay in ([?]time.Duration{10, 20}) {
+		state := next_state(t, &s)
+		testing.expect_value(t, state.kind, supervisor.State_Kind.Restarting)
+		testing.expect_value(t, state.delay, delay * time.Millisecond)
+		testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Connected)
+	}
+	testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Down)
 }
 
 @(test)

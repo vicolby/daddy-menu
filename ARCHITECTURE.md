@@ -38,13 +38,15 @@ Extensions never reach the filesystem, network, or a process except through host
 
 - **Two host processes, one wire.**
   In packaged releases, the shell is the login item; the development bundle follows the separate identity and launch restrictions documented by `BUNDLE` in the [`Makefile`](Makefile).
-  The shell spawns the core as a bundled helper, talks to it over a shell-named Unix domain socket with length-prefixed binary frames, and restarts it with a capped backoff if it dies, reporting each restart.
+  The shell spawns the core as a bundled helper, talks to it over a shell-named Unix domain socket with length-prefixed binary frames, and restarts it with a doubling backoff if it dies, reporting each restart. When the next wait would reach the 30 second cap the supervisor stops and reports the core down, and a core that stayed connected for a minute starts the backoff over.
   The core accepts one shell connection and closes the listener; both sides exchange hello frames and log the negotiated protocol version.
-  A protocol major mismatch is refused with an error naming both versions; the shell reports a terminal down state rather than retrying.
+  A protocol major mismatch is refused with an error naming both versions; the shell reports a terminal down state rather than retrying. In every down case the shell stays running, so the popover can say how to recover.
   The core exits when the socket closes. From spawn, it also watches an inherited pipe on stdin, whose EOF ends the core even before the shell connects, so it can never outlive the shell.
   Two processes rather than one Go c-archive linked into the shell, because a crash in extension hosting, agent handling, or a host function must not take the popover with it, and because keeping secrets in a process that never draws is the same boundary baby-menu drew between main and renderer.
 - **Shell survives core restarts.**
-  The shell keeps the last view tree per widget, so a core restart shows the last real render plus an explicit "core restarting" state, never a blank popover.
+  The shell keeps the last view tree per widget for its own lifetime, so a core restart shows the last real render plus an explicit "core restarting" state, never a blank popover.
+  The supervisor's restarting and down states are the only new drawing input: the store holds a banner above the widgets, which says "Core restarting" during recovery, and "Core is down" with how to recover (quit and open Daddy Menu again) when retries end or protocol negotiation is refused.
+  A reconnect is a fresh launch render with no replay protocol: the new core's `widget_list` drops widgets it no longer lists, each `widget_tree` replaces its widget's tree in place, and the banner clears once every widget in that list has delivered a launch result (`widget_tree`, `widget_stopped`, or `widget_removed`), or immediately for an empty list.
 - **Agent CLI only during a turn.**
   With a CLI adapter, the core starts the agent subprocess when a turn is accepted and reaps it before reporting the result.
   The runner retains the returned agent session ID in memory for later turns; durable conversation storage remains planned.
@@ -129,7 +131,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   [`shell/kit`](shell/kit/kit.odin) lists the kit's nodes in one place (`SURFACE`) and draws them, in light and dark, from one color token table.
   A node added there without reference images in all four variants fails `tests/metal`.
   Host states are the shell's own trees in the same kit: loading, before a listed widget's first tree arrives, and stopped responding, set with `retained.set_host_state` until the widget's next tree.
-  The core sends `widget_stopped` when a widget's render cuts its instance off, and the shell shows the stopped state on it; the test driver sets either state without the core.
+  The core sends `widget_stopped` when a widget's render cuts its instance off, and the shell shows the stopped state on it; the test driver sets either state without the core, reports the core state with `core-state`, and `DM_TEST_BACKOFF_MS=initial,cap` in a dev bundle shortens the supervisor's backoff so a test can reach the down state.
   The error card is the core's tree, not a host state.
 - **Root layout composes by reference.**
   A layout's tree places widgets with `slot(id)` nodes; the shell splices each widget's tree into its slot, so a widget update never re-runs the layout module.
@@ -144,7 +146,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
   The painter follows the system appearance, read each time the popover opens.
-  Its tests require a Metal device in a macOS GUI session ([development setup](docs/development.md)) and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, and the core's error-card tree in light and dark at 1x and 2x.
+  Its tests require a Metal device in a macOS GUI session ([development setup](docs/development.md)) and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, each core banner, and the core's error-card tree in light and dark at 1x and 2x.
   `PATH="$(toolchain/toolchain.sh bin):$PATH" DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
   How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**

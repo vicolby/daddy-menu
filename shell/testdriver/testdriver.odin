@@ -8,7 +8,7 @@
 // applies whatever the supervisor has delivered, so a test polls tree-summary until the widgets it expects are there.
 //
 // Commands arrive one per line on stdin and each is answered on stdout.
-// A command is answered "ok", except put-tree returns "ok stored" or "ok unchanged".
+// A command is answered "ok", except put-tree returns "ok stored" or "ok unchanged", and core-state returns "ok <state>".
 // Failures return "error: <why>". A query is answered "ok <n>" followed by n lines.
 // Pending frames are recorded before the reply is printed. Input is recorded locally, not sent to the core.
 //
@@ -18,6 +18,7 @@
 //	remove <widget>               drop a widget, as the core's widget-removed message does
 //	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center
 //	type <text>                   record non-empty text while the popover is visible
+//	core-state                    the store's displayed state: connected, restarting, or down
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, pending, painted, and host state
 //	tree-bytes <widget>           the retained tree as hex
 //	draw-list                     the last draw list the recording painter was given
@@ -186,6 +187,9 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 			d.frame_wanted = true
 		}
 		return {head = "ok"}
+	case "core-state":
+		state := strings.to_lower(fmt.tprintf("%v", retained.core_state(&d.store)), context.temp_allocator)
+		return {head = fmt.aprintf("ok %s", state, allocator = allocator)}
 	case "open-popover":
 		popover.open(d.popover)
 		return {head = "ok"}

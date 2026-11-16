@@ -10,6 +10,8 @@ import wire "../wire"
 
 BACKOFF_INITIAL :: 250 * time.Millisecond
 BACKOFF_CAP :: 30 * time.Second
+// STABLE_AFTER is how long a core must stay connected for its next crash to count as a first one.
+STABLE_AFTER :: 60 * time.Second
 CONNECT_TIMEOUT :: 5 * time.Second
 CONNECT_RETRY :: 5 * time.Millisecond
 HANDSHAKE_TIMEOUT :: 5 * time.Second
@@ -54,7 +56,7 @@ State_Kind :: enum {
 // State is what the supervisor can truthfully say about the core.
 // Connected carries version and pid.
 // Restarting carries attempt, delay, and reason.
-// Down is terminal and carries reason.
+// Down is terminal and carries reason. It is reported when a restart would wait the backoff cap, and when the core is refused.
 // reason is valid until the next call to next.
 State :: struct {
 	kind:    State_Kind,
@@ -74,24 +76,37 @@ Event :: union {
 // Supervisor is driven by one thread calling next.
 // send may be called from any other thread: lock orders it against the wire opening and closing.
 Supervisor :: struct {
-	lock:        sync.Mutex,
-	clock:       Clock,
-	spawner:     Spawner,
-	sockets:     Sockets,
-	socket_path: string,
-	state:       State,
-	conn:        io.Stream,
-	pid:         int,
-	reason_buf:  [256]byte,
+	lock:            sync.Mutex,
+	clock:           Clock,
+	spawner:         Spawner,
+	sockets:         Sockets,
+	socket_path:     string,
+	state:           State,
+	conn:            io.Stream,
+	pid:             int,
+	// connected_at is when the wire last opened, so a crash after a long run starts the backoff over.
+	connected_at:    time.Duration,
+	backoff_initial: time.Duration,
+	backoff_cap:     time.Duration,
+	reason_buf:      [256]byte,
 }
 
 init :: proc(s: ^Supervisor, clock: Clock, spawner: Spawner, sockets: Sockets, socket_path: string) {
 	s^ = Supervisor {
-		clock       = clock,
-		spawner     = spawner,
-		sockets     = sockets,
-		socket_path = socket_path,
+		clock           = clock,
+		spawner         = spawner,
+		sockets         = sockets,
+		socket_path     = socket_path,
+		backoff_initial = BACKOFF_INITIAL,
+		backoff_cap     = BACKOFF_CAP,
 	}
+}
+
+// set_backoff replaces the first delay and the cap, for a development build that must reach the cap quickly.
+// Call it before the first next.
+set_backoff :: proc(s: ^Supervisor, initial, cap: time.Duration) {
+	s.backoff_initial = initial
+	s.backoff_cap = cap
 }
 
 // next blocks until the next message or change of state and returns it.
@@ -184,6 +199,7 @@ start :: proc(s: ^Supervisor) -> State {
 		pid     = s.pid,
 		attempt = s.state.attempt,
 	}
+	s.connected_at = s.clock.now(s.clock.data)
 	return s.state
 }
 
@@ -233,15 +249,27 @@ negotiate :: proc(local, peer: wire.Hello, buf: []byte) -> (version: Version, re
 }
 
 // restart ends whatever is left of the current core and schedules the next one.
+// A restart that would wait the backoff cap is Down instead: the core has failed too many times in a row to be worth
+// another try, and the state says so.
 @(private)
 restart :: proc(s: ^Supervisor, reason: string) -> State {
 	sync.guard(&s.lock)
+	was_stable := s.state.kind == .Connected && s.clock.now(s.clock.data) - s.connected_at >= STABLE_AFTER
 	release(s)
-	attempt := s.state.attempt + 1
+	attempt := 1 if was_stable else s.state.attempt + 1
+	delay := backoff(attempt, s.backoff_initial, s.backoff_cap)
+	if delay >= s.backoff_cap {
+		s.state = State {
+			kind    = .Down,
+			attempt = attempt,
+			reason  = fmt.bprintf(s.reason_buf[:], "the core stopped %d times in a row: %s", attempt, reason),
+		}
+		return s.state
+	}
 	s.state = State {
 		kind    = .Restarting,
 		attempt = attempt,
-		delay   = backoff(attempt),
+		delay   = delay,
 		reason  = reason,
 	}
 	return s.state
@@ -261,13 +289,13 @@ release :: proc(s: ^Supervisor) {
 }
 
 @(private)
-backoff :: proc(attempt: int) -> time.Duration {
-	delay := BACKOFF_INITIAL
+backoff :: proc(attempt: int, initial, cap: time.Duration) -> time.Duration {
+	delay := initial
 	for _ in 1 ..< attempt {
 		delay *= 2
-		if delay >= BACKOFF_CAP {
-			return BACKOFF_CAP
+		if delay >= cap {
+			return cap
 		}
 	}
-	return delay
+	return min(delay, cap)
 }

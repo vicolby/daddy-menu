@@ -407,10 +407,10 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 	}
 	cmd, l := startShell(t, dir)
 	l.waitFor(`shell: core down: protocol mismatch: shell speaks 1\.0, core speaks 9\.3`)
-	l.waitEnd(hangGuard)
-	var exit *exec.ExitError
-	if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		t.Fatalf("shell exit: %v", err)
+	// The shell stays up, so the popover can say how to recover.
+	time.Sleep(200 * time.Millisecond)
+	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("the shell ended with the core down: %v", err)
 	}
 	if containsLine(l.seen, `restarting`) {
 		t.Fatalf("a mismatch was retried, saw:\n%s", strings.Join(l.seen, "\n"))
@@ -514,10 +514,11 @@ type driver struct {
 	replies *bufio.Scanner
 }
 
-func startDriver(t *testing.T) (*exec.Cmd, *logs, *driver) {
+func startDriver(t *testing.T, env ...string) (*exec.Cmd, *logs, *driver) {
 	t.Helper()
 	cmd := exec.Command(filepath.Join(binaries(t), "shell"), "--test-driver")
 	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
+	cmd.Env = append(cmd.Env, env...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

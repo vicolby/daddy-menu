@@ -373,6 +373,121 @@ exec %q "$@"
 	}
 }
 
+func TestSaturatedSyncBuildsDoNotBlockHealthyWidgetEvents(t *testing.T) {
+	r := newRig(t)
+	r.counter("counter")
+	reg := r.start()
+	r.drain()
+	for i := range 4 {
+		r.widget(fmt.Sprintf("cold%d", i), "new")
+	}
+	tinygo, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(r.scratch, "bin")
+	started, release := filepath.Join(r.scratch, "started"), filepath.Join(r.scratch, "release")
+	if err := os.MkdirAll(started, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(bin, "tinygo"), fmt.Sprintf(`#!/bin/sh
+if [ "$1" = build ]; then
+ case "$PWD" in
+  */cold[0-3]/view)
+   module_dir=${PWD%%/view}
+   : > "$DM_BUILD_STARTED/${module_dir##*/}"
+   while [ ! -f "$DM_BUILD_RELEASE" ]; do sleep 0.01; done
+   ;;
+ esac
+fi
+exec %q "$@"
+`, tinygo))
+	if err := os.Chmod(filepath.Join(bin, "tinygo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DM_BUILD_STARTED", started)
+	t.Setenv("DM_BUILD_RELEASE", release)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	previousProcs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(previousProcs)
+	synced := make(chan error, 1)
+	syncDone := make(chan struct{})
+	go func() { defer close(syncDone); synced <- reg.Sync(ctx) }()
+	defer func() { cancel(); <-syncDone }()
+	deadline := time.Now().Add(30 * time.Second)
+	for i := range 4 {
+		for {
+			if _, err := os.Stat(filepath.Join(started, fmt.Sprintf("cold%d", i))); err == nil {
+				break
+			} else if !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("four builds never occupied all build slots")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	for _, step := range []struct {
+		event abi.Event
+		want  string
+	}{
+		{abi.Event{Kind: abi.EventPress, Handler: 1, Payload: []byte("p")}, "count=1 shown=1 last=p"},
+		{abi.Event{Kind: abi.EventShown}, "count=1 shown=2 last=p"},
+		{abi.Event{Kind: abi.EventPress, Handler: 2}, ""},
+		{abi.Event{Kind: abi.EventPress, Handler: 1}, ""},
+	} {
+		delivered := make(chan error, 1)
+		deliveryDone := make(chan struct{})
+		go func() { defer close(deliveryDone); delivered <- reg.Deliver(ctx, "counter", step.event) }()
+		defer func() { cancel(); <-deliveryDone }()
+		select {
+		case err := <-delivered:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("saturated build slots blocked healthy widget event")
+		}
+		got := r.drain()
+		if step.want != "" {
+			if states := states(t, got, "counter"); !slices.Equal(states, []string{step.want}) {
+				t.Fatalf("healthy event sent %q, want %q", states, step.want)
+			}
+		} else if step.event.Handler == 2 {
+			if len(got) != 1 || got[0] != any(wire.WidgetStopped{ExtensionID: "counter"}) {
+				t.Fatalf("cut-off sent %v", got)
+			}
+		} else if len(got) != 0 {
+			t.Fatalf("stopped widget took input: %v", got)
+		}
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	got := r.drain()
+	for i := range 4 {
+		id := fmt.Sprintf("cold%d", i)
+		if trees := states(t, got, id); !slices.Equal(trees, []string{"new"}) {
+			t.Fatalf("%s sent %q", id, trees)
+		}
+	}
+	if states := states(t, got, "counter"); len(states) != 0 {
+		t.Fatalf("queued sync restarted stopped widget: %q", states)
+	}
+	if err := reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventShown}); err != nil {
+		t.Fatal(err)
+	}
+	if got := states(t, r.drain(), "counter"); !slices.Equal(got, []string{"count=0 shown=1 last="}) {
+		t.Fatalf("shown after sync sent %q", got)
+	}
+}
+
 func TestSyncRacingWithCutOffDoesNotRestartTheWidget(t *testing.T) {
 	r := newRig(t)
 	r.counter("counter")

@@ -197,14 +197,15 @@ func (r *Registry) Sync(ctx context.Context) error {
 		wg.Add(1)
 		go func(id string, w *widget) {
 			defer wg.Done()
-			w.mu.Lock()
-			defer w.mu.Unlock()
-			if w.stopped || w.retired {
-				return
-			}
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():
+				return
+			}
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if w.stopped || w.retired {
+				<-slots
 				return
 			}
 			o := r.prepare(ctx, id, w)

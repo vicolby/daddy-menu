@@ -172,17 +172,11 @@ func (r *Registry) Sync(ctx context.Context) error {
 		todo[i] = w
 	}
 	r.mu.Unlock()
+	for _, w := range removed {
+		w.close(ctx)
+	}
 	for _, id := range slices.Sorted(mapKeys(removed)) {
-		w := removed[id]
-		w.mu.Lock()
-		w.retired = true
-		if w.inst != nil {
-			w.inst.Close(ctx)
-			w.inst = nil
-		}
-		err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id})
-		w.mu.Unlock()
-		if err != nil {
+		if err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id}); err != nil {
 			return err
 		}
 	}
@@ -468,17 +462,21 @@ func (r *Registry) Close() {
 	r.mu.Unlock()
 	ctx := context.Background()
 	for _, w := range widgets {
-		w.mu.Lock()
-		w.retired = true
-		if w.inst != nil {
-			w.inst.Close(ctx)
-			w.inst = nil
-		}
-		w.mu.Unlock()
-		w.srv.close(ctx)
+		w.close(ctx)
 	}
 	r.host.Close(ctx)
 	r.jobs.Wait()
+}
+
+func (w *widget) close(ctx context.Context) {
+	w.srv.close(ctx)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.retired = true
+	if w.inst != nil {
+		w.inst.Close(ctx)
+		w.inst = nil
+	}
 }
 
 // discover returns the ids of the workspace's extensions in built-in column order.

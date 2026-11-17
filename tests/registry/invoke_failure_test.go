@@ -2,14 +2,18 @@ package registry_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/wire"
 )
 
 // rawViewSource is a view whose exports call the invoke import directly, the way no SDK context lets them: render does
-// when told to, and on_message always does. on_event invokes echo on shown, so on_message runs once.
+// when armed by press 1, and on_message always does. Press 2 invokes echo to reach on_message.
 const rawViewSource = `package main
 
 import (
@@ -49,10 +53,12 @@ func render(ptr, n uint32) uint64 {
 //go:wasmexport on_event
 func onEvent(ptr, n uint32) uint64 {
 	if ev, ok := view.DecodeEvent(unsafe.Slice((*byte)(unsafe.Pointer(uintptr(ptr))), n)); ok && ev.Kind == view.EventPress {
-		armed = true
-		return 0
+		if ev.Handler == 1 {
+			armed = true
+		} else {
+			ask()
+		}
 	}
-	ask()
 	return 0
 }
 
@@ -68,15 +74,74 @@ func TestInvokeFromRenderIsACutOff(t *testing.T) {
 	r.extension("raw", rawViewSource)
 	r.server("raw", fetcherServer)
 	reg := r.start()
-	// Launch: render ok, shown invokes (legal), the answer reaches on_message, which invokes (illegal).
-	r.waitStopped("raw")
 
-	// The fresh instance renders again; arm it through a press, so its next render invokes and is cut off.
-	ctx := context.Background()
-	if err := reg.Shown(ctx); err != nil {
+	if err := reg.Deliver(context.Background(), "raw", press(1)); err != nil {
 		t.Fatal(err)
 	}
 	r.waitStopped("raw")
+}
+
+func TestInvokeFromOnMessageIsACutOff(t *testing.T) {
+	r := newRig(t)
+	r.extension("raw", rawViewSource)
+	r.server("raw", fetcherServer)
+	reg := r.start()
+
+	if err := reg.Deliver(context.Background(), "raw", press(2)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitStopped("raw")
+}
+
+type logWriter func([]byte) (int, error)
+
+func (f logWriter) Write(p []byte) (int, error) { return f(p) }
+
+func TestRemovingAnExtensionStopsItsRunningAndQueuedServerActions(t *testing.T) {
+	r := newRig(t)
+	r.extension("caller", strings.ReplaceAll(fetcherSource, "ctx.Invoke(", `ctx.InvokeExtension("backend", `))
+	r.widget("backend", "server owner")
+	r.server("backend", strings.Replace(fetcherServer, `time.Sleep(300 * time.Millisecond); panic("action panic")`, `server.Log("action started"); for {}`, 1))
+	started := make(chan struct{}, 1)
+	ctx := context.Background()
+	reg, err := registry.Start(ctx, registry.Config{
+		Workspace: r.workspace,
+		StateDir:  r.stateDir,
+		Out:       r.srv,
+		Log: logWriter(func(p []byte) (int, error) {
+			if strings.Contains(string(p), "action started") {
+				started <- struct{}{}
+			}
+			return len(p), nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reg.Close)
+	r.waitText("caller", "msgs=ok:echo:shown")
+	if err := reg.Deliver(ctx, "caller", press(3)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(hangGuard):
+		t.Fatal("the server action never started")
+	}
+	if err := os.RemoveAll(filepath.Join(r.workspace, "backend")); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 3; i++ {
+		seen := r.waitText("caller", "msgs=ok:echo:shown|")
+		got := texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree)[0]
+		want := "clicks=0 msgs=ok:echo:shown" + strings.Repeat(`|err:extension "backend" was removed`, i)
+		if got != want {
+			t.Fatalf("server removal answer %d = %q, want %q", i, got, want)
+		}
+	}
 }
 
 func TestBuildFailureOfTheServerAnswersThePendingInvokeWithTheSanitizedError(t *testing.T) {

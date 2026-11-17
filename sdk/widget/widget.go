@@ -45,10 +45,10 @@ var (
 	out []byte
 )
 
-// OnEvent sets the handler for user input and the shown event. Call it from init or main.
+// OnEvent sets the handler for user input and the shown event. Call it from init.
 func OnEvent(h func(*Context, view.Event)) { onEvent = h }
 
-// OnMessage sets the handler for server-action answers. Call it from init or main.
+// OnMessage sets the handler for server-action answers. Call it from init.
 func OnMessage(h func(Message)) { onMessage = h }
 
 //lint:ignore U1000 Used only by the wasip1 exports.

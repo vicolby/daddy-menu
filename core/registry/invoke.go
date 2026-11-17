@@ -112,6 +112,13 @@ func (r *Registry) serve(id string, w *widget) {
 			s.mu.Unlock()
 		}
 		res, err := inst.Call(r.life, exthost.Action, abi.EncodeAction(call.action, call.input))
+		s.mu.Lock()
+		closed = s.closed
+		s.mu.Unlock()
+		if closed {
+			r.refuse(call, fmt.Sprintf("extension %q was removed", id))
+			continue
+		}
 		var cut *exthost.CutOff
 		var missing *exthost.NoExportError
 		switch {

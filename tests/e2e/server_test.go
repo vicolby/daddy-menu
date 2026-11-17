@@ -13,8 +13,7 @@ func TestAServerResultIsShownAfterThePopoverOpens(t *testing.T) {
 	_, l, d := startDriverIn(t, home)
 	l.waitFor(`shell: connected to core`)
 
-	want := "answer=hello from server to popover"
-	waitText := func() {
+	waitText := func(want string) {
 		t.Helper()
 		deadline := time.Now().Add(hangGuard)
 		got := ""
@@ -26,8 +25,8 @@ func TestAServerResultIsShownAfterThePopoverOpens(t *testing.T) {
 		}
 		t.Fatalf("the widget shows %q, want %q", got, want)
 	}
-	waitText()
+	waitText("answer=hello from server to popover #1")
 
 	d.do("open-popover")
-	waitText()
+	waitDrawn(t, d, `"answer=hello from server to popover #2"`)
 }

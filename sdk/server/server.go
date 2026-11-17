@@ -15,7 +15,7 @@ var actions = map[string]func([]byte) ([]byte, error){}
 
 // Action registers name. A view reaches it through invoke; it runs under the 20 s action deadline, one call at a time.
 // A returned error is answered to the view as the invoke's failure text, so it must not carry a secret.
-// Call it from init or main.
+// Call it from init.
 func Action(name string, h func(input []byte) ([]byte, error)) {
 	if _, dup := actions[name]; dup {
 		panic(fmt.Sprintf("server: action %q is registered twice", name))

@@ -141,6 +141,9 @@ func (r *rig) waitText(id, want string) []any {
 			if w, ok := msg.(wire.WidgetTree); ok && w.ExtensionID == id && strings.Contains(texts(r.t, w.Tree)[0], want) {
 				return seen
 			}
+			if w, ok := msg.(wire.WidgetStopped); ok && w.ExtensionID == id && want != "" {
+				r.t.Fatalf("%s stopped while waiting for %q; saw %v", id, want, seen)
+			}
 		case <-timeout:
 			r.t.Fatalf("timed out waiting for a tree for %s containing %q; saw %v", id, want, seen)
 		}
@@ -335,10 +338,12 @@ func TestBusySharedServerFailsTheWholeBatchOnCutOff(t *testing.T) {
 	if !strings.Contains(line, want) {
 		t.Fatalf("batch answers = %q, want %q", line, want)
 	}
+	t.Logf("shared server batch rendered: %s", line)
 	if err := reg.Deliver(ctx, "batch", press(4)); err != nil {
 		t.Fatal(err)
 	}
-	r.waitText("batch", stopped+"|ok:1 kept= replies=4")
+	seen = r.waitText("batch", stopped+"|ok:1 kept= replies=4")
+	t.Logf("replacement server rendered: %s", texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree)[0])
 }
 
 // A handler may keep the payload of a press for its next render, though the host frees the event's memory when

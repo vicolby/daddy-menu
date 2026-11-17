@@ -210,7 +210,7 @@ The marking on data a widget shows that is no longer current, instead of passing
 _Avoid_: cached, outdated
 
 **Stopped responding**:
-The state of a widget whose running view or server instance was cut off. A cut-off view shows it until that view's next tree.
+The host state shown when a widget's view instance was cut off. Recovery and server cut-offs follow the [extension limits](ARCHITECTURE.md#extension-limits).
 _Avoid_: crashed, frozen, hung
 
 **Error card**:

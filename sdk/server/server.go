@@ -16,6 +16,7 @@ var actions = map[string]func([]byte) ([]byte, error){}
 
 // Action registers name. A view reaches it through invoke; it runs under the 20 s action deadline, one call at a time.
 // A returned error is answered to the view as the invoke's failure text, so it must not carry a secret.
+// The handler receives its own copy of input and may retain it after returning.
 // Call it from init.
 func Action(name string, h func(input []byte) ([]byte, error)) {
 	if _, dup := actions[name]; dup {

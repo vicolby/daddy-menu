@@ -48,6 +48,7 @@ var (
 )
 
 // OnEvent sets the handler for user input and the shown event. Call it from init.
+// The handler receives a copy of the event payload and may retain it after returning.
 func OnEvent(h func(*Context, view.Event)) { onEvent = h }
 
 // OnMessage sets the handler for server-action answers. Call it from init.

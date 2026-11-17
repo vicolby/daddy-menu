@@ -231,6 +231,7 @@ The core runs each call, including instantiation, with a context deadline and wa
 
 - **One call at a time per instance.**
   A wazero module instance does not take concurrent calls, so the core queues calls into each instance and runs them in order.
+  Invokes from one `on_event` are appended as a single batch per target server, including when that server is already running another call.
   Each deadline starts when its call begins executing, not when it is queued, so a call is never cut off for time spent waiting; a queued `invoke` waits only for the calls ahead of it on the same server instance, each bounded by its own deadline (up to 30 s behind a `background` tick).
   An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
 - **Cut off means closed.**
@@ -238,7 +239,7 @@ The core runs each call, including instantiation, with a context deadline and wa
   Each queued `invoke` is answered through `on_message` with a "stopped responding" error, and queued view calls are dropped. A server cut-off leaves its view running to handle those errors.
   A server result whose issuing view instance was closed is discarded.
   A cut-off view ignores input and stays stopped through ordinary registry syncs. Its next `shown` loads a fresh instance, calls `on_event`, then renders; that tree is sent as described under [Rendering](#rendering). A view without `on_event` renders directly on recovery.
-  A cut-off server module is re-instantiated by its next `invoke` or `background` tick; if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.
+  The failed server instance is forgotten atomically with taking its pending invokes, so later invokes can use a fresh instance. A cut-off server module is re-instantiated by its next `invoke` (or, once implemented, `background` tick); if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.
   A cut-off root layout falls back to the built-in column with the reason visible, as in build and load step 5, and is re-instantiated on the next popover open or change to the widget list.
 
 Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.

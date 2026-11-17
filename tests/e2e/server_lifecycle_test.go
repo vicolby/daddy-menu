@@ -133,7 +133,12 @@ func waitProbe(t *testing.T, d *driver, want string) string {
 
 func pressProbe(t *testing.T, d *driver, label string) {
 	t.Helper()
-	raw, err := hex.DecodeString(d.query("tree-bytes probe")[0])
+	pressServerWidget(t, d, "probe", label)
+}
+
+func pressServerWidget(t *testing.T, d *driver, id, label string) {
+	t.Helper()
+	raw, err := hex.DecodeString(d.query("tree-bytes " + id)[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +150,7 @@ func pressProbe(t *testing.T, d *driver, label string) {
 		if n.Kind == abi.KindButton {
 			for _, p := range n.Props {
 				if p.ID == abi.PropText && p.Str == label {
-					if reply := d.do("click probe " + strconv.FormatUint(n.Key, 10)); reply != "ok" {
+					if reply := d.do("click " + id + " " + strconv.FormatUint(n.Key, 10)); reply != "ok" {
 						t.Fatal(reply)
 					}
 					t.Logf("shell click: %s", label)

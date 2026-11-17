@@ -10,8 +10,9 @@ package abi
 //	dm_view.clock() u64              is the wall clock in Unix nanoseconds.
 //	dm_view.invoke(ext_ptr, ext_len, action_ptr, action_len, input_ptr, input_len) u32
 //	                                 asks a server action to run and returns the id its on_message answer carries. An
-//	                                 empty extension names the caller's own. It is legal only while on_event runs, and any
-//	                                 other call traps and cuts the instance off. The answer arrives as one on_message.
+//	                                 empty extension names the caller's own; otherwise it names any installed extension.
+//	                                 It is legal only while on_event runs, and any other call traps and cuts the instance
+//	                                 off. The answer arrives as one on_message.
 //	dm_server.log(ptr, len)          as dm_view.log.
 //	dm_server.clock() u64            as dm_view.clock.
 

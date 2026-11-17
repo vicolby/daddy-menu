@@ -14,6 +14,7 @@ var calls int
 func init() {
 	server.Action("greet", func(in []byte) ([]byte, error) {
 		calls++
+		server.Log("greet reply #" + strconv.Itoa(calls))
 		return []byte("hello from server to " + string(in) + " #" + strconv.Itoa(calls)), nil
 	})
 }

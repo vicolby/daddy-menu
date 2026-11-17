@@ -167,8 +167,10 @@ func startCore(t *testing.T) (*exec.Cmd, *logs, string) {
 func startShell(t *testing.T, dir string, env ...string) (*exec.Cmd, *logs) {
 	t.Helper()
 	cmd := exec.Command(filepath.Join(dir, "shell"))
-	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
+	// The shell creates its own private socket directory. Another nested temp directory can exceed Unix socket limits.
+	cmd.Env = append(os.Environ(), "TMPDIR="+os.TempDir(), "HOME="+shortTemp(t))
 	cmd.Env = append(cmd.Env, env...)
+	shareCompilerCache(t, cmd.Env)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -523,8 +525,9 @@ func startDriver(t *testing.T, env ...string) (*exec.Cmd, *logs, *driver) {
 func startDriverIn(t *testing.T, home string, env ...string) (*exec.Cmd, *logs, *driver) {
 	t.Helper()
 	cmd := exec.Command(filepath.Join(binaries(t), "shell"), "--test-driver")
-	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+home)
+	cmd.Env = append(os.Environ(), "TMPDIR="+os.TempDir(), "HOME="+home)
 	cmd.Env = append(cmd.Env, env...)
+	shareCompilerCache(t, cmd.Env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -542,6 +545,29 @@ func startDriverIn(t *testing.T, home string, env ...string) (*exec.Cmd, *logs, 
 	replies := bufio.NewScanner(stdout)
 	replies.Buffer(nil, int(^uint(0)>>1))
 	return cmd, l, &driver{t: t, stdin: stdin, replies: replies}
+}
+
+// shareCompilerCache keeps cold TinyGo builds from repeating for every disposable HOME. Application state still
+// lives in each HOME's private .daddy-menu. The cache is disposable and removed with the run's dev bundle.
+func shareCompilerCache(t *testing.T, env []string) {
+	t.Helper()
+	home := ""
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, "HOME="); ok {
+			home = value
+		}
+	}
+	cache := filepath.Join(buildDir, "compiler-cache")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "Library"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "Library", "Caches")
+	if err := os.Symlink(cache, link); err != nil && !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
 }
 
 // do sends one command and returns its reply.

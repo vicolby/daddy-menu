@@ -6,7 +6,8 @@
 // Modules are reactors built with TinyGo's -buildmode=c-shared. A module records its ABI version
 // through the marker contract in sdk/abi/marker.go. It must export linear memory named memory,
 // _initialize() with no result, malloc(u32) -> u32, and free(u32) with no result.
-// View entry points (Render through Restore in limits.go) are optional exports with the signature
+// View entry points (Render through Restore in limits.go) and the server action entry point
+// (sdk/abi/host.go) are optional exports with the signature
 //
 //	func(in_ptr, in_len u32) u64
 //

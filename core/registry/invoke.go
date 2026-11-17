@@ -36,17 +36,24 @@ type invocation struct {
 	input  []byte
 }
 
-// dispatch queues the invokes issuer's on_event made on their target servers, in order. Every invoke is queued before
-// any server starts, so a server that is cut off by the first one finds the rest of the batch waiting and fails it.
 func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instance, invokes []exthost.Invoke) {
-	var spawn []*widget
-	var spawnID []string
+	batches := make(map[string][]invocation)
+	var targets []string
 	for _, inv := range invokes {
 		target := inv.Extension
 		if target == "" {
 			target = fromID
 		}
 		call := invocation{from: from, fromID: fromID, issuer: issuer, id: inv.ID, action: inv.Action, input: inv.Input}
+		if _, ok := batches[target]; !ok {
+			targets = append(targets, target)
+		}
+		batches[target] = append(batches[target], call)
+	}
+	var spawn []*widget
+	var spawnID []string
+	for _, target := range targets {
+		calls := batches[target]
 		r.mu.Lock()
 		w, closed := r.widgets[target], r.closed
 		if !closed && w == nil {
@@ -59,12 +66,14 @@ func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instanc
 		if w == nil {
 			go func() {
 				defer r.jobs.Done()
-				r.refuse(call, fmt.Sprintf("extension %q is not installed", target))
+				for _, call := range calls {
+					r.refuse(call, fmt.Sprintf("extension %q is not installed", target))
+				}
 			}()
 			continue
 		}
 		w.srv.mu.Lock()
-		w.srv.queue = append(w.srv.queue, call)
+		w.srv.queue = append(w.srv.queue, calls...)
 		start := !w.srv.running
 		w.srv.running = true
 		w.srv.mu.Unlock()

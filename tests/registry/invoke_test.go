@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -268,6 +269,76 @@ func TestFastCutOffFailsTheRestOfItsBatchAndTheNextInvokeReinstantiates(t *testi
 		t.Fatal(err)
 	}
 	r.waitText("fetcher", strings.Repeat(stopped, 3)+"|ok:1 ")
+}
+
+func TestBusySharedServerFailsTheWholeBatchOnCutOff(t *testing.T) {
+	r := newRig(t)
+	caller := strings.ReplaceAll(fetcherSource, "ctx.Invoke(", `ctx.InvokeExtension("backend", `)
+	r.extension("first", caller)
+	batch := strings.Replace(caller, `ctx.InvokeExtension("backend", "echo", []byte("shown"))`, "", 1)
+	batch = strings.Replace(batch, `ctx.InvokeExtension("backend", "panic", nil)`, `
+		defer fmt.Println("batch ready")
+		ctx.InvokeExtension("backend", "panic", nil)
+		for i := 0; i < 4096; i++ {
+			ctx.InvokeExtension("absent", "echo", nil)
+		}`, 1)
+	batch = strings.Replace(batch, "func onMessage(m widget.Message) {", `func onMessage(m widget.Message) {
+	if strings.Contains(m.Err, "is not installed") {
+		return
+	}`, 1)
+	batch = strings.Replace(batch, "kept=%s", "kept=%s replies=%d", 1)
+	batch = strings.Replace(batch, `strings.Join(msgs, "|"), kept)`, `strings.Join(msgs, "|"), kept, len(msgs))`, 1)
+	r.extension("batch", batch)
+	r.widget("backend", "server owner")
+	r.server("backend", strings.Replace(fetcherServer, "time.Sleep(500 * time.Millisecond)", `server.Log("busy"); time.Sleep(time.Millisecond)`, 1))
+	busy, release := make(chan struct{}), make(chan struct{})
+	ctx := context.Background()
+	reg, err := registry.Start(ctx, registry.Config{
+		Workspace: r.workspace,
+		StateDir:  r.stateDir,
+		Out:       r.srv,
+		Log: logWriter(func(p []byte) (int, error) {
+			switch {
+			case strings.Contains(string(p), "extension backend: busy"):
+				close(busy)
+				select {
+				case <-release:
+				case <-time.After(hangGuard):
+					t.Error("the second caller never released the busy server")
+				}
+			case strings.Contains(string(p), "batch ready"):
+				close(release)
+			}
+			return len(p), nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reg.Close)
+	r.waitText("first", "msgs=ok:echo:shown")
+	if err := reg.Deliver(ctx, "first", press(5)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-busy:
+	case <-time.After(hangGuard):
+		t.Fatal("the shared server never started the first caller's action")
+	}
+	if err := reg.Deliver(ctx, "batch", press(8)); err != nil {
+		t.Fatal(err)
+	}
+	seen := r.waitText("batch", "replies=3")
+	line := texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree)[0]
+	stopped := `err:The server for "backend" stopped responding`
+	want := "msgs=" + strings.Join([]string{stopped, stopped, stopped}, "|") + " kept= replies=3"
+	if !strings.Contains(line, want) {
+		t.Fatalf("batch answers = %q, want %q", line, want)
+	}
+	if err := reg.Deliver(ctx, "batch", press(4)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitText("batch", stopped+"|ok:1 kept= replies=4")
 }
 
 // A handler may keep the payload of a press for its next render, though the host frees the event's memory when

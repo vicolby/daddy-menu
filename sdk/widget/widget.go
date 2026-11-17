@@ -7,6 +7,8 @@
 package widget
 
 import (
+	"bytes"
+
 	"github.com/vicolby/daddy-menu/sdk/abi"
 	"github.com/vicolby/daddy-menu/sdk/view"
 )
@@ -57,6 +59,8 @@ func handleEvent(input []byte) {
 	if !ok {
 		panic("widget: on_event input does not decode")
 	}
+	// The input is host memory freed when the export returns, and a handler may keep the payload for a later render.
+	ev.Payload = bytes.Clone(ev.Payload)
 	if onEvent != nil {
 		onEvent(&Context{}, ev)
 	}

@@ -36,8 +36,11 @@ type invocation struct {
 	input  []byte
 }
 
-// dispatch queues the invokes issuer's on_event made on their target servers, in order.
+// dispatch queues the invokes issuer's on_event made on their target servers, in order. Every invoke is queued before
+// any server starts, so a server that is cut off by the first one finds the rest of the batch waiting and fails it.
 func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instance, invokes []exthost.Invoke) {
+	var spawn []*widget
+	var spawnID []string
 	for _, inv := range invokes {
 		target := inv.Extension
 		if target == "" {
@@ -46,12 +49,12 @@ func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instanc
 		call := invocation{from: from, fromID: fromID, issuer: issuer, id: inv.ID, action: inv.Action, input: inv.Input}
 		r.mu.Lock()
 		w, closed := r.widgets[target], r.closed
-		if !closed {
+		if !closed && w == nil {
 			r.jobs.Add(1)
 		}
 		r.mu.Unlock()
 		if closed {
-			return
+			break
 		}
 		if w == nil {
 			go func() {
@@ -62,14 +65,27 @@ func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instanc
 		}
 		w.srv.mu.Lock()
 		w.srv.queue = append(w.srv.queue, call)
-		spawn := !w.srv.running
+		start := !w.srv.running
 		w.srv.running = true
 		w.srv.mu.Unlock()
-		if spawn {
-			go r.serve(target, w)
-		} else {
-			r.jobs.Done()
+		if start {
+			spawn, spawnID = append(spawn, w), append(spawnID, target)
 		}
+	}
+	for i, w := range spawn {
+		r.mu.Lock()
+		closed := r.closed
+		if !closed {
+			r.jobs.Add(1)
+		}
+		r.mu.Unlock()
+		if closed {
+			w.srv.mu.Lock()
+			w.srv.queue, w.srv.running = nil, false
+			w.srv.mu.Unlock()
+			continue
+		}
+		go r.serve(spawnID[i], w)
 	}
 }
 
@@ -98,7 +114,7 @@ func (r *Registry) serve(id string, w *widget) {
 			var err error
 			if inst, err = r.loadServer(id); err != nil {
 				// The same module fails the same way for everything waiting, so they share the answer.
-				r.failMany(s, call, err.Error())
+				r.failMany(s, call, err.Error(), nil)
 				continue
 			}
 			s.mu.Lock()
@@ -134,13 +150,10 @@ func (r *Registry) serve(id string, w *widget) {
 			}
 		case errors.As(err, &cut) && r.life.Err() == nil:
 			inst.Close(r.life)
-			s.mu.Lock()
-			if s.inst == inst {
-				s.inst = nil
-			}
-			s.mu.Unlock()
 			r.logf("registry: %s: server: %s", id, r.sanitizer.clean(err.Error()))
-			r.failMany(s, call, fmt.Sprintf("The server for %q stopped responding", id))
+			// The module is forgotten and the queue taken in one step, so an invoke queued after this is not failed
+			// with the ones queued before it and finds no instance to run on.
+			r.failMany(s, call, fmt.Sprintf("The server for %q stopped responding", id), inst)
 		case errors.As(err, &missing):
 			r.refuse(call, "the server module has no actions")
 		case r.life.Err() != nil:
@@ -181,9 +194,13 @@ func (r *Registry) logf(format string, args ...any) {
 	}
 }
 
-// failMany answers call and every invoke queued behind it on s with text.
-func (r *Registry) failMany(s *server, call invocation, text string) {
+// failMany answers call and every invoke queued behind it on s with text. A non-nil dead is the instance that was cut
+// off, which s forgets in the same step that takes the queue.
+func (r *Registry) failMany(s *server, call invocation, text string, dead *exthost.Instance) {
 	s.mu.Lock()
+	if dead != nil && s.inst == dead {
+		s.inst = nil
+	}
 	rest := s.queue
 	s.queue = nil
 	s.mu.Unlock()

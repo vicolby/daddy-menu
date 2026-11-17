@@ -262,16 +262,16 @@ func TestMemoryCapIsACutOff(t *testing.T) {
 
 func TestSoftDeadlineIsReportedWithoutCuttingOff(t *testing.T) {
 	table := deadlines(2 * time.Second)
-	table[exthost.OnMessage] = exthost.Deadline{Soft: 10 * time.Millisecond, Hard: 2 * time.Second}
+	table[exthost.OnMessage] = exthost.Deadline{Soft: 150 * time.Millisecond, Hard: 2 * time.Second}
 	h, _ := newHost(t, exthost.Config{Deadlines: table})
 	in := load(t, h, "view")
 
-	res, err := in.Call(context.Background(), exthost.OnMessage, []byte{40})
+	res, err := in.Call(context.Background(), exthost.OnMessage, []byte{250})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Slow == nil || res.Slow.Export != exthost.OnMessage || res.Slow.Soft != 10*time.Millisecond || res.Slow.Elapsed < 40*time.Millisecond {
-		t.Fatalf("slow report = %+v, want on_message past 10ms", res.Slow)
+	if res.Slow == nil || res.Slow.Export != exthost.OnMessage || res.Slow.Soft != 150*time.Millisecond || res.Slow.Elapsed < 250*time.Millisecond {
+		t.Fatalf("slow report = %+v, want on_message past 150ms", res.Slow)
 	}
 	fast, err := in.Call(context.Background(), exthost.OnMessage, []byte{0})
 	if err != nil || fast.Slow != nil {

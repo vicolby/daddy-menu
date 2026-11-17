@@ -31,6 +31,7 @@ var (
 	out    []byte
 	clicks int
 	msgs   []string
+	kept   []byte
 )
 
 func init() {
@@ -59,6 +60,12 @@ func onEvent(ctx *widget.Context, ev view.Event) {
 		ctx.Invoke("slow", nil)
 	case 7:
 		clicks++
+	case 8:
+		ctx.Invoke("panic", nil)
+		ctx.Invoke("echo", []byte("queued1"))
+		ctx.Invoke("echo", []byte("queued2"))
+	case 9:
+		kept = ev.Payload
 	}
 }
 
@@ -72,7 +79,7 @@ func onMessage(m widget.Message) {
 
 //go:wasmexport render
 func render(ptr, n uint32) uint64 {
-	tree, err := view.Finish(view.Column(view.Text(fmt.Sprintf("clicks=%d msgs=%s", clicks, strings.Join(msgs, "|")))))
+	tree, err := view.Finish(view.Column(view.Text(fmt.Sprintf("clicks=%d msgs=%s kept=%s", clicks, strings.Join(msgs, "|"), kept))))
 	if err != nil {
 		panic(err)
 	}
@@ -101,6 +108,7 @@ func init() {
 	server.Action("count", func([]byte) ([]byte, error) { count++; return []byte(strconv.Itoa(count)), nil })
 	server.Action("fail", func([]byte) ([]byte, error) { return nil, errors.New("no luck") })
 	server.Action("slow", func([]byte) ([]byte, error) { time.Sleep(500 * time.Millisecond); return []byte("slow"), nil })
+	server.Action("panic", func([]byte) ([]byte, error) { panic("action panic") })
 	server.Action("slowpanic", func([]byte) ([]byte, error) { time.Sleep(300 * time.Millisecond); panic("action panic") })
 }
 `
@@ -239,4 +247,43 @@ func TestCutOffServerFailsQueuedInvokesAndTheNextInvokeReinstantiates(t *testing
 		t.Fatal(err)
 	}
 	r.waitText("fetcher", "|ok:1")
+}
+
+// The panic traps at once on a warm server, so it is the first call to finish while its own view is still delivering
+// the batch: the invokes behind it must already be queued to fail with it.
+func TestFastCutOffFailsTheRestOfItsBatchAndTheNextInvokeReinstantiates(t *testing.T) {
+	r := newRig(t)
+	r.fetcher("fetcher")
+	reg := r.start()
+	r.waitText("fetcher", "msgs=ok:echo:shown")
+	ctx := context.Background()
+
+	if err := reg.Deliver(ctx, "fetcher", press(8)); err != nil {
+		t.Fatal(err)
+	}
+	stopped := `|err:The server for "fetcher" stopped responding`
+	r.waitText("fetcher", "msgs=ok:echo:shown"+strings.Repeat(stopped, 3))
+
+	if err := reg.Deliver(ctx, "fetcher", press(4)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitText("fetcher", strings.Repeat(stopped, 3)+"|ok:1 ")
+}
+
+// A handler may keep the payload of a press for its next render, though the host frees the event's memory when
+// on_event returns and reuses it for the next call.
+func TestAViewKeepsAPressPayloadAcrossLaterEvents(t *testing.T) {
+	r := newRig(t)
+	r.fetcher("fetcher")
+	reg := r.start()
+	r.waitText("fetcher", "msgs=ok:echo:shown")
+	ctx := context.Background()
+
+	if err := reg.Deliver(ctx, "fetcher", abi.Event{Kind: abi.EventPress, Handler: 9, Payload: []byte("AAAAAAAA")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Deliver(ctx, "fetcher", abi.Event{Kind: abi.EventPress, Handler: 7, Payload: []byte("BBBBBBBB")}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitText("fetcher", "clicks=1 msgs=ok:echo:shown kept=AAAAAAAA")
 }

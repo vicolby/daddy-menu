@@ -137,7 +137,7 @@ func TestRemovingAnExtensionStopsItsRunningAndQueuedServerActions(t *testing.T) 
 	for i := 1; i <= 3; i++ {
 		seen := r.waitText("caller", "msgs=ok:echo:shown|")
 		got := texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree)[0]
-		want := "clicks=0 msgs=ok:echo:shown" + strings.Repeat(`|err:extension "backend" was removed`, i)
+		want := "clicks=0 msgs=ok:echo:shown" + strings.Repeat(`|err:extension "backend" was removed`, i) + " kept="
 		if got != want {
 			t.Fatalf("server removal answer %d = %q, want %q", i, got, want)
 		}
@@ -204,7 +204,7 @@ func TestResultForAClosedViewInstanceIsDiscarded(t *testing.T) {
 			t.Fatalf("a result for a closed view instance reached its replacement: %q", texts(t, w.Tree)[0])
 		}
 	}
-	if line := texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree)[0]; line != "clicks=0 msgs=ok:echo:shown" {
+	if line := texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree)[0]; line != "clicks=0 msgs=ok:echo:shown kept=" {
 		t.Fatalf("fresh instance shows %q, want only its own answer", line)
 	}
 }

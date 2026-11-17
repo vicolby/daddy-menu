@@ -6,6 +6,7 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/vicolby/daddy-menu/sdk/abi"
@@ -35,7 +36,8 @@ func run(call []byte) []byte {
 	if h == nil {
 		return abi.EncodeResult(abi.MessageError, []byte(fmt.Sprintf("unknown action %q", name)))
 	}
-	out, err := h(input)
+	// The call is host memory freed when the export returns, and an action may keep its input for a later call.
+	out, err := h(bytes.Clone(input))
 	if err != nil {
 		return abi.EncodeResult(abi.MessageError, []byte(err.Error()))
 	}

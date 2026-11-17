@@ -11,9 +11,12 @@ import (
 )
 
 // counterText returns the counter's status line from the tree the shell holds, or "" while it holds none.
-func counterText(t *testing.T, d *driver) string {
+func counterText(t *testing.T, d *driver) string { return textWithPrefix(t, d, "counter", "count=") }
+
+// textWithPrefix returns the first string in widget's tree that starts with prefix, or "" while there is none.
+func textWithPrefix(t *testing.T, d *driver, widget, prefix string) string {
 	t.Helper()
-	if head := d.do("tree-bytes counter"); strings.HasPrefix(head, "error: ") {
+	if head := d.do("tree-bytes " + widget); strings.HasPrefix(head, "error: ") {
 		return ""
 	} else if head != "ok 1" {
 		t.Fatalf("tree-bytes answered %q", head)
@@ -29,7 +32,7 @@ func counterText(t *testing.T, d *driver) string {
 	}
 	for _, n := range tree.Nodes {
 		for _, p := range n.Props {
-			if p.Type == abi.TypeString && strings.HasPrefix(p.Str, "count=") {
+			if p.Type == abi.TypeString && strings.HasPrefix(p.Str, prefix) {
 				return p.Str
 			}
 		}

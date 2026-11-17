@@ -18,8 +18,20 @@ type Result struct {
 	Output []byte
 	// Elapsed is how long the call executed, not counting time queued.
 	Elapsed time.Duration
+	// Invokes are the server actions on_event asked for, in call order. They are set only for a call that was not cut off.
+	Invokes []Invoke
 	// Slow is set when Elapsed passed the entry point's soft deadline. The call was not cut off.
 	Slow *Slow
+}
+
+// Invoke is one request for a server action that a view's on_event made through the invoke import.
+type Invoke struct {
+	// ID is the value the guest's invoke call returned, unique within the instance. The answer carries it.
+	ID uint32
+	// Extension is the extension whose server runs the action; empty means the caller's own.
+	Extension string
+	Action    string
+	Input     []byte
 }
 
 // Slow reports a call that finished past its soft deadline.
@@ -43,6 +55,10 @@ type Instance struct {
 	execMu      sync.Mutex
 	diagnostics [2]int
 	memoryFault bool
+	// running is the export executing, and invokes the requests it has made; both belong to the call holding execMu.
+	running    string
+	invokes    []Invoke
+	nextInvoke uint32
 
 	mu      sync.Mutex
 	busy    bool
@@ -134,6 +150,8 @@ func (in *Instance) run(ctx context.Context, export string, dl Deadline, input [
 	in.callCtx = callCtx
 	in.diagnostics = [2]int{}
 	in.memoryFault = false
+	in.running, in.invokes = export, nil
+	defer func() { in.running, in.invokes = "", nil }()
 
 	start := time.Now()
 	var inPtr, inLen uint64
@@ -170,6 +188,7 @@ func (in *Instance) run(ctx context.Context, export string, dl Deadline, input [
 		return Result{}, in.classify(ctx, err, export, dl)
 	}
 	r.Elapsed = time.Since(start)
+	r.Invokes = in.invokes
 	if dl.Soft > 0 && r.Elapsed > dl.Soft {
 		r.Slow = &Slow{Export: export, Elapsed: r.Elapsed, Soft: dl.Soft}
 	}

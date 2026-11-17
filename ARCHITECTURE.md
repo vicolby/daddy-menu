@@ -78,8 +78,8 @@ Changed or missing managed files are restored atomically; extra files in host-ow
 Seeding failures are logged with the affected path and do not stop launch.
 
 The module table below describes the target contract. The current [extension host](core/exthost/host.go)
-supports only view modules, with `dm_view.log` and `dm_view.clock`, and delivers `shown` and press events through `on_event`.
-`invoke`, server and layout kinds, and `on_message` delivery remain planned. Startup integration is described under [Launch](#data-flow).
+supports view and server modules. A view gets `dm_view.log`, `dm_view.clock`, and `dm_view.invoke`; a server gets `dm_server.log` and `dm_server.clock`, and the other `dm_server` functions remain planned. It delivers `shown` and press events through `on_event` and each invoke answer through `on_message`.
+The layout kind remains planned. Startup integration is described under [Launch](#data-flow).
 
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |

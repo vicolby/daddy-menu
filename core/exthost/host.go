@@ -44,8 +44,10 @@ import (
 type Kind int
 
 const (
-	// KindView is a view module: log and clock, nothing privileged.
+	// KindView is a view module: log, clock, and invoke, nothing privileged.
 	KindView Kind = iota + 1
+	// KindServer is a server module: the privileged dm_server table, which is log and clock so far.
+	KindServer
 )
 
 // Stream says where extension log output came from.
@@ -141,6 +143,14 @@ func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
 		return nil, err
 	}
 	h.runtimes[KindView] = rt
+	rt, err = h.newRuntime(ctx, KindServer, instantiateServerImports)
+	if err != nil {
+		h.runtimes[KindView].Close(ctx)
+		cancel()
+		cache.Close(ctx)
+		return nil, err
+	}
+	h.runtimes[KindServer] = rt
 	return h, nil
 }
 
@@ -161,6 +171,24 @@ func (h *Host) newRuntime(ctx context.Context, kind Kind, imports func(context.C
 		return nil, err
 	}
 	return rt, nil
+}
+
+// Imports returns the names of the functions kind's import table provides, sorted, or nil for an unknown kind.
+func (h *Host) Imports(kind Kind) []string {
+	rt, ok := h.runtimes[kind]
+	if !ok {
+		return nil
+	}
+	module := abi.ModuleView
+	if kind == KindServer {
+		module = abi.ModuleServer
+	}
+	var names []string
+	for name := range rt.Module(module).ExportedFunctionDefinitions() {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Stats returns the compilation counters.
@@ -336,7 +364,7 @@ func checkExports(compiled wazero.CompiledModule) error {
 		return errors.New("module exports no linear memory named memory")
 	}
 	functions := compiled.ExportedFunctions()
-	for _, name := range []string{"_initialize", "malloc", "free", Render, RenderSettings, OnEvent, OnMessage, Snapshot, Restore} {
+	for _, name := range []string{"_initialize", "malloc", "free", Render, RenderSettings, OnEvent, OnMessage, Snapshot, Restore, Action} {
 		params, results := []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}
 		required := false
 		switch name {
@@ -384,24 +412,62 @@ func checkImports(rt wazero.Runtime, compiled wazero.CompiledModule) error {
 	return nil
 }
 
-// instantiateViewImports is the view kind's import table: log and clock, and nothing privileged.
+// hostLog and hostClock are the two functions both import tables carry.
+func hostLog(ctx context.Context, m api.Module, ptr, n uint32) {
+	in, _ := ctx.Value(instanceKey{}).(*Instance)
+	if in == nil {
+		return
+	}
+	if p, ok := m.Memory().Read(ptr, n); ok {
+		in.write(HostLog, p)
+	}
+}
+
+func hostClock(context.Context) uint64 { return uint64(time.Now().UnixNano()) }
+
+// instantiateViewImports is the view kind's import table: log, clock, and invoke, and nothing privileged.
 func instantiateViewImports(ctx context.Context, rt wazero.Runtime) error {
-	_, err := rt.NewHostModuleBuilder("dm_view").
-		NewFunctionBuilder().WithFunc(func(ctx context.Context, m api.Module, ptr, n uint32) {
-		in, _ := ctx.Value(instanceKey{}).(*Instance)
-		if in == nil {
-			return
-		}
-		if p, ok := m.Memory().Read(ptr, n); ok {
-			in.write(HostLog, p)
-		}
-	}).Export("log").
-		NewFunctionBuilder().WithFunc(func(context.Context) uint64 { return uint64(time.Now().UnixNano()) }).Export("clock").
+	_, err := rt.NewHostModuleBuilder(abi.ModuleView).
+		NewFunctionBuilder().WithFunc(hostLog).Export("log").
+		NewFunctionBuilder().WithFunc(hostClock).Export("clock").
+		NewFunctionBuilder().WithFunc(hostInvoke).Export("invoke").
 		Instantiate(ctx)
 	if err != nil {
-		return fmt.Errorf("instantiate dm_view: %w", err)
+		return fmt.Errorf("instantiate %s: %w", abi.ModuleView, err)
 	}
 	return nil
+}
+
+// instantiateServerImports is the server kind's import table. Privileged capability is added here and nowhere else.
+func instantiateServerImports(ctx context.Context, rt wazero.Runtime) error {
+	_, err := rt.NewHostModuleBuilder(abi.ModuleServer).
+		NewFunctionBuilder().WithFunc(hostLog).Export("log").
+		NewFunctionBuilder().WithFunc(hostClock).Export("clock").
+		Instantiate(ctx)
+	if err != nil {
+		return fmt.Errorf("instantiate %s: %w", abi.ModuleServer, err)
+	}
+	return nil
+}
+
+// hostInvoke records a request for a server action and returns its id. Only on_event may call it: the call from any
+// other export, or from instantiation, panics, which wazero returns as the call's error, so it is a guest fault and the
+// instance is cut off like any other.
+func hostInvoke(ctx context.Context, m api.Module, extPtr, extLen, actPtr, actLen, inPtr, inLen uint32) uint32 {
+	in, _ := ctx.Value(instanceKey{}).(*Instance)
+	if in == nil || in.running != OnEvent {
+		panic(ErrIllegalInvoke)
+	}
+	mem := m.Memory()
+	ext, ok1 := mem.Read(extPtr, extLen)
+	act, ok2 := mem.Read(actPtr, actLen)
+	input, ok3 := mem.Read(inPtr, inLen)
+	if !ok1 || !ok2 || !ok3 {
+		panic(fmt.Errorf("exthost: invoke arguments are outside linear memory"))
+	}
+	in.nextInvoke++
+	in.invokes = append(in.invokes, Invoke{ID: in.nextInvoke, Extension: string(ext), Action: string(act), Input: append([]byte(nil), input...)})
+	return in.nextInvoke
 }
 
 type instanceKey struct{}

@@ -86,3 +86,6 @@ type NoExportError struct{ Export string }
 func (e *NoExportError) Error() string {
 	return fmt.Sprintf("exthost: %q is not an entry point this module exports", e.Export)
 }
+
+// ErrIllegalInvoke is the guest fault of a raw invoke import call made outside on_event.
+var ErrIllegalInvoke = errors.New("exthost: invoke called outside on_event")

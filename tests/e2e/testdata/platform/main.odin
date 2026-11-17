@@ -61,7 +61,16 @@ exercise_window :: proc() {
 	assert(shown == 0 && hidden == 0)
 	platform.show()
 	app := NS.Application.sharedApplication()
-	panel := msg_send(^NS.Object, app, "keyWindow")
+	// A nonactivating panel can be visible without owning keyboard focus.
+	windows := msg_send(^NS.Object, app, "windows")
+	panel: ^NS.Object
+	for i: NS.UInteger = 0; i < msg_send(NS.UInteger, windows, "count"); i += 1 {
+		window := msg_send(^NS.Object, windows, "objectAtIndex:", i)
+		if bool(msg_send(NS.BOOL, window, "isKindOfClass:", ObjC.objc_lookUpClass("NSPanel"))) && bool(msg_send(NS.BOOL, window, "isVisible")) {
+			assert(panel == nil)
+			panel = window
+		}
+	}
 	assert(panel != nil)
 	view := msg_send(^NS.Object, panel, "contentView")
 	view_class := ObjC.object_getClass(auto_cast view)

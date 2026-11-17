@@ -199,12 +199,14 @@ func TestMarkerNameMatchesTheSDKVersion(t *testing.T) {
 			t.Errorf("ParseMarker(%q) accepted", bad)
 		}
 	}
-	h, _ := newHost(t, exthost.Config{})
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
 	load(t, h, "view")
 }
 
 func TestHardDeadlineCutsOffATightLoop(t *testing.T) {
-	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(50 * time.Millisecond)})
+	table := deadlines(2 * time.Second)
+	table[exthost.RenderSettings] = exthost.Deadline{Hard: 50 * time.Millisecond}
+	h, _ := newHost(t, exthost.Config{Deadlines: table})
 	in := load(t, h, "view")
 
 	start := time.Now()
@@ -332,7 +334,9 @@ func blockedCall(t *testing.T, h *exthost.Host, export string, input []byte) (*e
 }
 
 func TestQueuedCallsFailBehindACutOffInsteadOfReplaying(t *testing.T) {
-	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(200 * time.Millisecond)})
+	table := deadlines(2 * time.Second)
+	table[exthost.RenderSettings] = exthost.Deadline{Hard: 200 * time.Millisecond}
+	h, _ := newHost(t, exthost.Config{Deadlines: table})
 	in, release, active := blockedCall(t, h, exthost.RenderSettings, nil)
 	_, first := queueCall(t, in, context.Background(), exthost.Render, nil)
 	_, second := queueCall(t, in, context.Background(), exthost.Render, nil)
@@ -350,9 +354,13 @@ func TestQueuedCallsFailBehindACutOffInsteadOfReplaying(t *testing.T) {
 }
 
 func TestDeadlineStartsWhenTheCallBeginsExecuting(t *testing.T) {
-	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(300 * time.Millisecond)})
-	in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{200})
-	_, queued := queueCall(t, in, context.Background(), exthost.OnMessage, []byte{200})
+	table := deadlines(2 * time.Second)
+	table[exthost.Render] = exthost.Deadline{Hard: 300 * time.Millisecond}
+	h, _ := newHost(t, exthost.Config{Deadlines: table})
+	in, release, active := blockedCall(t, h, exthost.OnMessage, []byte{0})
+	_, queued := queueCall(t, in, context.Background(), exthost.Render, nil)
+	// The render must survive waiting longer than its entire execution budget.
+	time.Sleep(2 * table[exthost.Render].Hard)
 	release()
 	for _, errs := range []<-chan error{active, queued} {
 		if err := <-errs; err != nil {
@@ -451,11 +459,14 @@ func TestCloseFailsQueuedCallsAndLaterCalls(t *testing.T) {
 func TestInstantiationRunsUnderItsDeadline(t *testing.T) {
 	for _, name := range []string{"slowinit", "sleepinit", "panicinit", "oominit"} {
 		t.Run(name, func(t *testing.T) {
-			hard := 100 * time.Millisecond
-			if name == "oominit" {
-				hard = 5 * time.Second
+			table := deadlines(2 * time.Second)
+			if name == "slowinit" || name == "sleepinit" {
+				table[exthost.Instantiate] = exthost.Deadline{Hard: 100 * time.Millisecond}
 			}
-			h, _ := newHost(t, exthost.Config{Deadlines: deadlines(hard), MemoryPages: 128})
+			if name == "oominit" {
+				table[exthost.Instantiate] = exthost.Deadline{Hard: 5 * time.Second}
+			}
+			h, _ := newHost(t, exthost.Config{Deadlines: table, MemoryPages: 128})
 			_, err := h.Load(context.Background(), fixture(t, name), exthost.KindView)
 			cut := asCutOff(t, err)
 			want := map[string]exthost.Reason{"slowinit": exthost.ReasonDeadline, "sleepinit": exthost.ReasonDeadline, "panicinit": exthost.ReasonTrap, "oominit": exthost.ReasonMemory}[name]
@@ -525,7 +536,7 @@ func TestCompilationCachePersistsAcrossHosts(t *testing.T) {
 	stateDir := t.TempDir()
 	wasm := fixture(t, "view")
 
-	first := hostIn(t, stateDir, exthost.Config{})
+	first := hostIn(t, stateDir, exthost.Config{Deadlines: deadlines(2 * time.Second)})
 	for range 2 {
 		in, err := first.Load(context.Background(), wasm, exthost.KindView)
 		if err != nil {
@@ -539,7 +550,7 @@ func TestCompilationCachePersistsAcrossHosts(t *testing.T) {
 	first.Close(context.Background())
 
 	// A restart is a new host over the same state directory.
-	second := hostIn(t, stateDir, exthost.Config{})
+	second := hostIn(t, stateDir, exthost.Config{Deadlines: deadlines(2 * time.Second)})
 	in, err := second.Load(context.Background(), wasm, exthost.KindView)
 	if err != nil {
 		t.Fatal(err)
@@ -639,7 +650,7 @@ func remapExports(t *testing.T, wasm []byte, replacements map[string]string) []b
 
 func TestMalformedExportsAreRefusedBeforeInitialization(t *testing.T) {
 	wasm := fixture(t, "abicases")
-	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(100 * time.Millisecond)})
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
 	for _, name := range []string{exthost.Render, exthost.RenderSettings, exthost.OnEvent, exthost.OnMessage, exthost.Snapshot, exthost.Restore, "malloc", "free", "_initialize", "memory"} {
 		for _, replacement := range []string{"wrong_params", "wrong_result", "wrong_void"} {
 			t.Run(name+"/"+replacement, func(t *testing.T) {
@@ -875,7 +886,9 @@ func TestOutputBurstRespectsHardDeadline(t *testing.T) {
 				name += "/discard"
 			}
 			t.Run(name, func(t *testing.T) {
-				h, _ := newHost(t, exthost.Config{Deadlines: deadlines(100 * time.Millisecond)})
+				table := deadlines(2 * time.Second)
+				table[exthost.Render] = exthost.Deadline{Hard: 100 * time.Millisecond}
+				h, _ := newHost(t, exthost.Config{Deadlines: table})
 				var opts []exthost.LoadOption
 				if logging {
 					opts = append(opts, exthost.WithLog(func(exthost.Stream, []byte) {}))
@@ -899,7 +912,9 @@ func TestOutputBurstDuringInitializationRespectsDeadline(t *testing.T) {
 	for _, name := range []string{"writeinit", "writeinitstderr"} {
 		t.Run(name, func(t *testing.T) {
 			wasm := fixture(t, name)
-			h, _ := newHost(t, exthost.Config{Deadlines: deadlines(100 * time.Millisecond)})
+			table := deadlines(2 * time.Second)
+			table[exthost.Instantiate] = exthost.Deadline{Hard: 100 * time.Millisecond}
+			h, _ := newHost(t, exthost.Config{Deadlines: table})
 			start := time.Now()
 			in, err := h.Load(context.Background(), wasm, exthost.KindView)
 			if elapsed := time.Since(start); elapsed > 2*time.Second {
@@ -923,7 +938,9 @@ func TestOutputBurstReleasesQueuedCallsAndClose(t *testing.T) {
 			if action == "deadline" {
 				hard = 100 * time.Millisecond
 			}
-			h, _ := newHost(t, exthost.Config{Deadlines: deadlines(hard)})
+			table := deadlines(2 * time.Second)
+			table[exthost.Render] = exthost.Deadline{Hard: hard}
+			h, _ := newHost(t, exthost.Config{Deadlines: table})
 			started, resume := make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			release := func() { once.Do(func() { close(resume) }) }

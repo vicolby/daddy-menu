@@ -113,6 +113,10 @@ func TestSnapshotExternalRelativeDiagnostics(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// Keep Go's background telemetry writer from racing temporary-home cleanup.
+	if out, err := exec.Command(realGo, "telemetry", "off").CombinedOutput(); err != nil {
+		t.Fatalf("disable telemetry in temporary home: %v\n%s", err, out)
+	}
 	dependency := filepath.Join(home, "go", "pkg", "mod", "example.com", "lib@v1.0.0")
 	if err := os.MkdirAll(dependency, 0o755); err != nil {
 		t.Fatal(err)

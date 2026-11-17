@@ -285,7 +285,7 @@ func TestRemovedExtensionStopsServerQueueThroughShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.waitFor(`shell: connected to core`)
+	l.waitForAll(`shell: connected to core`, `^core: dev trigger armed`)
 	if err := syscall.Kill(pid, syscall.SIGUSR1); err != nil {
 		t.Fatal(err)
 	}

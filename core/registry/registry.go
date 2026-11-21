@@ -64,6 +64,10 @@ type Registry struct {
 	mu      sync.Mutex
 	closed  bool
 	widgets map[string]*widget
+	// life ends when the registry closes, and ends the invokes still running on its servers; jobs counts their goroutines.
+	life   context.Context
+	cancel context.CancelFunc
+	jobs   sync.WaitGroup
 	// ids is the widget list last sent, in built-in column order. It is nil before the first list.
 	ids []string
 }
@@ -82,6 +86,8 @@ type widget struct {
 	retired bool
 	// needShown is set until the widget's current instance has been sent the shown event.
 	needShown bool
+	// srv is the widget's server module, which has its own lock: an action runs for up to 20 s and never holds mu.
+	srv server
 }
 
 // outcome is what one widget's render attempt produced.
@@ -105,7 +111,10 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 		return nil, &UnavailableError{Err: err}
 	}
 	home, _ := os.UserHomeDir()
+	life, cancel := context.WithCancel(context.Background())
 	r := &Registry{
+		life:      life,
+		cancel:    cancel,
 		cfg:       cfg,
 		builder:   builder.New(cfg.StateDir),
 		host:      host,
@@ -163,17 +172,11 @@ func (r *Registry) Sync(ctx context.Context) error {
 		todo[i] = w
 	}
 	r.mu.Unlock()
+	for _, w := range removed {
+		w.close(ctx)
+	}
 	for _, id := range slices.Sorted(mapKeys(removed)) {
-		w := removed[id]
-		w.mu.Lock()
-		w.retired = true
-		if w.inst != nil {
-			w.inst.Close(ctx)
-			w.inst = nil
-		}
-		err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id})
-		w.mu.Unlock()
-		if err != nil {
+		if err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id}); err != nil {
 			return err
 		}
 	}
@@ -315,7 +318,8 @@ func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.
 		w.inst, w.stopped, fresh = inst, false, true
 	}
 	var o outcome
-	_, err := w.inst.Call(ctx, exthost.OnEvent, abi.EncodeEvent(event))
+	issuer := w.inst
+	res, err := issuer.Call(ctx, exthost.OnEvent, abi.EncodeEvent(event))
 	var missing *exthost.NoExportError
 	switch {
 	case errors.As(err, &missing):
@@ -331,7 +335,14 @@ func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.
 	if event.Kind == abi.EventShown {
 		w.needShown = false
 	}
-	return r.finish(ctx, id, w, o)
+	if err := r.finish(ctx, id, w, o); err != nil {
+		return err
+	}
+	// The invokes are asked for only once the view is known to serve, so a cut-off render runs no server action.
+	if w.inst == issuer && len(res.Invokes) > 0 {
+		r.dispatch(id, w, issuer, res.Invokes)
+	}
+	return nil
 }
 
 // finish applies o unless ctx ended, in which case o's instance is closed and nothing is sent.
@@ -443,6 +454,7 @@ func (r *Registry) Close() {
 		return
 	}
 	r.closed = true
+	r.cancel()
 	widgets := make([]*widget, 0, len(r.widgets))
 	for _, w := range r.widgets {
 		widgets = append(widgets, w)
@@ -450,15 +462,21 @@ func (r *Registry) Close() {
 	r.mu.Unlock()
 	ctx := context.Background()
 	for _, w := range widgets {
-		w.mu.Lock()
-		w.retired = true
-		if w.inst != nil {
-			w.inst.Close(ctx)
-			w.inst = nil
-		}
-		w.mu.Unlock()
+		w.close(ctx)
 	}
 	r.host.Close(ctx)
+	r.jobs.Wait()
+}
+
+func (w *widget) close(ctx context.Context) {
+	w.srv.close(ctx)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.retired = true
+	if w.inst != nil {
+		w.inst.Close(ctx)
+		w.inst = nil
+	}
 }
 
 // discover returns the ids of the workspace's extensions in built-in column order.

@@ -1,6 +1,8 @@
 package e2e_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,12 +53,19 @@ func installFixture(t *testing.T, home, id string) {
 	if _, err := seed.Seed(workspace, set); err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join("testdata", id, "view", "main.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
-	for name, content := range map[string]string{"go.mod": gomod, "view/main.go": string(source)} {
+	files := map[string]string{"go.mod": gomod}
+	for _, module := range []string{"view", "server"} {
+		source, err := os.ReadFile(filepath.Join("testdata", id, module, "main.go"))
+		if errors.Is(err, fs.ErrNotExist) && module == "server" {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[module+"/main.go"] = string(source)
+	}
+	for name, content := range files {
 		path := filepath.Join(workspace, id, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

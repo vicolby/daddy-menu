@@ -179,6 +179,10 @@ echo "$sdk/value.go:2:1: syntax error" >&2
 exit 1`})
 	writeFile(t, filepath.Join(bin, "go"), fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", realGo), 0o755)
 	t.Setenv("HOME", filepath.Dir(sdk))
+	// Keep Go's background telemetry writer from racing temporary-home cleanup.
+	if out, err := exec.Command(realGo, "telemetry", "off").CombinedOutput(); err != nil {
+		t.Fatalf("disable telemetry in temporary home: %v\n%s", err, out)
+	}
 	_, err = builder.New(t.TempDir()).Build(context.Background(), src)
 	be := buildError(t, err, builder.CompileFailed)
 	if be.Message != "main.go:3:2: undefined: x\n~/sdk/value.go:2:1: syntax error" {

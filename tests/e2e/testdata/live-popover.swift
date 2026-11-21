@@ -68,8 +68,14 @@ func trayClick() {
         }
         if button == nil { Thread.sleep(forTimeInterval: 0.01) }
     }
-    guard let button = button,
-          let position = attribute(button, kAXPositionAttribute),
+    guard let button = button else {
+        fail("No accessible tray button for shell pid \(pid)")
+    }
+    // The accessibility action also works when another menu-bar surface covers the button's mouse target.
+    if AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
+        return
+    }
+    guard let position = attribute(button, kAXPositionAttribute),
           let size = attribute(button, kAXSizeAttribute) else {
         fail("No accessible tray button for shell pid \(pid)")
     }
@@ -115,6 +121,9 @@ case "close":
     waitForVisibility(false)
 case "capture":
     guard CommandLine.arguments.count == 4 else { fail("capture needs an output path") }
+    guard CGPreflightScreenCaptureAccess() else {
+        fail("Screen Recording permission is required: enable it for the agent's terminal/app in System Settings > Privacy & Security > Screen Recording, then re-run")
+    }
     guard let id = popoverWindowID() else { fail("the popover is not open") }
     // Let the frame the last message asked for reach the screen.
     Thread.sleep(forTimeInterval: 0.5)

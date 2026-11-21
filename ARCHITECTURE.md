@@ -78,13 +78,13 @@ Changed or missing managed files are restored atomically; extra files in host-ow
 Seeding failures are logged with the affected path and do not stop launch.
 
 The module table below describes the target contract. The current [extension host](core/exthost/host.go)
-supports only view modules, with `dm_view.log` and `dm_view.clock`, and delivers `shown` and press events through `on_event`.
-`invoke`, server and layout kinds, and `on_message` delivery remain planned. Startup integration is described under [Launch](#data-flow).
+supports view and server modules with the import tables defined in [`sdk/abi/host.go`](sdk/abi/host.go). It delivers `shown` and press events through `on_event` and invoke answers through `on_message`.
+The layout kind remains planned. Startup integration is described under [Launch](#data-flow).
 
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
-| `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view`: log, clock, `invoke` (async server-action request, from `on_event` only). Nothing privileged |
-| `server.wasm` | `<id>/server/`, optional | named actions, optional `background` | `dm_server`: HTTP, process exec, filesystem read/write, shared store, notifications, log, clock |
+| `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view` (defined above). Nothing privileged |
+| `server.wasm` | `<id>/server/`, optional | `action` dispatches named actions (see `sdk/abi/host.go`); optional `background` remains planned | `dm_server` (defined above); HTTP, process exec, filesystem read/write, shared store, and notifications remain planned |
 | `layout.wasm` | root `layout/`, optional | `render` | log, clock, the active widget list |
 
 - **Two modules per extension, split by privilege.**
@@ -109,9 +109,13 @@ supports only view modules, with `dm_view.log` and `dm_view.clock`, and delivers
   Every module records the ABI version it was built against through the [SDK marker contract](sdk/abi/marker.go), and the core refuses to instantiate a module from an unknown major version with a truthful error.
   Modules are reactors (`-buildmode=c-shared`), and the [extension host](core/exthost/host.go) calls their entry points with the signature and memory protocol it documents.
 - **Module lifetime.**
-  An unchanged module instance stays alive across renders, invokes, and background ticks, so module-scope values remain an ephemeral cache that resets on code edits and restarts.
+  An unchanged module instance stays alive across renders and invokes, so module-scope values remain an ephemeral cache.
+  The current registry builds and instantiates a server on its first invoke and retains it across registry syncs; server source edits do not yet replace a running instance. Extension removal and registry shutdown close both the view and server instances.
+  Server build swaps and background ticks remain planned; the target build-swap flow below resets module state on code edits unless it can be restored.
 
 ## Build and load
+
+These steps describe the target build-swap flow; current server loading is described under [Extensions](#extensions).
 
 1. The core watches the workspace (FSEvents through the Go watcher), debounces, and maps changed files to the affected modules.
 2. The builder compiles the changed module with `-target=wasip1 -buildmode=c-shared -no-debug`, using the [v1 toolchain policy](docs/adr/0002-extensions-are-tinygo-wasm-modules.md). Output is content-addressed by a hash of the captured input paths, file contents and directory entries, the target package path, the SDK ABI version, the toolchain identity, and the build flags under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); a cache hit skips compilation.
@@ -179,7 +183,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   After the wire handshake at every core start, including a restart, the [extension registry](core/registry/registry.go) discovers workspace extensions with a `view/` directory, excluding the host-owned SDK and hidden entries. It builds and instantiates each view module and calls its `render` once without waiting for a shell request.
   The registry sends the widget list in extension id order before sending any trees; trees follow as they become ready, independently of list order. The generic messages are defined in the [wire schema](core/wire/schema.go); root-hash deduplication follows [Rendering](#rendering).
   Build, instantiate, invalid-tree, and render failures are presented as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
-  Root layout rendering remains planned; shell integration status is described under [Rendering](#rendering), and `shown` delivery under [Extensions](#extensions). In the target flow, the core also renders the root layout with the popover still closed; a view that wants data calls `invoke` from `shown`, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
+  Launch-time `shown` delivery and server-result rendering follow [Extensions](#extensions). Root layout rendering remains planned; shell integration status is described under [Rendering](#rendering).
   The shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
@@ -227,14 +231,15 @@ The core runs each call, including instantiation, with a context deadline and wa
 
 - **One call at a time per instance.**
   A wazero module instance does not take concurrent calls, so the core queues calls into each instance and runs them in order.
+  Invokes from one `on_event` are appended as a single batch per target server, including when that server is already running another call. New server workers start only after all target batches have been queued.
   Each deadline starts when its call begins executing, not when it is queued, so a call is never cut off for time spent waiting; a queued `invoke` waits only for the calls ahead of it on the same server instance, each bounded by its own deadline (up to 30 s behind a `background` tick).
   An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
 - **Cut off means closed.**
   When a call hits a hard limit or traps (a panic, the memory cap, or an illegal `invoke`), the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
-  Each queued `invoke` is answered through `on_message` with a "stopped responding" error, queued view calls are dropped, and the widget shows its "stopped responding" state.
+  Each queued `invoke` is answered through `on_message` with a "stopped responding" error, and queued view calls are dropped. A server cut-off leaves its view running to handle those errors.
   A server result whose issuing view instance was closed is discarded.
   A cut-off view ignores input and stays stopped through ordinary registry syncs. Its next `shown` loads a fresh instance, calls `on_event`, then renders; that tree is sent as described under [Rendering](#rendering). A view without `on_event` renders directly on recovery.
-  A cut-off server module is re-instantiated by its next `invoke` or `background` tick; if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.
+  The failed server instance is forgotten atomically with taking its pending invokes, so later invokes can use a fresh instance. A cut-off server module is re-instantiated by its next `invoke` (or, once implemented, `background` tick); if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.
   A cut-off root layout falls back to the built-in column with the reason visible, as in build and load step 5, and is re-instantiated on the next popover open or change to the widget list.
 
 Host calls that start work outside the calling instance have their own limits; counts are per call into the extension.

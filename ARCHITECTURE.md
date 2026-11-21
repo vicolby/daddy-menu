@@ -84,7 +84,7 @@ The layout kind remains planned. Startup integration is described under [Launch]
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
 | `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view` (defined above). Nothing privileged |
-| `server.wasm` | `<id>/server/`, optional | `action` dispatches named actions (see `sdk/abi/host.go`); optional `background` remains planned | `dm_server` (defined above); HTTP, process exec, filesystem read/write, shared store, and notifications remain planned |
+| `server.wasm` | `<id>/server/`, optional | `action` dispatches named actions (see `sdk/abi/host.go`); optional `background` remains planned | `dm_server` (defined above), which carries HTTP (`http`, limits under [Extension limits](#extension-limits)); process exec, filesystem read/write, shared store, and notifications remain planned |
 | `layout.wasm` | root `layout/`, optional | `render` | log, clock, the active widget list |
 
 - **Two modules per extension, split by privilege.**
@@ -251,6 +251,7 @@ Because calls are serialized and HTTP and process exec are synchronous, a server
 | HTTP request | Server actions and `background` | 16 | 10 s each | 4 MiB response body | A recipe fetches a few endpoints or pages, so 16 covers it and stops a request loop; provider APIs answer in well under a second, so past 10 s the truthful state is unavailable |
 | Process exec | Server actions and `background` | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
 
+HTTP connects directly, ignoring environment proxy settings, and does not follow redirects, so a 3xx is the response and a header the module set is never forwarded to a host it did not name. An HTTP failure is typed (limit, timeout, network, or invalid request) and its text carries no request header, credential, or URL.
 An HTTP or process result over its output cap fails the host call with an explicit limit error instead of returning truncated data, so a widget never parses half a response as if it were whole.
 
 ## Security boundaries

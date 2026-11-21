@@ -3,6 +3,8 @@
 package server
 
 import (
+	"errors"
+	"runtime"
 	"time"
 	"unsafe"
 )
@@ -12,6 +14,9 @@ func hostLog(ptr, n uint32)
 
 //go:wasmimport dm_server clock
 func hostClock() uint64
+
+//go:wasmimport dm_server http
+func hostHTTP(reqPtr, reqLen, bufPtr, bufCap uint32) uint32
 
 // Log writes line to the extension log.
 func Log(line string) {
@@ -23,6 +28,25 @@ func Log(line string) {
 
 // Now is the host's wall clock.
 func Now() time.Time { return time.Unix(0, int64(hostClock())) }
+
+func pointer(b []byte) uint32 { return uint32(uintptr(unsafe.Pointer(unsafe.SliceData(b)))) }
+
+// roundTrip makes one HTTP request. A response longer than the first buffer is kept by the host and collected by a
+// second call with no request.
+func roundTrip(req []byte) ([]byte, error) {
+	buf := make([]byte, 16<<10)
+	n := hostHTTP(pointer(req), uint32(len(req)), pointer(buf), uint32(len(buf)))
+	if int(n) > len(buf) {
+		buf = make([]byte, n)
+		n = hostHTTP(0, 0, pointer(buf), uint32(len(buf)))
+	}
+	runtime.KeepAlive(req)
+	runtime.KeepAlive(buf)
+	if n == 0 || int(n) > len(buf) {
+		return nil, errors.New("server: http: the host gave no response")
+	}
+	return buf[:n], nil
+}
 
 var out []byte
 

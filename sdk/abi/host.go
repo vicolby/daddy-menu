@@ -15,6 +15,14 @@ package abi
 //	                                 off. The answer arrives as one on_message.
 //	dm_server.log(ptr, len)          as dm_view.log.
 //	dm_server.clock() u64            as dm_view.clock.
+//	dm_server.http(req_ptr, req_len, buf_ptr, buf_cap) u32
+//	                                 makes one HTTP request, encoded as in http.go, and writes the encoded response to
+//	                                 buf when it fits; the result is the response's length, or 0 when there is none.
+//	                                 A response longer than buf_cap is kept, and a call with req_len 0 collects it into a
+//	                                 buffer of that length. Limits follow ARCHITECTURE.md's Extension limits; failures
+//	                                 use the response kinds defined in http.go, never truncated data.
+//	                                 It is legal only while a server action runs, and any other call
+//	                                 traps and cuts the instance off.
 
 // The host module names.
 const (
@@ -26,7 +34,7 @@ const (
 var ViewImports = []string{"log", "clock", "invoke"}
 
 // ServerImports are the functions of ModuleServer, in the order the ABI introduced them.
-var ServerImports = []string{"log", "clock"}
+var ServerImports = []string{"log", "clock", "http"}
 
 // ActionExport is the export of a server module that runs a named action: input EncodeAction, output EncodeResult.
 const ActionExport = "action"

@@ -139,7 +139,7 @@ func hostTake(ctx context.Context, m api.Module, ptr, n uint32) {
 // bundleOf is the .app directory the path is inside, or "".
 func bundleOf(path string) string {
 	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if strings.HasSuffix(dir, ".app") {
+		if strings.EqualFold(filepath.Ext(dir), ".app") {
 			return dir
 		}
 	}

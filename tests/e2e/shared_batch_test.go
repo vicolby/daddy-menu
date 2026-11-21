@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBusySharedServerCutOffThroughShell(t *testing.T) {
@@ -18,6 +19,14 @@ func TestBusySharedServerCutOffThroughShell(t *testing.T) {
 		} else { ctx.InvokeExtension("backend", "count", nil) }
 	`, "", ""), "")
 	l, d := startProbe(t, home)
+	// Widgets finish their initial builds independently; probe being ready says nothing about first.
+	deadline := time.Now().Add(hangGuard)
+	for textWithPrefix(t, d, "first", "probe ") == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("the first caller never rendered")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	pressServerWidget(t, d, "first", "Run")
 	l.waitFor(`extension backend: slow started`)
 	pressProbe(t, d, "Run")

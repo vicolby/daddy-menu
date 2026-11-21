@@ -183,7 +183,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   After the wire handshake at every core start, including a restart, the [extension registry](core/registry/registry.go) discovers workspace extensions with a `view/` directory, excluding the host-owned SDK and hidden entries. It builds and instantiates each view module and calls its `render` once without waiting for a shell request.
   The registry sends the widget list in extension id order before sending any trees; trees follow as they become ready, independently of list order. The generic messages are defined in the [wire schema](core/wire/schema.go); root-hash deduplication follows [Rendering](#rendering).
   Build, instantiate, invalid-tree, and render failures are presented as in build and load step 5. Registry initialization or workspace discovery failures are logged without stopping the wire connection; a closed shell connection cancels in-flight launch builds.
-  Root layout rendering remains planned; shell integration status is described under [Rendering](#rendering), and `shown` delivery under [Extensions](#extensions). In the target flow, the core also renders the root layout with the popover still closed; a view that wants data calls `invoke` from `shown`, and the server result arrives through `on_message`, followed by a `render` whose tree replaces the first one, so launch fetches each widget's data once.
+  Launch-time `shown` delivery and server-result rendering follow [Extensions](#extensions). Root layout rendering remains planned; shell integration status is described under [Rendering](#rendering).
   The shell stores these trees until a window is visible; a click that lands before a widget's first tree has arrived shows an explicit loading state for that widget, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell shows the window and paints every widget from its retained trees in the first frame, with no round trip.
@@ -231,7 +231,7 @@ The core runs each call, including instantiation, with a context deadline and wa
 
 - **One call at a time per instance.**
   A wazero module instance does not take concurrent calls, so the core queues calls into each instance and runs them in order.
-  Invokes from one `on_event` are appended as a single batch per target server, including when that server is already running another call.
+  Invokes from one `on_event` are appended as a single batch per target server, including when that server is already running another call. New server workers start only after all target batches have been queued.
   Each deadline starts when its call begins executing, not when it is queued, so a call is never cut off for time spent waiting; a queued `invoke` waits only for the calls ahead of it on the same server instance, each bounded by its own deadline (up to 30 s behind a `background` tick).
   An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
 - **Cut off means closed.**

@@ -10,6 +10,8 @@
 //	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveClickPressesAKitButton -v
 //
 // Run them from the tests module with the pinned toolchain first on PATH.
+// Screenshot runs also require Screen Recording permission for the terminal or app running them, enabled in
+// System Settings > Privacy & Security > Screen Recording.
 //
 // # Loading and stopped-responding host states
 //

@@ -1,7 +1,10 @@
 package exthost_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -9,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +20,132 @@ import (
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
+
+func TestHTTPNormalizesConnectionHostnames(t *testing.T) {
+	for _, scheme := range []string{"http", "https"} {
+		for _, tc := range []struct{ authority, hostname, port string }{
+			{"bücher.de", "xn--bcher-kva.de", ""},
+			{"bücher.de:8080", "xn--bcher-kva.de", "8080"},
+			{"xn--bcher-kva.de:8080", "xn--bcher-kva.de", "8080"},
+			{"[::1]", "::1", ""},
+			{"[::1]:8080", "::1", "8080"},
+			{"127.0.0.1:8080", "127.0.0.1", "8080"},
+		} {
+			t.Run(scheme+"/"+tc.authority, func(t *testing.T) {
+				origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					fmt.Fprint(w, "hello")
+				}))
+				if scheme == "https" {
+					origin.TLS = &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+						want := tc.hostname
+						if net.ParseIP(want) != nil {
+							want = ""
+						}
+						if hello.ServerName != want {
+							t.Errorf("TLS server name = %q, want %q", hello.ServerName, want)
+						}
+						return nil, nil
+					}}
+					origin.StartTLS()
+				} else {
+					origin.Start()
+				}
+				defer origin.Close()
+				original := http.DefaultTransport
+				tr := original.(*http.Transport).Clone()
+				if scheme == "https" {
+					tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+				}
+				port := tc.port
+				if port == "" {
+					port = "80"
+					if scheme == "https" {
+						port = "443"
+					}
+				}
+				wantAddress := net.JoinHostPort(tc.hostname, port)
+				tr.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+					if address != wantAddress {
+						return nil, fmt.Errorf("dial address = %q, want %q", address, wantAddress)
+					}
+					return (&net.Dialer{}).DialContext(ctx, network, origin.Listener.Addr().String())
+				}
+				http.DefaultTransport = tr
+				t.Cleanup(func() { http.DefaultTransport = original })
+				in := loadServer(t, httpHost(t, exthost.HTTPLimits{}), "httpclient")
+				target := scheme + "://" + tc.authority
+				for action, want := range map[string]string{"get": "200 hello", "post": "|hello", "secret": "no error"} {
+					if got := ok(t, in, action, target); got != want {
+						t.Fatalf("%s = %q, want %q", action, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestHTTPRejectsInvalidInternationalHostnames(t *testing.T) {
+	in := loadServer(t, httpHost(t, exthost.HTTPLimits{}), "httpclient")
+	if got := ok(t, in, "kind", "http://\u200d.invalid/"); got != "invalid" {
+		t.Fatalf("invalid IDNA hostname = %q, want invalid", got)
+	}
+}
+
+func TestHTTPGzipBodyLimitPrecedesChecksumErrors(t *testing.T) {
+	const limit = 256
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2=%v", http2), func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if (r.ProtoMajor == 2) != http2 {
+					t.Errorf("request protocol = %s", r.Proto)
+				}
+				n, _ := strconv.Atoi(r.URL.Query().Get("size"))
+				var buf bytes.Buffer
+				zw := gzip.NewWriter(&buf)
+				if _, err := zw.Write(bytes.Repeat([]byte("x"), n)); err != nil {
+					t.Error(err)
+				}
+				if err := zw.Close(); err != nil {
+					t.Error(err)
+				}
+				body := buf.Bytes()
+				if r.URL.Query().Get("corrupt") == "true" {
+					body[len(body)-8] ^= 0xff
+				}
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Write(body)
+			}))
+			srv.EnableHTTP2 = http2
+			srv.StartTLS()
+			defer srv.Close()
+			original := http.DefaultTransport
+			tr := original.(*http.Transport).Clone()
+			tr.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			http.DefaultTransport = tr
+			t.Cleanup(func() { http.DefaultTransport = original })
+			in := loadServer(t, httpHost(t, exthost.HTTPLimits{MaxBody: limit}), "httpclient")
+			for _, size := range []int{0, limit - 1, limit, limit + 1} {
+				for _, corrupt := range []bool{false, true} {
+					target := fmt.Sprintf("%s/?size=%d&corrupt=%v", srv.URL, size, corrupt)
+					want := "none"
+					if size > limit {
+						want = "limit"
+					} else if corrupt {
+						want = "network"
+					}
+					if got := ok(t, in, "kind", target); got != want {
+						t.Fatalf("size=%d, corrupt=%v: kind=%q, want %q", size, corrupt, got, want)
+					}
+					if want == "none" {
+						if got := ok(t, in, "get", target); got != "200 "+strings.Repeat("x", size) {
+							t.Fatalf("size=%d: response=%q", size, got)
+						}
+					}
+				}
+			}
+		})
+	}
+}
 
 func TestHTTPSetupStopsWithTheRequest(t *testing.T) {
 	for _, phase := range []string{"dial", "tls"} {

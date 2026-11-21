@@ -18,6 +18,7 @@ import (
 
 	"github.com/tetratelabs/wazero/api"
 	"github.com/vicolby/daddy-menu/sdk/abi"
+	"golang.org/x/net/idna"
 )
 
 // HTTPLimits are the limits of ARCHITECTURE's HTTP request row. A zero field in Config.HTTP means its default.
@@ -128,10 +129,17 @@ func (c *httpClient) do(ctx context.Context, call *httpCall, raw []byte) []byte 
 	if err != nil {
 		return fail(abi.HTTPInvalid, "%v", err)
 	}
+	hostname := req.URL.Hostname()
+	if strings.ContainsFunc(hostname, func(r rune) bool { return r > 0x7f }) {
+		hostname, err = idna.Lookup.ToASCII(hostname)
+		if err != nil {
+			return fail(abi.HTTPInvalid, "invalid request hostname")
+		}
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, c.limits.Timeout)
 	defer cancel()
 	req = req.WithContext(reqCtx)
-	conn, err := c.transport.NewClientConn(reqCtx, req.URL.Scheme, net.JoinHostPort(req.URL.Hostname(), req.URL.Port()))
+	conn, err := c.transport.NewClientConn(reqCtx, req.URL.Scheme, net.JoinHostPort(hostname, req.URL.Port()))
 	if err != nil {
 		return c.failure(ctx, reqCtx, err)
 	}
@@ -153,11 +161,11 @@ func (c *httpClient) do(ctx context.Context, call *httpCall, raw []byte) []byte 
 			return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)
 		}
 		body, err = io.ReadAll(io.LimitReader(resp.Body, c.limits.MaxBody+1))
-		if err != nil {
-			return c.failure(ctx, reqCtx, err)
-		}
 		if int64(len(body)) > c.limits.MaxBody {
 			return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)
+		}
+		if err != nil {
+			return c.failure(ctx, reqCtx, err)
 		}
 	}
 	out := abi.HTTPResponse{Kind: abi.HTTPOK, Status: uint32(resp.StatusCode), Body: body}

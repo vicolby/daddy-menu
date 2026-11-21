@@ -141,12 +141,15 @@ func (c *httpClient) do(ctx context.Context, call *httpCall, raw []byte) []byte 
 		return c.failure(ctx, reqCtx, err)
 	}
 	defer resp.Body.Close()
-	if resp.ContentLength > c.limits.MaxBody {
+	if req.Method != http.MethodHead && resp.ContentLength > c.limits.MaxBody {
 		return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, c.limits.MaxBody+1))
-	if err != nil {
-		return c.failure(ctx, reqCtx, err)
+	var body []byte
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		body, err = io.ReadAll(io.LimitReader(resp.Body, c.limits.MaxBody+1))
+		if err != nil {
+			return c.failure(ctx, reqCtx, err)
+		}
 	}
 	if int64(len(body)) > c.limits.MaxBody {
 		return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)

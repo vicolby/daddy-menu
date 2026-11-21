@@ -158,6 +158,90 @@ func TestSlowServerTimesOutAtTheRequestLimit(t *testing.T) {
 	}
 }
 
+func TestUpgradeResponseDoesNotOutliveHTTPDeadlines(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		requestLimit time.Duration
+		callLimit    time.Duration
+	}{
+		{"request timeout", 150 * time.Millisecond, 10 * time.Second},
+		{"call deadline", 10 * time.Second, 300 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			closed := make(chan error, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/ordinary" {
+					fmt.Fprint(w, "hello")
+					return
+				}
+				conn, rw, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				t.Cleanup(func() { conn.Close() })
+				defer conn.Close()
+				fmt.Fprint(rw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nupgraded stream")
+				if err := rw.Flush(); err != nil {
+					t.Error(err)
+					return
+				}
+				var b [1]byte
+				_, err = conn.Read(b[:])
+				closed <- err
+			}))
+			defer srv.Close()
+			h, _ := newHost(t, exthost.Config{
+				Deadlines: deadlines(tc.callLimit),
+				HTTP:      exthost.HTTPLimits{Timeout: tc.requestLimit},
+			})
+			in := loadServer(t, h, "httpclient")
+			var res exthost.Result
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				res, err = in.Call(context.Background(), exthost.Action, abi.EncodeAction("get", []byte(srv.URL)))
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				status, payload, decoded := abi.DecodeResult(res.Output)
+				if err != nil || !decoded || status != abi.MessageOK || string(payload) != "101 " {
+					t.Fatalf("upgrade = %v %q, %v; want 101 with no body", status, payload, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("upgraded response hung beyond the HTTP deadline")
+			}
+			select {
+			case err := <-closed:
+				if err == nil {
+					t.Fatal("the client wrote to the upgraded connection")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the upgraded connection was not closed")
+			}
+			if got := ok(t, in, "get", srv.URL+"/ordinary"); got != "200 hello" {
+				t.Fatalf("ordinary request after upgrade = %q", got)
+			}
+		})
+	}
+}
+
+func TestHEADWithLargeContentLengthSucceeds(t *testing.T) {
+	const length = 8 << 20
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(length))
+	}))
+	defer srv.Close()
+	in := loadServer(t, httpHost(t, exthost.HTTPLimits{}), "httpclient")
+	if got := ok(t, in, "head", srv.URL); got != "200 8388608 " {
+		t.Fatalf("HEAD = %q; want the status and Content-Length with no body", got)
+	}
+	if got := ok(t, in, "kind", srv.URL); got != "limit" {
+		t.Fatalf("GET with the same Content-Length = %q; want limit", got)
+	}
+}
+
 func TestCallDeadlineCancelsAnInFlightRequest(t *testing.T) {
 	started, canceled := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

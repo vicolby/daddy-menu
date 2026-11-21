@@ -24,6 +24,13 @@ func render(ptr, n uint32) uint64 {
 }
 
 func init() {
+	server.Action("head", func(in []byte) ([]byte, error) {
+		resp, err := server.Do(&server.Request{Method: "HEAD", URL: string(in)})
+		if err != nil {
+			return nil, err
+		}
+		return []byte(strconv.Itoa(resp.StatusCode) + " " + resp.Header.Get("Content-Length") + " " + string(resp.Body)), nil
+	})
 	// get: the input is a URL; the answer is "<status> <body>".
 	server.Action("get", func(in []byte) ([]byte, error) {
 		resp, err := server.Get(string(in))

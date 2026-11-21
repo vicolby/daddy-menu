@@ -63,6 +63,7 @@ type httpClient struct {
 
 func newHTTPClient(limits HTTPLimits) *httpClient {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
 	tr.MaxResponseHeaderBytes = 1 << 20
 	return &httpClient{limits: limits, transport: tr}
 }

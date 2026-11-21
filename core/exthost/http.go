@@ -59,18 +59,12 @@ var ErrIllegalHTTP = errors.New("exthost: http called outside a server action")
 type httpClient struct {
 	limits    HTTPLimits
 	transport *http.Transport
-	client    *http.Client
 }
 
 func newHTTPClient(limits HTTPLimits) *httpClient {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxResponseHeaderBytes = 1 << 20
-	return &httpClient{limits: limits, transport: tr, client: &http.Client{
-		Transport: tr,
-		// A redirect is a request the extension did not make, and following it would forward headers it set to a host
-		// it did not name, so the 3xx is the answer.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return &httpClient{limits: limits, transport: tr}
 }
 
 // httpCall is the HTTP state of one call into a server module. It belongs to the call holding the instance's turn.
@@ -136,23 +130,34 @@ func (c *httpClient) do(ctx context.Context, call *httpCall, raw []byte) []byte 
 	reqCtx, cancel := context.WithTimeout(ctx, c.limits.Timeout)
 	defer cancel()
 	req = req.WithContext(reqCtx)
-	resp, err := c.client.Do(req)
+	conn, err := c.transport.NewClientConn(reqCtx, req.URL.Scheme, net.JoinHostPort(req.URL.Hostname(), req.URL.Port()))
+	if err != nil {
+		return c.failure(ctx, reqCtx, err)
+	}
+	defer conn.Close()
+	client := &http.Client{
+		Transport: conn,
+		// A redirect is a request the extension did not make, and following it would forward headers it set to a host
+		// it did not name, so the 3xx is the answer.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return c.failure(ctx, reqCtx, err)
 	}
 	defer resp.Body.Close()
-	if req.Method != http.MethodHead && resp.ContentLength > c.limits.MaxBody {
-		return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)
-	}
 	var body []byte
-	if resp.StatusCode != http.StatusSwitchingProtocols {
+	if req.Method != http.MethodHead && resp.StatusCode >= 200 && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
+		if resp.ContentLength > c.limits.MaxBody {
+			return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)
+		}
 		body, err = io.ReadAll(io.LimitReader(resp.Body, c.limits.MaxBody+1))
 		if err != nil {
 			return c.failure(ctx, reqCtx, err)
 		}
-	}
-	if int64(len(body)) > c.limits.MaxBody {
-		return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)
+		if int64(len(body)) > c.limits.MaxBody {
+			return fail(abi.HTTPLimit, "response limit reached: the body is larger than %d bytes", c.limits.MaxBody)
+		}
 	}
 	out := abi.HTTPResponse{Kind: abi.HTTPOK, Status: uint32(resp.StatusCode), Body: body}
 	names := make([]string, 0, len(resp.Header))

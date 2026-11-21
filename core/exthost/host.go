@@ -217,7 +217,6 @@ func (h *Host) Close(ctx context.Context) error {
 		errs = append(errs, rt.Close(ctx))
 	}
 	errs = append(errs, h.cache.Close(ctx))
-	h.http.transport.CloseIdleConnections()
 	return errors.Join(errs...)
 }
 

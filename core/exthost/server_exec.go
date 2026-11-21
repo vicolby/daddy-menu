@@ -20,17 +20,31 @@ import (
 )
 
 // execPATH is the PATH processes run with, resolved once.
-func (h *Host) execPATH() string {
+func (h *Host) execPATH(ctx context.Context) string {
 	s := h.server
-	s.pathOnce.Do(func() {
-		if s.ExecPATH != nil {
-			s.path = s.ExecPATH()
-		}
-		if s.path == "" {
-			s.path = shellpath.Resolve("")
-		}
-	})
-	return s.path
+	select {
+	case s.pathGate <- struct{}{}:
+		defer func() { <-s.pathGate }()
+	case <-ctx.Done():
+		return ""
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	if s.pathReady {
+		return s.path
+	}
+	path := ""
+	if s.ExecPATH != nil {
+		path = s.ExecPATH()
+	}
+	if path == "" {
+		path = shellpath.Resolve(ctx, "")
+	}
+	if ctx.Err() == nil {
+		s.path, s.pathReady = path, true
+	}
+	return path
 }
 
 // exec runs one process to its exit and returns the exec response. The process runs in its own process group, and the
@@ -47,7 +61,7 @@ func (h *Host) exec(ctx context.Context, req abi.ExecRequest) (abi.HostStatus, [
 	if ctx.Err() != nil {
 		return failure(abi.HostFailed, "the call's deadline passed")
 	}
-	env := append(os.Environ(), "PATH="+h.execPATH())
+	env := append(os.Environ(), "PATH="+h.execPATH(ctx))
 	if ctx.Err() != nil {
 		return failure(abi.HostFailed, "the call's deadline passed")
 	}

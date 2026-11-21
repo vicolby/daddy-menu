@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -18,7 +17,7 @@ import (
 // ServerConfig configures the privileged dm_server host functions beyond log and clock: process exec and filesystem
 // read and write. The zero value is the architecture's defaults.
 type ServerConfig struct {
-	// ExecPATH returns the PATH a process runs with. It is called at most once, on the first exec, and an empty answer
+	// ExecPATH returns the PATH a process runs with. A completed result is cached, and an empty answer
 	// means the login shell's PATH merged with the core's own PATH.
 	ExecPATH func() string
 	// AppBundle is the app bundle no write may reach. Empty means the bundle the running executable is inside, if any.
@@ -161,13 +160,14 @@ type serverState struct {
 	ServerConfig
 	limits ServerLimits
 	bundle string
-	// path is the PATH processes run with, resolved once by pathOnce.
-	path     string
-	pathOnce sync.Once
+	// path is the PATH processes run with.
+	path      string
+	pathReady bool
+	pathGate  chan struct{}
 }
 
 func newServerState(c ServerConfig) *serverState {
-	s := &serverState{ServerConfig: c, limits: c.Limits.withDefaults(), bundle: c.AppBundle}
+	s := &serverState{ServerConfig: c, limits: c.Limits.withDefaults(), bundle: c.AppBundle, pathGate: make(chan struct{}, 1)}
 	if s.bundle == "" {
 		s.bundle = defaultAppBundle()
 	}

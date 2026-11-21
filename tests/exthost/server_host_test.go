@@ -552,3 +552,188 @@ func TestCancelledExecDoesNotStartAfterPATHResolution(t *testing.T) {
 		t.Fatalf("cancelled exec started its program: %v", err)
 	}
 }
+
+func TestCreateFileWithSearchOnlyDirectories(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	for _, modes := range [][2]os.FileMode{{0o700, 0o300}, {0o100, 0o700}, {0o100, 0o300}} {
+		t.Run(strconv.FormatUint(uint64(modes[0]), 8)+"-"+strconv.FormatUint(uint64(modes[1]), 8), func(t *testing.T) {
+			root := t.TempDir()
+			bundle := filepath.Join(root, "Protected.app")
+			ancestor := filepath.Join(root, "ancestor")
+			drop := filepath.Join(ancestor, "drop")
+			if err := os.MkdirAll(drop, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(bundle, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(ancestor, 0o700); os.Chmod(drop, 0o700) })
+			if err := os.Chmod(drop, modes[1]); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(ancestor, modes[0]); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(drop, "os-created"), []byte("allowed"), 0o600); err != nil {
+				t.Fatalf("OS rejected creation: %v", err)
+			}
+			in := serverHost(t, exthost.ServerConfig{AppBundle: bundle})
+			path := filepath.Join(drop, "host-created")
+			for _, data := range []string{"created", "replaced", ""} {
+				status, out, err := action(t, in, "write", path+"\x00"+data)
+				if err != nil || status != abi.MessageOK {
+					t.Fatalf("write = %v %q %v", status, out, err)
+				}
+				got, err := os.ReadFile(path)
+				if err != nil || string(got) != data {
+					t.Fatalf("file = %q %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestConcurrentFileCreationAndReplacement(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(20 * time.Second)})
+	const count = 8
+	instances := make([]*exthost.Instance, count)
+	for i := range instances {
+		instances[i] = loadServer(t, h, "serverhost")
+	}
+	root := t.TempDir()
+	for round := range 16 {
+		path := filepath.Join(root, strconv.Itoa(round))
+		start := make(chan struct{})
+		done := make(chan error, count)
+		for i, in := range instances {
+			go func() {
+				<-start
+				result, err := in.Call(context.Background(), exthost.Action, abi.EncodeAction("write", []byte(path+"\x00"+strconv.Itoa(i))))
+				if err == nil {
+					status, body, ok := abi.DecodeResult(result.Output)
+					if !ok || status != abi.MessageOK {
+						err = errors.New(string(body))
+					}
+				}
+				done <- err
+			}()
+		}
+		close(start)
+		var firstErr error
+		for range count {
+			if err := <-done; err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if firstErr != nil {
+			t.Fatalf("concurrent create: %v", firstErr)
+		}
+		if data, err := os.ReadFile(path); err != nil || len(data) != 1 {
+			t.Fatalf("file = %q %v", data, err)
+		}
+	}
+}
+
+func TestCancelledServerPATHWaitReturnsBeforeResolver(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(20 * time.Second), Server: exthost.ServerConfig{ExecPATH: func() string {
+		close(started)
+		<-release
+		return "/usr/bin:/bin"
+	}}})
+	first, second := loadServer(t, h, "serverhost"), loadServer(t, h, "serverhost")
+	t.Cleanup(func() { close(release) })
+	go first.Call(context.Background(), exthost.Action, abi.EncodeAction("exec", []byte(argv("/usr/bin/true"))))
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("resolver never started")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := second.Call(ctx, exthost.Action, abi.EncodeAction("exec", []byte(argv("/usr/bin/true"))))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled waiter succeeded")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled waiter blocked on resolver")
+	}
+}
+
+func TestServerPATHProbeCancellationKillsChildren(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		t.Run(strconv.FormatBool(deadline), func(t *testing.T) {
+			root := t.TempDir()
+			shell, pidFile := filepath.Join(root, "shell"), filepath.Join(root, "pids")
+			script := "#!/bin/sh\nsleep 60 &\nprintf '%s %s' \"$$\" \"$!\" > '" + pidFile + "'\nwait\n"
+			if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			table := deadlines(20 * time.Second)
+			if deadline {
+				table[exthost.Action] = exthost.Deadline{Hard: 400 * time.Millisecond}
+			}
+			h, _ := newHost(t, exthost.Config{Deadlines: table})
+			in := loadServer(t, h, "serverhost")
+			t.Setenv("SHELL", shell)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := in.Call(ctx, exthost.Action, abi.EncodeAction("exec", []byte(argv("/usr/bin/true"))))
+				done <- err
+			}()
+			var pids []int
+			t.Cleanup(func() {
+				for _, pid := range pids {
+					syscall.Kill(pid, syscall.SIGKILL)
+				}
+			})
+			until := time.Now().Add(3 * time.Second)
+			for time.Now().Before(until) {
+				data, _ := os.ReadFile(pidFile)
+				fields := strings.Fields(string(data))
+				if len(fields) == 2 {
+					for _, field := range fields {
+						pid, err := strconv.Atoi(field)
+						if err != nil {
+							t.Fatal(err)
+						}
+						pids = append(pids, pid)
+					}
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if len(pids) != 2 {
+				t.Fatal("probe did not start")
+			}
+			if !deadline {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("cancelled probe succeeded")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("cancelled probe did not return")
+			}
+			for _, pid := range pids {
+				gone(t, pid)
+			}
+			if err := os.WriteFile(shell, []byte("#!/bin/sh\neval \"$2\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			execOK(t, loadServer(t, h, "serverhost"), argv("/usr/bin/true"))
+		})
+	}
+}

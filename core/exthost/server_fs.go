@@ -130,10 +130,11 @@ func (h *Host) writeFile(ctx context.Context, path string, data []byte) (abi.Hos
 		if err := ctx.Err(); err != nil {
 			return fileFailure(path, err)
 		}
-		parent, perr := os.Open(filepath.Dir(resolved))
+		parentFD, perr := unix.Open(filepath.Dir(resolved), searchDirectoryFlags, 0)
 		if perr != nil {
 			return fileFailure(path, perr)
 		}
+		parent := os.NewFile(uintptr(parentFD), filepath.Dir(resolved))
 		defer parent.Close()
 		if perr = h.checkBundleParent(ctx, parent); perr != nil {
 			return fileFailure(path, perr)
@@ -142,6 +143,12 @@ func (h *Host) writeFile(ctx context.Context, path string, data []byte) (abi.Hos
 			return fileFailure(path, err)
 		}
 		fd, openErr := unix.Openat(int(parent.Fd()), filepath.Base(resolved), unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o644)
+		if errors.Is(openErr, fs.ErrExist) {
+			if err := ctx.Err(); err != nil {
+				return fileFailure(path, err)
+			}
+			fd, openErr = unix.Openat(int(parent.Fd()), filepath.Base(resolved), unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		}
 		if openErr != nil {
 			return fileFailure(path, openErr)
 		}
@@ -225,7 +232,7 @@ func (h *Host) checkBundleParent(ctx context.Context, parent *os.File) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	fd, err := unix.Openat(int(parent.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(int(parent.Fd()), ".", searchDirectoryFlags, 0)
 	if err != nil {
 		return err
 	}
@@ -245,7 +252,7 @@ func (h *Host) checkBundleParent(ctx context.Context, parent *os.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		fd, err := unix.Openat(int(current.Fd()), "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		fd, err := unix.Openat(int(current.Fd()), "..", searchDirectoryFlags, 0)
 		if err != nil {
 			return err
 		}

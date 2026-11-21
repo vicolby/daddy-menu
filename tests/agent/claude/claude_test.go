@@ -943,3 +943,51 @@ func TestTheCLIIsFoundOnTheLoginShellPATHAndTheShellRunsOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelledLoginShellWaitAndProbeReturnPromptly(t *testing.T) {
+	r := newRig(t)
+	shell, started := r.file("shell"), r.file("shell-started")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho ready > '"+started+"'\nexec /bin/sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := r.file("bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fakeBinary, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	r.adapter = claude.New(claude.Config{Shell: shell, Env: r.env()})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first := make(chan claude.Kind, 1)
+	go func() { _, kind, _ := r.run(ctx, "success", ""); first <- kind }()
+	waitFor(t, started)
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer waitCancel()
+	second := make(chan claude.Kind, 1)
+	go func() { _, kind, _ := r.run(waitCtx, "success", ""); second <- kind }()
+	select {
+	case kind := <-second:
+		if kind != claude.KindCanceled {
+			t.Fatalf("waiting turn kind = %s", kind)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled turn waited for another turn's probe")
+	}
+	cancel()
+	select {
+	case kind := <-first:
+		if kind != claude.KindCanceled {
+			t.Fatalf("probing turn kind = %s", kind)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled probe did not return")
+	}
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPATH='"+bin+":/usr/bin:/bin'\neval \"$2\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if end, kind, _ := r.run(context.Background(), "success", ""); end.Reason != agent.StopCompleted || kind != "" {
+		t.Fatalf("turn after cancellation: %+v %s", end, kind)
+	}
+}

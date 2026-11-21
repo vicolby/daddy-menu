@@ -7,17 +7,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
-func Resolve(shell string) string {
+func Resolve(ctx context.Context, shell string) string {
 	if shell == "" {
 		shell = os.Getenv("SHELL")
 	}
 	if shell == "" {
 		shell = "/bin/zsh"
 	}
-	return mergePATH(loginPATH(shell), os.Getenv("PATH"))
+	return mergePATH(loginPATH(ctx, shell), os.Getenv("PATH"))
 }
 
 const (
@@ -31,16 +32,38 @@ const (
 // A GUI launch inherits launchd's minimal PATH, which has neither Homebrew nor npm global directories, so the CLI is not found there.
 // The markers let the answer survive banners that rc files print.
 // It returns "" when the shell cannot answer.
-func loginPATH(shell string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), shellDeadline)
+func loginPATH(ctx context.Context, shell string) string {
+	ctx, cancel := context.WithTimeout(ctx, shellDeadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-ilc", `printf '%s%s%s' `+pathStart+` "$PATH" `+pathEnd)
 	cmd.Stdin = nil
 	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if err != nil {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	if err := cmd.Start(); err != nil {
 		return ""
 	}
+	defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil || ctx.Err() != nil {
+			return ""
+		}
+	case <-ctx.Done():
+		cmd.Cancel()
+		wait := time.NewTimer(time.Second)
+		defer wait.Stop()
+		select {
+		case <-done:
+		case <-wait.C:
+		}
+		return ""
+	}
+	out := output.Bytes()
 	_, rest, ok := bytes.Cut(out, []byte(pathStart))
 	if !ok {
 		return ""

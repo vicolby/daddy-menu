@@ -19,9 +19,9 @@ package abi
 //	                                 makes one HTTP request, encoded as in http.go, and writes the encoded response to
 //	                                 buf when it fits; the result is the response's length, or 0 when there is none.
 //	                                 A response longer than buf_cap is kept, and a call with req_len 0 collects it into a
-//	                                 buffer of that length. Count, time, and size are limited per call (HTTPLimits in
-//	                                 the core); a request over a limit is answered with an HTTPLimit response, never
-//	                                 truncated data. It is legal only while a server action runs, and any other call
+//	                                 buffer of that length. Limits follow ARCHITECTURE.md's Extension limits; failures
+//	                                 use the response kinds defined in http.go, never truncated data.
+//	                                 It is legal only while a server action runs, and any other call
 //	                                 traps and cuts the instance off.
 
 // The host module names.

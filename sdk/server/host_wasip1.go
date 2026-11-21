@@ -31,7 +31,7 @@ func Now() time.Time { return time.Unix(0, int64(hostClock())) }
 
 func pointer(b []byte) uint32 { return uint32(uintptr(unsafe.Pointer(unsafe.SliceData(b)))) }
 
-// roundTrip is one http import call. A response longer than the first buffer is kept by the host and collected by a
+// roundTrip makes one HTTP request. A response longer than the first buffer is kept by the host and collected by a
 // second call with no request.
 func roundTrip(req []byte) ([]byte, error) {
 	buf := make([]byte, 16<<10)

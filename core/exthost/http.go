@@ -25,7 +25,7 @@ import (
 type HTTPLimits struct {
 	// Requests is the number of requests one call into the extension may make.
 	Requests int
-	// Timeout is the time limit of one request, from sending it to reading the last byte of its body.
+	// Timeout is the time limit of one request, including connection setup and reading its response body.
 	Timeout time.Duration
 	// MaxBody is the largest response body, in bytes, that is returned. A larger one fails the request.
 	MaxBody int64

@@ -80,12 +80,12 @@ var (
 	ErrInvalid error = &HTTPError{Kind: KindInvalid}
 )
 
-// ErrNoHost is returned by Do when the code does not run in a Wasm module under the host.
+// ErrNoHost is returned by Do on non-wasip1 builds.
 var ErrNoHost = errors.New("server: http: no host")
 
-// Do makes req over the host's HTTP, under the limits of the architecture: 16 requests per call into the module, 10 s
-// each, and a response body of at most 4 MiB. An action's deadline cancels the request in flight. A failure is an
-// *HTTPError; a non-2xx status is not one.
+// Do makes req over the host's HTTP during a server action, under ARCHITECTURE.md's Extension limits.
+// An action's deadline cancels the request in flight. A host-reported request failure is an *HTTPError;
+// a non-2xx status is not one. On non-wasip1 builds, Do returns ErrNoHost.
 func Do(req *Request) (*Response, error) {
 	enc := abi.HTTPRequest{Method: req.Method, URL: req.URL, Body: req.Body}
 	names := make([]string, 0, len(req.Header))

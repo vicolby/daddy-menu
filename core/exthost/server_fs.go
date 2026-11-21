@@ -18,7 +18,7 @@ import (
 // maxLinkHops bounds symbolic link resolution, as the operating system does.
 const maxLinkHops = 40
 
-// fs runs one whole-file operation under the call's deadline: a file on a stalled mount must not hold the call past it.
+// fs bounds the response wait by the call's deadline. Cancellation checks between steps cannot interrupt blocked I/O.
 func (h *Host) fs(ctx context.Context, req abi.FSRequest) (abi.HostStatus, []byte) {
 	if !filepath.IsAbs(req.Path) || strings.ContainsRune(req.Path, 0) {
 		return failure(abi.HostInvalid, "the path %q is not absolute", req.Path)

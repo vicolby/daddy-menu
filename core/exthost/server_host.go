@@ -20,7 +20,7 @@ type ServerConfig struct {
 	// ExecPATH returns the PATH a process runs with. A completed result is cached, and an empty answer
 	// means the login shell's PATH merged with the core's own PATH.
 	ExecPATH func() string
-	// AppBundle is the app bundle no write may reach. Empty means the bundle the running executable is inside, if any.
+	// AppBundle is protected from filesystem host writes. Empty discovers the running executable's bundle, if any.
 	AppBundle string
 	// Limits overrides DefaultServerLimits field by field; a zero field keeps its default.
 	Limits ServerLimits

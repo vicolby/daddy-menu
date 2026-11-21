@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// This file is the only statement of the dm_server process exec and filesystem contracts: the three host functions, their
-// request and response encodings, their limits, and the error each failure has. All integers are little-endian.
+// This file defines the dm_server process exec and filesystem contracts: the three host functions, their request and
+// response encodings, and the error each failure has. The constants implement ARCHITECTURE.md's extension limits.
+// All integers are little-endian.
 //
 // A server module calls exec or fs with a request in its own memory and gets back the length of the response, which the
 // host holds until the module asks for it with take, naming a buffer of exactly that length. The host never allocates in
@@ -29,21 +30,34 @@ import (
 // Exec runs argv with the core's environment, in which PATH is the one the core resolved for a GUI launch, plus the env
 // additions, each "KEY=value" and the later one winning. A name in argv[0] without a slash is looked up on that PATH, with
 // the additions applied. The process gets the stdin bytes and then end of file. A process that exits with any code is a
-// success: exit is the code, or -1 for a process a signal ended.
+// success if its output is complete and within the caps: exit is the code, or -1 for a process a signal ended.
+// Empty PATH entries name the core's current directory, which the process inherits. Exec starts argv directly without
+// a shell; callers can explicitly run a shell. It imposes no filesystem sandbox on the subprocess.
+// The process group is killed on every completion path, including normal exit, to clean up surviving children. If
+// inherited output pipes remain open past the bounded drain wait, the call fails with HostFailed and returns no output.
+//
+// All calls observe the action's deadline. Exec kills its process group on cancellation and bounds the wait after kill.
+// Its login-shell PATH probe shares the action's context and has its own bounded timeout; canceled actions do not cache
+// the result.
+// Filesystem calls stop waiting at the deadline and check cancellation between steps. An already blocked filesystem
+// operation cannot be interrupted and may finish after the action ends, including a write already in progress.
 //
 //	fs request    = op:u8 path_len:u32 path:[path_len]u8 data:[rest]u8
 //	fs response   = HostOK file:[rest]u8      for FSRead
 //	              = HostOK                    for FSWrite
 //
-// A path must be absolute. It is cleaned, so "." and ".." elements and repeated separators mean what they do in a shell,
-// and "~" and environment variables are not expanded. FSRead returns the whole file, which must be a regular file. FSWrite
-// replaces the whole file, creating it with mode 0644 if it does not exist, and never creates a directory. A write whose
-// path, after the symbolic links of its existing part are followed, is inside the running app bundle fails with
-// HostPermission, so a module can never change the code it runs from.
+// A path must be absolute. It is lexically cleaned, collapsing "." and ".." elements and repeated separators before
+// following symbolic links. "~" and environment variables are not expanded. FSRead returns the whole regular file. FSWrite
+// replaces the whole regular file, creating it with mode 0644 (before umask) if it does not exist, and never creates a
+// directory. Writes are not atomic: a failure after truncation may leave an empty or partially written file.
+// FSWrite refuses paths inside the running app bundle with HostPermission, including symbolic links, filesystem case
+// aliases, and hard links to bundled files. It validates the opened file's identity before truncation and the opened
+// parent directory's ancestry before creation. Default bundle discovery recognizes the executable's enclosing .app
+// directory case-insensitively; outside an app bundle, there is no bundle to protect.
 
 // The limits of the host calls. Counts are per call into the extension: each action starts again from zero.
 const (
-	// MaxExecProcesses is how many processes one call may start, whether or not they succeed.
+	// MaxExecProcesses caps exec requests per action, including malformed requests and failed starts.
 	MaxExecProcesses = 4
 	// ExecTimeout is how long one process may run before its process group is killed.
 	ExecTimeout = 10 * time.Second
@@ -60,7 +74,7 @@ type HostStatus uint8
 const (
 	// HostOK says the call succeeded.
 	HostOK HostStatus = iota + 1
-	// HostInvalid is a request the host refuses before doing anything: a relative path, an empty argv, a malformed
+	// HostInvalid is a request rejected as invalid: a relative path, an empty argv, a malformed
 	// environment entry, or a file that is not a regular file.
 	HostInvalid
 	// HostNotFound is a missing file or directory, or a program that is not on PATH.

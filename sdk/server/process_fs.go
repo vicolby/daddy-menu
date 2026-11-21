@@ -80,13 +80,10 @@ type ExecResult struct {
 	Stderr   []byte
 }
 
-// Exec runs argv to its exit and returns its exit code and output. A program name without a slash is looked up on the
-// PATH the core resolved for a GUI launch.
+// Exec runs argv to its exit and returns its exit code and output under the contract in sdk/abi/server_host.go.
 //
-// An action may start 4 processes, each at most 10 s and 1 MiB each of stdout and stderr. A process that passes the time
-// limit is killed with its process group, and one that passes the output cap is killed as well; each fails with an error
-// matching ErrLimit and returns no output rather than a truncated one. A program that cannot be found matches
-// fs.ErrNotExist, and one that cannot be run fs.ErrPermission.
+// Limits match ErrLimit, a program that cannot be found matches fs.ErrNotExist, and one that cannot be run matches
+// fs.ErrPermission. Failure returns an empty ExecResult.
 func Exec(argv []string, opts ExecOptions) (ExecResult, error) {
 	body, err := call(callExec, abi.EncodeExecRequest(abi.ExecRequest{Argv: argv, Env: opts.Env, Stdin: opts.Stdin}))
 	if err != nil {
@@ -100,8 +97,8 @@ func Exec(argv []string, opts ExecOptions) (ExecResult, error) {
 	return ExecResult{ExitCode: int(r.ExitCode), Stdout: r.Stdout, Stderr: r.Stderr}, nil
 }
 
-// ReadFile reads the whole of the regular file at an absolute path. A file over 1 MiB fails with an error matching
-// ErrLimit, a missing one matches fs.ErrNotExist, and one the core may not read matches fs.ErrPermission.
+// ReadFile reads a whole regular file under the path and size rules in sdk/abi/server_host.go.
+// A size limit matches ErrLimit, a missing file matches fs.ErrNotExist, and denied access matches fs.ErrPermission.
 func ReadFile(path string) ([]byte, error) {
 	body, err := call(callFS, abi.EncodeFSRequest(abi.FSRequest{Op: abi.FSRead, Path: path}))
 	if err != nil {
@@ -110,10 +107,9 @@ func ReadFile(path string) ([]byte, error) {
 	return body, nil
 }
 
-// WriteFile replaces the whole of the file at an absolute path, creating it with mode 0644 when it does not exist. It
-// creates no directory, so a missing parent matches fs.ErrNotExist. Data over 1 MiB fails with an error matching
-// ErrLimit, and a path inside the running app bundle, or one the core may not write, matches fs.ErrPermission.
-// The write is not atomic: a failure part way leaves the file short.
+// WriteFile creates or replaces a whole regular file under the path, size, bundle protection, and non-atomic write
+// rules in sdk/abi/server_host.go. A size limit matches ErrLimit, a missing parent matches fs.ErrNotExist, and a refused
+// write matches fs.ErrPermission.
 func WriteFile(path string, data []byte) error {
 	_, err := call(callFS, abi.EncodeFSRequest(abi.FSRequest{Op: abi.FSWrite, Path: path, Data: data}))
 	return err

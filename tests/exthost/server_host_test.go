@@ -18,6 +18,9 @@ import (
 // serverHost loads the serverhost fixture into a host with the given server config.
 func serverHost(t *testing.T, cfg exthost.ServerConfig) *exthost.Instance {
 	t.Helper()
+	if cfg.ExecPATH == nil {
+		cfg.ExecPATH = func() string { return os.Getenv("PATH") }
+	}
 	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(20 * time.Second), Server: cfg})
 	return loadServer(t, h, "serverhost")
 }
@@ -52,7 +55,7 @@ func failed(t *testing.T, in *exthost.Instance, name, input, kind string) string
 }
 
 func TestDefaultServerLimits(t *testing.T) {
-	want := exthost.ServerLimits{ExecProcesses: 4, ExecTimeout: 10 * time.Second, ExecOutput: 1 << 20, FileBytes: 1 << 20}
+	want := exthost.ServerLimits{ExecTimeout: 10 * time.Second, FileBytes: 1 << 20}
 	if got := exthost.DefaultServerLimits(); got != want {
 		t.Fatalf("limits = %+v, want %+v", got, want)
 	}
@@ -193,7 +196,7 @@ func gone(t *testing.T, pid int) {
 func background(t *testing.T) (script string, pid func() int) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	return "sleep 60 & echo $! > " + pidFile + "; wait", func() int {
+	return "sleep 60 & echo $! > " + "'" + strings.ReplaceAll(pidFile, "'", "'\\''") + "'; wait", func() int {
 		t.Helper()
 		data, err := os.ReadFile(pidFile)
 		if err != nil {
@@ -225,7 +228,7 @@ func TestTimedOutProcessIsKilledWithItsChildren(t *testing.T) {
 func TestCallDeadlineKillsTheProcessGroup(t *testing.T) {
 	table := deadlines(20 * time.Second)
 	table[exthost.Action] = exthost.Deadline{Hard: 400 * time.Millisecond}
-	h, _ := newHost(t, exthost.Config{Deadlines: table})
+	h, _ := newHost(t, exthost.Config{Deadlines: table, Server: exthost.ServerConfig{ExecPATH: func() string { return os.Getenv("PATH") }}})
 	in := loadServer(t, h, "serverhost")
 	script, child := background(t)
 
@@ -372,6 +375,10 @@ func TestWritesNeverTouchTheAppBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(macos, "core"), []byte("binary"), 0o755)
+	hardlink := filepath.Join(root, "hardlink")
+	if err := os.Link(filepath.Join(macos, "core"), hardlink); err != nil {
+		t.Fatal(err)
+	}
 	// A real path and a link name the bundle in the guard's eyes, and so does a symlinked ancestor.
 	link := filepath.Join(root, "link")
 	os.Symlink(bundle, link)
@@ -381,7 +388,13 @@ func TestWritesNeverTouchTheAppBundle(t *testing.T) {
 	os.Mkdir(other, 0o755)
 
 	in := serverHost(t, exthost.ServerConfig{AppBundle: bundle})
+	alias := filepath.Join(root, "daddy menu.APP", "contents", "macos", "core")
+	if _, err := os.Stat(alias); err == nil {
+		failed(t, in, "write", alias+"\x00x", "permission")
+		failed(t, in, "write", filepath.Join(filepath.Dir(alias), "new-alias")+"\x00x", "permission")
+	}
 	for _, path := range []string{
+		hardlink,
 		filepath.Join(macos, "core"),
 		filepath.Join(macos, "created"),
 		filepath.Join(bundle, "Contents", "Info.plist"),
@@ -411,5 +424,131 @@ func TestWritesNeverTouchTheAppBundle(t *testing.T) {
 	sibling := filepath.Join(root, "Daddy Menu.app.bak")
 	if status, _, err := action(t, in, "write", sibling+"\x00x"); err != nil || status != abi.MessageOK {
 		t.Fatalf("write beside the bundle = %v, %v", status, err)
+	}
+}
+
+func TestExecCompletionKillsSurvivingChildren(t *testing.T) {
+	for _, redirect := range []string{"", " >/dev/null 2>&1", ";exit 3"} {
+		t.Run(strconv.Itoa(len(redirect)), func(t *testing.T) {
+			in := serverHost(t, exthost.ServerConfig{})
+			script, child := background(t)
+			if redirect != ";exit 3" {
+				script = strings.Replace(script, "sleep 60 &", "sleep 60"+redirect+" &", 1)
+			}
+			script = strings.TrimSuffix(script, "; wait")
+			if redirect == ";exit 3" {
+				script += redirect
+			}
+			status, out, err := action(t, in, "exec", sh(script))
+			pid := child()
+			t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if redirect != " >/dev/null 2>&1" && (status != abi.MessageError || !strings.HasPrefix(out, "other: ")) {
+				t.Fatalf("incomplete output: %v %q", status, out)
+			}
+			if redirect == " >/dev/null 2>&1" && status != abi.MessageOK {
+				t.Fatalf("redirected output: %v %q", status, out)
+			}
+			gone(t, pid)
+		})
+	}
+}
+
+func TestExecUsesCurrentDirectoryPATHEntries(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("echo", []byte("#!/bin/sh\nprintf selected"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{".", "", ":/bin", "missing:.", "missing:"} {
+		status, out, err := action(t, in, "execenv", "PATH="+path+"\x01"+argv("echo")+"\x01")
+		if err != nil || status != abi.MessageOK || out != "selected" {
+			t.Fatalf("PATH=%q: %v %q %v", path, status, out, err)
+		}
+	}
+	if _, out, _ := execOK(t, in, argv("./echo")); out != "selected" {
+		t.Fatalf("relative executable output = %q", out)
+	}
+}
+
+func TestExecSkipsInaccessiblePATHCandidate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores owner permission restriction")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "echo"), []byte("#!/bin/sh\necho wrong"), 0o011); err != nil {
+		t.Fatal(err)
+	}
+	in := serverHost(t, exthost.ServerConfig{})
+	status, out, err := action(t, in, "execenv", "PATH="+dir+":/bin\x01"+argv("echo", "selected")+"\x01")
+	if err != nil || status != abi.MessageOK || out != "selected\n" {
+		t.Fatalf("exec = %v %q %v", status, out, err)
+	}
+}
+
+func TestExecInvalidEnvironmentDoesNotDiscloseValue(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	for _, entry := range []string{"credential-without-equals", "=secret", "TOKEN=secret\x00"} {
+		out := failed(t, in, "execinvalidenv", entry, "invalid")
+		if strings.Contains(out, entry) || strings.Contains(out, "secret") {
+			t.Fatalf("environment disclosed: %q", out)
+		}
+	}
+}
+
+func TestExecDefaultResolvesLoginShellPATH(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "login-shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPATH='"+dir+":/bin'\neval \"$2\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dm-login-tool"), []byte("#!/bin/sh\nprintf resolved"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(20 * time.Second)})
+	in := loadServer(t, h, "serverhost")
+	t.Setenv("SHELL", shell)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if _, out, _ := execOK(t, in, argv("dm-login-tool")); out != "resolved" {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestCancelledExecDoesNotStartAfterPATHResolution(t *testing.T) {
+	resolving, release := make(chan struct{}), make(chan struct{})
+	in := serverHost(t, exthost.ServerConfig{ExecPATH: func() string {
+		close(resolving)
+		<-release
+		return "/usr/bin:/bin"
+	}})
+	marker := filepath.Join(t.TempDir(), "started")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := in.Call(ctx, exthost.Action, abi.EncodeAction("exec", []byte(argv("/usr/bin/touch", marker))))
+		done <- err
+	}()
+	select {
+	case <-resolving:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("exec never reached PATH resolution")
+	}
+	cancel()
+	close(release)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled call succeeded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled call did not return")
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cancelled exec started its program: %v", err)
 	}
 }

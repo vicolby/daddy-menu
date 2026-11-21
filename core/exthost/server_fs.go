@@ -3,6 +3,7 @@ package exthost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/vicolby/daddy-menu/sdk/abi"
+	"golang.org/x/sys/unix"
 )
 
 // maxLinkHops bounds symbolic link resolution, as the operating system does.
@@ -30,9 +32,9 @@ func (h *Host) fs(ctx context.Context, req abi.FSRequest) (abi.HostStatus, []byt
 	go func() {
 		var o outcome
 		if req.Op == abi.FSRead {
-			o.status, o.body = h.readFile(path)
+			o.status, o.body = h.readFile(ctx, path)
 		} else {
-			o.status, o.body = h.writeFile(path, req.Data)
+			o.status, o.body = h.writeFile(ctx, path, req.Data)
 		}
 		done <- o
 	}()
@@ -44,27 +46,39 @@ func (h *Host) fs(ctx context.Context, req abi.FSRequest) (abi.HostStatus, []byt
 	}
 }
 
-func (h *Host) readFile(path string) (abi.HostStatus, []byte) {
+func (h *Host) readFile(ctx context.Context, path string) (abi.HostStatus, []byte) {
 	max := h.server.limits.FileBytes
-	// Opening a pipe or a device can block, so only a regular file is opened.
-	if fi, err := os.Stat(path); err != nil {
+	if err := ctx.Err(); err != nil {
 		return fileFailure(path, err)
-	} else if !fi.Mode().IsRegular() {
+	}
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
 		return failure(abi.HostInvalid, "%s is not a regular file", path)
 	}
-	f, err := os.Open(path)
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fileFailure(path, err)
 	}
 	defer f.Close()
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
+	}
 	fi, err := f.Stat()
 	if err != nil {
 		return fileFailure(path, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return failure(abi.HostInvalid, "%s is not a regular file", path)
 	}
 	if fi.Size() > int64(max) {
 		return failure(abi.HostLimitSize, "%s is %d bytes, past the %d byte file limit", path, fi.Size(), max)
 	}
 	// The file may grow after the stat, so the read is bounded too.
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
 	if err != nil {
 		return fileFailure(path, err)
@@ -75,29 +89,181 @@ func (h *Host) readFile(path string) (abi.HostStatus, []byte) {
 	return abi.HostOK, data
 }
 
-func (h *Host) writeFile(path string, data []byte) (abi.HostStatus, []byte) {
+func (h *Host) writeFile(ctx context.Context, path string, data []byte) (abi.HostStatus, []byte) {
 	if max := h.server.limits.FileBytes; len(data) > max {
 		return failure(abi.HostLimitSize, "%d bytes is past the %d byte file limit", len(data), max)
 	}
-	if bundle := h.server.bundle; bundle != "" && within(resolvePath(path), resolvePath(bundle)) {
-		return failure(abi.HostPermission, "%s is inside the app bundle, which no write may change", path)
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
 	}
-	// Opening a pipe or a device for writing can block, so only a missing or regular file is written.
-	if fi, err := os.Stat(path); err == nil && !fi.Mode().IsRegular() {
+	if bundle := h.server.bundle; bundle != "" {
+		resolved, err := resolvePath(ctx, path)
+		if err != nil {
+			return fileFailure(path, err)
+		}
+		bundlePath, err := resolvePath(ctx, bundle)
+		if err != nil {
+			return fileFailure(path, err)
+		}
+		if within(resolved, bundlePath) {
+			return failure(abi.HostPermission, "%s is inside the app bundle, which no write may change", path)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
+	}
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
 		return failure(abi.HostInvalid, "%s is not a regular file", path)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := ctx.Err(); err != nil {
+			return fileFailure(path, err)
+		}
+		resolved, resolveErr := resolvePath(ctx, path)
+		if resolveErr != nil {
+			return fileFailure(path, resolveErr)
+		}
+		if err := ctx.Err(); err != nil {
+			return fileFailure(path, err)
+		}
+		parent, perr := os.Open(filepath.Dir(resolved))
+		if perr != nil {
+			return fileFailure(path, perr)
+		}
+		defer parent.Close()
+		if perr = h.checkBundleParent(ctx, parent); perr != nil {
+			return fileFailure(path, perr)
+		}
+		if err := ctx.Err(); err != nil {
+			return fileFailure(path, err)
+		}
+		fd, openErr := unix.Openat(int(parent.Fd()), filepath.Base(resolved), unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o644)
+		if openErr != nil {
+			return fileFailure(path, openErr)
+		}
+		f, err = os.NewFile(uintptr(fd), path), nil
+	}
 	if err != nil {
 		return fileFailure(path, err)
 	}
-	_, err = f.Write(data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	defer f.Close()
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
 	}
+	fi, err := f.Stat()
 	if err != nil {
+		return fileFailure(path, err)
+	}
+	if err = h.checkBundleFile(ctx, fi); err != nil {
+		return fileFailure(path, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return failure(abi.HostInvalid, "%s is not a regular file", path)
+	}
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
+	}
+	if err = f.Truncate(0); err != nil {
+		return fileFailure(path, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fileFailure(path, err)
+	}
+	if _, err = f.Write(data); err != nil {
+		return fileFailure(path, err)
+	}
+	if err = f.Close(); err != nil {
 		return fileFailure(path, err)
 	}
 	return abi.HostOK, nil
+}
+
+func (h *Host) checkBundleFile(ctx context.Context, target fs.FileInfo) error {
+	if h.server.bundle == "" {
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	bundle, err := filepath.EvalSymlinks(h.server.bundle)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(bundle, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if os.SameFile(info, target) {
+			return fmt.Errorf("app bundle is immutable: %w", fs.ErrPermission)
+		}
+		return nil
+	})
+}
+
+func (h *Host) checkBundleParent(ctx context.Context, parent *os.File) error {
+	if h.server.bundle == "" {
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	bundle, err := os.Stat(h.server.bundle)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fd, err := unix.Openat(int(parent.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	current := os.NewFile(uintptr(fd), parent.Name())
+	defer func() { current.Close() }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := current.Stat()
+		if err != nil {
+			return err
+		}
+		if os.SameFile(bundle, info) {
+			return fmt.Errorf("app bundle is immutable: %w", fs.ErrPermission)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		fd, err := unix.Openat(int(current.Fd()), "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		next := os.NewFile(uintptr(fd), "..")
+		if err := ctx.Err(); err != nil {
+			next.Close()
+			return err
+		}
+		nextInfo, err := next.Stat()
+		current.Close()
+		current = next
+		if err != nil {
+			return err
+		}
+		if os.SameFile(info, nextInfo) {
+			return nil
+		}
+	}
 }
 
 // fileFailure types an operating system error.
@@ -106,7 +272,7 @@ func fileFailure(path string, err error) (abi.HostStatus, []byte) {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return failure(abi.HostNotFound, "%s: no such file or directory", path)
 	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
-		return failure(abi.HostPermission, "%s: permission denied", path)
+		return failure(abi.HostPermission, "%s: %v", path, err)
 	case errors.Is(err, syscall.EISDIR):
 		return failure(abi.HostInvalid, "%s is not a regular file", path)
 	}
@@ -120,7 +286,7 @@ func within(path, dir string) bool {
 
 // resolvePath is the absolute, clean path with every symbolic link in its existing part followed, so a link cannot name
 // a place the guard would not. The part that does not exist yet is kept as written.
-func resolvePath(path string) string {
+func resolvePath(ctx context.Context, path string) (string, error) {
 	path = filepath.Clean(path)
 	for hops := 0; hops < maxLinkHops; hops++ {
 		cur, rest := string(filepath.Separator), strings.TrimPrefix(path, string(filepath.Separator))
@@ -128,11 +294,17 @@ func resolvePath(path string) string {
 		for rest != "" {
 			elem, tail, _ := strings.Cut(rest, string(filepath.Separator))
 			next := filepath.Join(cur, elem)
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			fi, err := os.Lstat(next)
 			if err != nil {
 				break
 			}
 			if fi.Mode()&fs.ModeSymlink != 0 {
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
 				target, err := os.Readlink(next)
 				if err != nil {
 					break
@@ -147,8 +319,8 @@ func resolvePath(path string) string {
 			cur, rest = next, tail
 		}
 		if !followed {
-			return filepath.Join(cur, rest)
+			return filepath.Join(cur, rest), nil
 		}
 	}
-	return path
+	return path, nil
 }

@@ -31,6 +31,13 @@ func kind(err error) error {
 }
 
 func init() {
+	server.Action("execinvalidenv", func(in []byte) ([]byte, error) {
+		_, err := server.Exec([]string{"/bin/true"}, server.ExecOptions{Env: []string{string(in)}})
+		if err != nil {
+			return nil, kind(err)
+		}
+		return nil, nil
+	})
 	// exec takes argv separated by NUL bytes and answers "code NUL stdout NUL stderr".
 	server.Action("exec", func(in []byte) ([]byte, error) {
 		r, err := server.Exec(strings.Split(string(in), "\x00"), server.ExecOptions{})

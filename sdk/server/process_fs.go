@@ -17,8 +17,6 @@ const (
 
 // HostError is a failed Exec, ReadFile, or WriteFile. Its Status is the typed failure of sdk/abi, and it matches
 // fs.ErrNotExist, fs.ErrPermission, ErrLimit, and ErrInvalid through errors.Is.
-// Its text is meant for a person and can be returned from an action as it is; it carries no secret the call did not
-// itself name.
 type HostError struct {
 	Status  abi.HostStatus
 	Message string

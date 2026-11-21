@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,7 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/shellpath"
 	"github.com/vicolby/daddy-menu/sdk/abi"
+	"golang.org/x/sys/unix"
 )
 
 // execPATH is the PATH processes run with, resolved once.
@@ -24,7 +27,7 @@ func (h *Host) execPATH() string {
 			s.path = s.ExecPATH()
 		}
 		if s.path == "" {
-			s.path = os.Getenv("PATH")
+			s.path = shellpath.Resolve("")
 		}
 	})
 	return s.path
@@ -41,20 +44,26 @@ func (h *Host) exec(ctx context.Context, req abi.ExecRequest) (abi.HostStatus, [
 			return failure(abi.HostInvalid, "an argument contains a NUL byte")
 		}
 	}
+	if ctx.Err() != nil {
+		return failure(abi.HostFailed, "the call's deadline passed")
+	}
 	env := append(os.Environ(), "PATH="+h.execPATH())
-	for _, kv := range req.Env {
+	if ctx.Err() != nil {
+		return failure(abi.HostFailed, "the call's deadline passed")
+	}
+	for index, kv := range req.Env {
 		if i := strings.IndexByte(kv, '='); i < 1 || strings.ContainsRune(kv, 0) {
-			return failure(abi.HostInvalid, "environment entry %q is not KEY=value", kv)
+			return failure(abi.HostInvalid, "environment entry %d is not KEY=value", index)
 		}
 		env = append(env, kv)
 	}
-	program, status, msg := lookProgram(req.Argv[0], lastEnv(env, "PATH"))
+	program, status, msg := lookProgram(ctx, req.Argv[0], lastEnv(env, "PATH"))
 	if status != 0 {
 		return status, []byte(msg)
 	}
 
 	limit := h.server.limits
-	stdout, stderr := newCapped(limit.ExecOutput), newCapped(limit.ExecOutput)
+	stdout, stderr := newCapped(abi.MaxExecOutput), newCapped(abi.MaxExecOutput)
 	cmd := exec.Command(program)
 	cmd.Args = req.Argv
 	cmd.Env = env
@@ -62,38 +71,78 @@ func (h *Host) exec(ctx context.Context, req abi.ExecRequest) (abi.HostStatus, [
 	if len(req.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(req.Stdin)
 	}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	// A child that outlives its parent can hold the pipes open; the output is complete once the process is gone.
+	outReader, outWriter, err := os.Pipe()
+	if err != nil {
+		return startFailure(req.Argv[0], err)
+	}
+	defer outReader.Close()
+	defer outWriter.Close()
+	errReader, errWriter, err := os.Pipe()
+	if err != nil {
+		return startFailure(req.Argv[0], err)
+	}
+	defer errReader.Close()
+	defer errWriter.Close()
+	cmd.Stdout, cmd.Stderr = outWriter, errWriter
 	cmd.WaitDelay = time.Second
+	if ctx.Err() != nil {
+		return failure(abi.HostFailed, "the call's deadline passed")
+	}
 	if err := cmd.Start(); err != nil {
 		return startFailure(req.Argv[0], err)
 	}
+	defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	outWriter.Close()
+	errWriter.Close()
+	copied := make(chan struct{}, 2)
+	go func() { io.Copy(stdout, outReader); copied <- struct{}{} }()
+	go func() { io.Copy(stderr, errReader); copied <- struct{}{} }()
+	go func() {
+		err := cmd.Wait()
+		drain := time.NewTimer(time.Second)
+		defer drain.Stop()
+		for range 2 {
+			select {
+			case <-copied:
+			case <-drain.C:
+				outReader.Close()
+				errReader.Close()
+				done <- exec.ErrWaitDelay
+				return
+			}
+		}
+		done <- err
+	}()
 	timer := time.NewTimer(limit.ExecTimeout)
 	defer timer.Stop()
 
 	kill := func() {
 		// The process is its own group leader, so its pid names the group, children included.
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		<-done
+		wait := time.NewTimer(time.Second)
+		defer wait.Stop()
+		select {
+		case <-done:
+		case <-wait.C:
+		}
 	}
 	select {
 	case err := <-done:
 		var exit *exec.ExitError
-		if err != nil && !errors.As(err, &exit) && !errors.Is(err, exec.ErrWaitDelay) {
+		if err != nil && !errors.As(err, &exit) {
 			return failure(abi.HostFailed, "%s: %v", req.Argv[0], err)
 		}
 		if stdout.over || stderr.over {
-			return failure(abi.HostLimitOutput, "%s wrote more than %d bytes to %s", req.Argv[0], limit.ExecOutput, overStream(stdout))
+			return failure(abi.HostLimitOutput, "%s wrote more than %d bytes to %s", req.Argv[0], abi.MaxExecOutput, overStream(stdout))
 		}
 		return abi.HostOK, abi.EncodeExecResult(abi.ExecResult{ExitCode: int32(cmd.ProcessState.ExitCode()), Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes()})
 	case <-stdout.overflow:
 		kill()
-		return failure(abi.HostLimitOutput, "%s wrote more than %d bytes to stdout", req.Argv[0], limit.ExecOutput)
+		return failure(abi.HostLimitOutput, "%s wrote more than %d bytes to stdout", req.Argv[0], abi.MaxExecOutput)
 	case <-stderr.overflow:
 		kill()
-		return failure(abi.HostLimitOutput, "%s wrote more than %d bytes to stderr", req.Argv[0], limit.ExecOutput)
+		return failure(abi.HostLimitOutput, "%s wrote more than %d bytes to stderr", req.Argv[0], abi.MaxExecOutput)
 	case <-timer.C:
 		kill()
 		return failure(abi.HostLimitTime, "%s ran past %v and was killed with its process group", req.Argv[0], limit.ExecTimeout)
@@ -122,20 +171,22 @@ func lastEnv(env []string, key string) string {
 
 // lookProgram finds the file to run. A name with a slash is used as given; any other is looked up on path, as a shell
 // does. A zero status means program is the file.
-func lookProgram(name, path string) (program string, status abi.HostStatus, msg string) {
+func lookProgram(ctx context.Context, name, path string) (program string, status abi.HostStatus, msg string) {
 	if strings.ContainsRune(name, filepath.Separator) {
-		return checkProgram(name)
+		return checkProgram(ctx, name)
 	}
 	denied := ""
-	for _, dir := range filepath.SplitList(path) {
+	for _, dir := range strings.Split(path, string(os.PathListSeparator)) {
 		if dir == "" {
 			dir = "."
 		}
 		candidate := filepath.Join(dir, name)
-		p, status, msg := checkProgram(candidate)
+		p, status, msg := checkProgram(ctx, candidate)
 		switch status {
 		case 0:
 			return p, 0, ""
+		case abi.HostFailed:
+			return p, status, msg
 		case abi.HostPermission:
 			if denied == "" {
 				denied = msg
@@ -148,7 +199,15 @@ func lookProgram(name, path string) (program string, status abi.HostStatus, msg 
 	return "", abi.HostNotFound, name + ": not found on PATH"
 }
 
-func checkProgram(path string) (string, abi.HostStatus, string) {
+func checkProgram(ctx context.Context, path string) (string, abi.HostStatus, string) {
+	if ctx.Err() != nil {
+		return "", abi.HostFailed, "the call's deadline passed"
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", abi.HostFailed, "cannot resolve executable path"
+	}
+	path = absolute
 	fi, err := os.Stat(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
@@ -156,7 +215,10 @@ func checkProgram(path string) (string, abi.HostStatus, string) {
 		}
 		return "", abi.HostNotFound, path + ": no such file"
 	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+	if ctx.Err() != nil {
+		return "", abi.HostFailed, "the call's deadline passed"
+	}
+	if !fi.Mode().IsRegular() || unix.Access(path, unix.X_OK) != nil {
 		return "", abi.HostPermission, path + ": permission denied"
 	}
 	return path, 0, ""

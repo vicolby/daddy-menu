@@ -19,7 +19,7 @@ import (
 // read and write. The zero value is the architecture's defaults.
 type ServerConfig struct {
 	// ExecPATH returns the PATH a process runs with. It is called at most once, on the first exec, and an empty answer
-	// means the core's own PATH. The core's GUI launch resolves a fuller PATH than launchd's, and a caller passes it here.
+	// means the login shell's PATH merged with the core's own PATH.
 	ExecPATH func() string
 	// AppBundle is the app bundle no write may reach. Empty means the bundle the running executable is inside, if any.
 	AppBundle string
@@ -29,12 +29,8 @@ type ServerConfig struct {
 
 // ServerLimits are the limits of the process and filesystem host functions, whose values are in sdk/abi.
 type ServerLimits struct {
-	// ExecProcesses is how many processes one call into the extension may start.
-	ExecProcesses int
 	// ExecTimeout is how long one process may run before its process group is killed.
 	ExecTimeout time.Duration
-	// ExecOutput is the cap on each of a process's stdout and stderr, in bytes.
-	ExecOutput int
 	// FileBytes is the cap on one file read or written, in bytes.
 	FileBytes int
 }
@@ -42,23 +38,15 @@ type ServerLimits struct {
 // DefaultServerLimits is the host call table of ARCHITECTURE's extension limits for process exec and filesystem access.
 func DefaultServerLimits() ServerLimits {
 	return ServerLimits{
-		ExecProcesses: abi.MaxExecProcesses,
-		ExecTimeout:   abi.ExecTimeout,
-		ExecOutput:    abi.MaxExecOutput,
-		FileBytes:     abi.MaxFileBytes,
+		ExecTimeout: abi.ExecTimeout,
+		FileBytes:   abi.MaxFileBytes,
 	}
 }
 
 func (l ServerLimits) withDefaults() ServerLimits {
 	d := DefaultServerLimits()
-	if l.ExecProcesses > 0 {
-		d.ExecProcesses = l.ExecProcesses
-	}
 	if l.ExecTimeout > 0 {
 		d.ExecTimeout = l.ExecTimeout
-	}
-	if l.ExecOutput > 0 {
-		d.ExecOutput = l.ExecOutput
 	}
 	if l.FileBytes > 0 {
 		d.FileBytes = l.FileBytes
@@ -119,8 +107,8 @@ func (h *Host) hostExec(ctx context.Context, m api.Module, ptr, n uint32) uint32
 	in := actionInstance(ctx)
 	req := request(m, ptr, n)
 	in.calls.execs++
-	if in.calls.execs > h.server.limits.ExecProcesses {
-		return in.respond(failure(abi.HostLimitCount, "a call may start %d processes", h.server.limits.ExecProcesses))
+	if in.calls.execs > abi.MaxExecProcesses {
+		return in.respond(failure(abi.HostLimitCount, "a call may start %d processes", abi.MaxExecProcesses))
 	}
 	decoded, ok := abi.DecodeExecRequest(req)
 	if !ok {

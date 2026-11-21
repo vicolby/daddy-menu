@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/shellpath"
 )
 
 // Config configures an Adapter. Every field is optional.
@@ -163,7 +164,7 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 // searchPath is the PATH the CLI is looked up on and runs with, resolved from the login shell once.
 func (a *Adapter) searchPath() string {
 	a.once.Do(func() {
-		a.path = mergePATH(loginPATH(a.cfg.Shell), os.Getenv("PATH"))
+		a.path = shellpath.Resolve(a.cfg.Shell)
 	})
 	return a.path
 }

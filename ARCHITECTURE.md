@@ -84,7 +84,7 @@ The layout kind remains planned. Startup integration is described under [Launch]
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
 | `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view` (defined above). Nothing privileged |
-| `server.wasm` | `<id>/server/`, optional | `action` dispatches named actions (see `sdk/abi/host.go`); optional `background` remains planned | `dm_server` (defined above); HTTP, process exec, filesystem read/write, shared store, and notifications remain planned |
+| `server.wasm` | `<id>/server/`, optional | `action` dispatches named actions (see `sdk/abi/host.go`); optional `background` remains planned | `dm_server` (defined above), including process exec and filesystem read/write; HTTP, shared store, and notifications remain planned |
 | `layout.wasm` | root `layout/`, optional | `render` | log, clock, the active widget list |
 
 - **Two modules per extension, split by privilege.**
@@ -250,8 +250,10 @@ Because calls are serialized and HTTP and process exec are synchronous, a server
 | `invoke` (`dm_view`) | `on_event` only, for user input or `shown` | No separate cap; each `invoke` is one server action, queued on the server instance | The named action's 20 s deadline | One `on_message` per `invoke` | Data is fetched only when a person acts or a widget is shown, and `render` and `on_message` cannot `invoke`, so a server result never starts another fetch and no loop exists |
 | HTTP request | Server actions and `background` | 16 | 10 s each | 4 MiB response body | A recipe fetches a few endpoints or pages, so 16 covers it and stops a request loop; provider APIs answer in well under a second, so past 10 s the truthful state is unavailable |
 | Process exec | Server actions and `background` | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
+| Filesystem read or write | Server actions and `background` | No separate cap | The call's deadline | 1 MiB per file, whole files only; writes inside the app bundle are refused | Recipes read a token file or keep a small cache, and a 16 MiB instance cannot hold more than a few copies of a larger file; the bundle holds the code the extension runs from, so nothing a recipe writes may reach it |
 
 An HTTP or process result over its output cap fails the host call with an explicit limit error instead of returning truncated data, so a widget never parses half a response as if it were whole.
+Process exec and filesystem calls are legal only while an action runs, and any other call traps and cuts the instance off. The count is per action, and a process that passes its time or output limit, or is still running when the action's deadline passes, is killed with its process group. Their encodings, typed errors, and path rules are stated in [`sdk/abi/server_host.go`](sdk/abi/server_host.go).
 
 ## Security boundaries
 

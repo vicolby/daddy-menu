@@ -1,0 +1,415 @@
+package exthost_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/vicolby/daddy-menu/core/exthost"
+	"github.com/vicolby/daddy-menu/sdk/abi"
+)
+
+// serverHost loads the serverhost fixture into a host with the given server config.
+func serverHost(t *testing.T, cfg exthost.ServerConfig) *exthost.Instance {
+	t.Helper()
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(20 * time.Second), Server: cfg})
+	return loadServer(t, h, "serverhost")
+}
+
+func argv(args ...string) string { return strings.Join(args, "\x00") }
+
+func sh(script string) string { return argv("/bin/sh", "-c", script) }
+
+// execOK runs argv and returns the exit code, stdout, and stderr.
+func execOK(t *testing.T, in *exthost.Instance, input string) (int, string, string) {
+	t.Helper()
+	status, out, err := action(t, in, "exec", input)
+	if err != nil || status != abi.MessageOK {
+		t.Fatalf("exec %q = %v %q, %v", input, status, out, err)
+	}
+	parts := strings.SplitN(out, "\x00", 3)
+	code, perr := strconv.Atoi(parts[0])
+	if perr != nil || len(parts) != 3 {
+		t.Fatalf("exec answer %q does not parse", out)
+	}
+	return code, parts[1], parts[2]
+}
+
+// failed runs an action that must answer with an error of the given kind and returns its text.
+func failed(t *testing.T, in *exthost.Instance, name, input, kind string) string {
+	t.Helper()
+	status, out, err := action(t, in, name, input)
+	if err != nil || status != abi.MessageError || !strings.HasPrefix(out, kind+": ") {
+		t.Fatalf("%s %q = %v %q, %v; want an error of kind %s", name, input, status, out, err, kind)
+	}
+	return out
+}
+
+func TestDefaultServerLimits(t *testing.T) {
+	want := exthost.ServerLimits{ExecProcesses: 4, ExecTimeout: 10 * time.Second, ExecOutput: 1 << 20, FileBytes: 1 << 20}
+	if got := exthost.DefaultServerLimits(); got != want {
+		t.Fatalf("limits = %+v, want %+v", got, want)
+	}
+}
+
+func TestExecReturnsExitCodeAndOutput(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	code, stdout, stderr := execOK(t, in, sh("echo out; echo err >&2; exit 3"))
+	if code != 3 || stdout != "out\n" || stderr != "err\n" {
+		t.Fatalf("exec = %d %q %q, want exit 3 with out and err", code, stdout, stderr)
+	}
+	code, stdout, _ = execOK(t, in, argv("/bin/echo", "a b", "c"))
+	if code != 0 || stdout != "a b c\n" {
+		t.Fatalf("echo = %d %q; arguments are passed whole, with no shell", code, stdout)
+	}
+}
+
+func TestExecSignalledProcessHasExitCodeMinusOne(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	if code, _, _ := execOK(t, in, sh("kill -9 $$")); code != -1 {
+		t.Fatalf("exit code = %d, want -1 for a process a signal ended", code)
+	}
+}
+
+func TestExecStdinAndEnvAdditions(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	status, out, err := action(t, in, "execenv", "DM_A=1\x00DM_A=2\x00DM_B=x y\x01"+argv("/bin/sh", "-c", `printf '%s|%s|' "$DM_A" "$DM_B"; cat`)+"\x01from stdin")
+	if err != nil || status != abi.MessageOK || out != "2|x y|from stdin" {
+		t.Fatalf("execenv = %v %q, %v; later additions win and stdin ends with end of file", status, out, err)
+	}
+}
+
+func TestExecRunsWithTheResolvedPATH(t *testing.T) {
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "dm-tool")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\necho tool ran\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var asked int
+	in := serverHost(t, exthost.ServerConfig{ExecPATH: func() string {
+		asked++
+		return dir + ":/usr/bin:/bin"
+	}})
+	for range 2 {
+		if _, stdout, _ := execOK(t, in, argv("dm-tool")); stdout != "tool ran\n" {
+			t.Fatalf("dm-tool printed %q, want it found on the resolved PATH", stdout)
+		}
+	}
+	if _, stdout, _ := execOK(t, in, sh(`echo "$PATH"`)); !strings.HasPrefix(stdout, dir+":") {
+		t.Fatalf("PATH = %q, want the resolved one", stdout)
+	}
+	if asked != 1 {
+		t.Fatalf("PATH was resolved %d times, want once", asked)
+	}
+	// An addition may replace PATH, and the lookup follows it.
+	status, out, err := action(t, in, "execenv", "PATH=/nonexistent\x01"+argv("dm-tool")+"\x01")
+	if err != nil || status != abi.MessageError || !strings.HasPrefix(out, "notexist: ") {
+		t.Fatalf("with PATH replaced, dm-tool = %v %q, %v; want not found", status, out, err)
+	}
+}
+
+func TestExecTypedFailures(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	failed(t, in, "exec", argv("dm-no-such-program"), "notexist")
+	failed(t, in, "exec", argv("/no/such/program"), "notexist")
+	failed(t, in, "exec", "", "invalid")
+
+	plain := filepath.Join(t.TempDir(), "plain")
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	failed(t, in, "exec", argv(plain), "permission")
+	failed(t, in, "execenv", "NOEQUALS\x01"+argv("true")+"\x01", "invalid")
+	failed(t, in, "execenv", "=x\x01"+argv("true")+"\x01", "invalid")
+}
+
+func TestFifthProcessInACallFailsWithALimitError(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	status, out, err := action(t, in, "execmany", "5\x01"+argv("true"))
+	want := "ok\nok\nok\nok\nlimit: a call may start 4 processes"
+	if err != nil || status != abi.MessageOK || out != want {
+		t.Fatalf("five processes = %v %q, %v; want four to run and the fifth to fail:\n%s", status, out, err, want)
+	}
+	// Each call into the extension starts again from zero.
+	if status, out, err = action(t, in, "execmany", "4\x01"+argv("true")); err != nil || status != abi.MessageOK || out != "ok\nok\nok\nok" {
+		t.Fatalf("four more in the next call = %v %q, %v", status, out, err)
+	}
+}
+
+func TestFailedStartsCountTowardTheProcessLimit(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	_, out, _ := action(t, in, "execmany", "5\x01"+argv("dm-no-such-program"))
+	if got := strings.Count(out, "notexist: "); got != 4 || !strings.HasSuffix(out, "limit: a call may start 4 processes") {
+		t.Fatalf("five failed starts = %q, want four not found then the limit", out)
+	}
+}
+
+func TestExecOutputAtTheCapPassesAndOverIt(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	if _, stdout, _ := execOK(t, in, sh("head -c 1048576 /dev/zero | tr '\\0' a")); len(stdout) != 1<<20 {
+		t.Fatalf("stdout at the cap = %d bytes, want 1 MiB", len(stdout))
+	}
+	if _, _, stderr := execOK(t, in, sh("head -c 1048576 /dev/zero | tr '\\0' a >&2")); len(stderr) != 1<<20 {
+		t.Fatalf("stderr at the cap = %d bytes, want 1 MiB", len(stderr))
+	}
+	out := failed(t, in, "exec", sh("head -c 1048577 /dev/zero"), "limit")
+	if !strings.Contains(out, "stdout") {
+		t.Fatalf("stdout over the cap = %q, want an error naming stdout", out)
+	}
+	out = failed(t, in, "exec", sh("head -c 1048577 /dev/zero >&2"), "limit")
+	if !strings.Contains(out, "stderr") {
+		t.Fatalf("stderr over the cap = %q, want an error naming stderr", out)
+	}
+}
+
+func TestEndlessOutputIsKilledAtTheCap(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	start := time.Now()
+	failed(t, in, "exec", argv("yes"), "limit")
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("endless output took %v to fail; it must be killed at the cap, not at the time limit", time.Since(start))
+	}
+}
+
+// gone waits for the process to be gone, as kill with signal 0 says.
+func gone(t *testing.T, pid int) {
+	t.Helper()
+	for range 100 {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("process %d is still running", pid)
+}
+
+// background starts a child that sleeps and writes its pid to a file, and waits for it, so the shell is its parent.
+func background(t *testing.T) (script string, pid func() int) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	return "sleep 60 & echo $! > " + pidFile + "; wait", func() int {
+		t.Helper()
+		data, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Fatalf("the child never wrote its pid: %v", err)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+}
+
+func TestTimedOutProcessIsKilledWithItsChildren(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{Limits: exthost.ServerLimits{ExecTimeout: 500 * time.Millisecond}})
+	script, child := background(t)
+	start := time.Now()
+	out := failed(t, in, "exec", sh(script), "limit")
+	if !strings.Contains(out, "500ms") || time.Since(start) > 5*time.Second {
+		t.Fatalf("timeout = %q after %v, want a limit error at 500ms", out, time.Since(start))
+	}
+	gone(t, child())
+	// The instance is not cut off: a time limit is an answer.
+	if code, _, _ := execOK(t, in, argv("true")); code != 0 {
+		t.Fatalf("exec after a timeout exited %d", code)
+	}
+}
+
+func TestCallDeadlineKillsTheProcessGroup(t *testing.T) {
+	table := deadlines(20 * time.Second)
+	table[exthost.Action] = exthost.Deadline{Hard: 400 * time.Millisecond}
+	h, _ := newHost(t, exthost.Config{Deadlines: table})
+	in := loadServer(t, h, "serverhost")
+	script, child := background(t)
+
+	_, _, err := action(t, in, "exec", sh(script))
+	if cut := asCutOff(t, err); cut.Reason != exthost.ReasonDeadline {
+		t.Fatalf("cut-off = %+v, want the call's deadline", cut)
+	}
+	gone(t, child())
+}
+
+func TestPrivilegedCallOutsideAnActionIsAFault(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	_, err := h.Load(context.Background(), fixture(t, "serverinitexec"), exthost.KindServer)
+	if cut := asCutOff(t, err); cut.Reason != exthost.ReasonTrap || !strings.Contains(cut.Error(), "legal only while an action runs") {
+		t.Fatalf("exec from init = %v, want a trap saying it is legal only in an action", err)
+	}
+}
+
+func TestViewModulesHaveNoProcessOrFilesystemImports(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{})
+	for _, name := range []string{"exec", "fs", "take"} {
+		for _, got := range h.Imports(exthost.KindView) {
+			if got == name {
+				t.Fatalf("the view import table has %s", name)
+			}
+		}
+	}
+}
+
+func TestFileRoundTrip(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	path := filepath.Join(t.TempDir(), "note.txt")
+
+	if status, out, err := action(t, in, "write", path+"\x00hello\x00world"); err != nil || status != abi.MessageOK || out != "written" {
+		t.Fatalf("write = %v %q, %v", status, out, err)
+	}
+	if status, out, err := action(t, in, "read", path); err != nil || status != abi.MessageOK || out != "hello\x00world" {
+		t.Fatalf("read = %v %q, %v", status, out, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("created file = %v, %v; want mode 0644", info, err)
+	}
+	// A write replaces the whole file.
+	action(t, in, "write", path+"\x00x")
+	if data, _ := os.ReadFile(path); string(data) != "x" {
+		t.Fatalf("file after an overwrite = %q, want x", data)
+	}
+	// An empty file is a file.
+	action(t, in, "write", path+"\x00")
+	if status, out, err := action(t, in, "read", path); err != nil || status != abi.MessageOK || out != "" {
+		t.Fatalf("read of an empty file = %v %q, %v", status, out, err)
+	}
+	// The path is cleaned.
+	dir := filepath.Dir(path)
+	if status, out, _ := action(t, in, "read", dir+"/sub/../note.txt"); status != abi.MessageOK || out != "" {
+		t.Fatalf("read through .. = %v %q", status, out)
+	}
+}
+
+func TestFileNotFoundErrorsAreTyped(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	dir := t.TempDir()
+	failed(t, in, "read", filepath.Join(dir, "missing"), "notexist")
+	failed(t, in, "write", filepath.Join(dir, "no", "such", "dir", "f")+"\x00x", "notexist")
+	if _, err := os.Stat(filepath.Join(dir, "no")); err == nil {
+		t.Fatal("a write created a directory")
+	}
+	// A file where a directory should be.
+	file := filepath.Join(dir, "file")
+	os.WriteFile(file, nil, 0o644)
+	failed(t, in, "read", filepath.Join(file, "child"), "notexist")
+}
+
+func TestFilePermissionErrorsAreTyped(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	in := serverHost(t, exthost.ServerConfig{})
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	os.WriteFile(secret, []byte("x"), 0o000)
+	failed(t, in, "read", secret, "permission")
+	failed(t, in, "write", secret+"\x00y", "permission")
+	locked := filepath.Join(dir, "locked")
+	os.Mkdir(locked, 0o555)
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	failed(t, in, "write", filepath.Join(locked, "f")+"\x00y", "permission")
+}
+
+func TestFileInvalidRequestsAreTyped(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	dir := t.TempDir()
+	failed(t, in, "read", "relative/path", "invalid")
+	failed(t, in, "read", "", "invalid")
+	failed(t, in, "write", "relative\x00x", "invalid")
+	failed(t, in, "read", "~/file", "invalid")
+	failed(t, in, "read", dir, "invalid")
+	failed(t, in, "write", dir+"\x00x", "invalid")
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	failed(t, in, "read", fifo, "invalid")
+	failed(t, in, "write", fifo+"\x00x", "invalid")
+}
+
+func TestFileSizeCap(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{Limits: exthost.ServerLimits{FileBytes: 1024}})
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f")
+	at := strings.Repeat("a", 1024)
+	if status, _, err := action(t, in, "write", path+"\x00"+at); err != nil || status != abi.MessageOK {
+		t.Fatalf("write at the cap = %v, %v", status, err)
+	}
+	if status, out, err := action(t, in, "read", path); err != nil || status != abi.MessageOK || out != at {
+		t.Fatalf("read at the cap = %v %d bytes, %v", status, len(out), err)
+	}
+
+	failed(t, in, "write", path+"\x00"+at+"b", "limit")
+	if data, _ := os.ReadFile(path); string(data) != at {
+		t.Fatalf("a refused write changed the file to %d bytes", len(data))
+	}
+	big := filepath.Join(dir, "big")
+	os.WriteFile(big, []byte(at+"b"), 0o644)
+	failed(t, in, "read", big, "limit")
+}
+
+func TestDefaultFileCapIsOneMiB(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	big := filepath.Join(t.TempDir(), "big")
+	os.WriteFile(big, make([]byte, 1<<20+1), 0o644)
+	failed(t, in, "read", big, "limit")
+	os.WriteFile(big, make([]byte, 1<<20), 0o644)
+	if status, out, err := action(t, in, "read", big); err != nil || status != abi.MessageOK || len(out) != 1<<20 {
+		t.Fatalf("read of 1 MiB = %v %d bytes, %v", status, len(out), err)
+	}
+}
+
+func TestWritesNeverTouchTheAppBundle(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "Daddy Menu.app")
+	macos := filepath.Join(bundle, "Contents", "MacOS")
+	if err := os.MkdirAll(macos, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(macos, "core"), []byte("binary"), 0o755)
+	// A real path and a link name the bundle in the guard's eyes, and so does a symlinked ancestor.
+	link := filepath.Join(root, "link")
+	os.Symlink(bundle, link)
+	dangling := filepath.Join(root, "dangling")
+	os.Symlink(filepath.Join(macos, "created"), dangling)
+	other := filepath.Join(root, "other")
+	os.Mkdir(other, 0o755)
+
+	in := serverHost(t, exthost.ServerConfig{AppBundle: bundle})
+	for _, path := range []string{
+		filepath.Join(macos, "core"),
+		filepath.Join(macos, "created"),
+		filepath.Join(bundle, "Contents", "Info.plist"),
+		filepath.Join(link, "Contents", "MacOS", "core"),
+		filepath.Join(link, "new"),
+		dangling,
+		filepath.Join(other, "..", "Daddy Menu.app", "new"),
+		bundle,
+	} {
+		out := failed(t, in, "write", path+"\x00x", "permission")
+		if !strings.Contains(out, "app bundle") {
+			t.Errorf("write to %s = %q, want a refusal naming the app bundle", path, out)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(macos, "core")); string(data) != "binary" {
+		t.Fatalf("the bundle's executable is now %q", data)
+	}
+	for _, path := range []string{filepath.Join(macos, "created"), filepath.Join(bundle, "Contents", "Info.plist")} {
+		if _, err := os.Stat(path); err == nil {
+			t.Fatalf("%s exists after a refused write", path)
+		}
+	}
+	// The bundle may be read, and a sibling whose name starts with its name may be written.
+	if status, out, _ := action(t, in, "read", filepath.Join(macos, "core")); status != abi.MessageOK || out != "binary" {
+		t.Fatalf("read of the bundle = %v %q", status, out)
+	}
+	sibling := filepath.Join(root, "Daddy Menu.app.bak")
+	if status, _, err := action(t, in, "write", sibling+"\x00x"); err != nil || status != abi.MessageOK {
+		t.Fatalf("write beside the bundle = %v, %v", status, err)
+	}
+}

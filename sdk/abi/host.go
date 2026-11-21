@@ -15,6 +15,10 @@ package abi
 //	                                 off. The answer arrives as one on_message.
 //	dm_server.log(ptr, len)          as dm_view.log.
 //	dm_server.clock() u64            as dm_view.clock.
+//	dm_server.exec(req_ptr, req_len) u32
+//	dm_server.fs(req_ptr, req_len) u32
+//	dm_server.take(ptr, len)         run one process, read or write one whole file, and fetch the pending response.
+//	                                 Their contracts, encodings, and limits are in server_host.go.
 
 // The host module names.
 const (
@@ -26,7 +30,7 @@ const (
 var ViewImports = []string{"log", "clock", "invoke"}
 
 // ServerImports are the functions of ModuleServer, in the order the ABI introduced them.
-var ServerImports = []string{"log", "clock"}
+var ServerImports = []string{"log", "clock", "exec", "fs", "take"}
 
 // ActionExport is the export of a server module that runs a named action: input EncodeAction, output EncodeResult.
 const ActionExport = "action"

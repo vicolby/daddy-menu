@@ -59,6 +59,8 @@ type Instance struct {
 	running    string
 	invokes    []Invoke
 	nextInvoke uint32
+	// calls are the privileged host calls the running call has made.
+	calls serverCalls
 
 	mu      sync.Mutex
 	busy    bool
@@ -150,8 +152,8 @@ func (in *Instance) run(ctx context.Context, export string, dl Deadline, input [
 	in.callCtx = callCtx
 	in.diagnostics = [2]int{}
 	in.memoryFault = false
-	in.running, in.invokes = export, nil
-	defer func() { in.running, in.invokes = "", nil }()
+	in.running, in.invokes, in.calls = export, nil, serverCalls{}
+	defer func() { in.running, in.invokes, in.calls = "", nil, serverCalls{} }()
 
 	start := time.Now()
 	var inPtr, inLen uint64

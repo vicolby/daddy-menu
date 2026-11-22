@@ -117,6 +117,94 @@ func TestExecRunsWithTheResolvedPATH(t *testing.T) {
 	}
 }
 
+func TestExecFollowsSymlinkBeforeParent(t *testing.T) {
+	in := serverHost(t, exthost.ServerConfig{})
+	for _, absoluteJump := range []bool{false, true} {
+		t.Run("explicit/"+strconv.FormatBool(absoluteJump), func(t *testing.T) {
+			root := symlinkExecTree(t, absoluteJump)
+			if _, out, _ := execOK(t, in, argv(root+"/jump/../tool")); out != "selected" {
+				t.Fatalf("output = %q", out)
+			}
+		})
+		t.Run("path/"+strconv.FormatBool(absoluteJump), func(t *testing.T) {
+			root := symlinkExecTree(t, absoluteJump)
+			status, out, err := action(t, in, "execenv", "PATH="+root+"/jump/.."+"\x01"+argv("tool")+"\x01")
+			if err != nil || status != abi.MessageOK || out != "selected" {
+				t.Fatalf("PATH lookup = %v %q %v", status, out, err)
+			}
+		})
+	}
+	t.Run("relative", func(t *testing.T) {
+		root := symlinkExecTree(t, false)
+		t.Chdir(root)
+		if _, out, _ := execOK(t, in, argv("jump/../tool")); out != "selected" {
+			t.Fatalf("relative output = %q", out)
+		}
+		status, out, err := action(t, in, "execenv", "PATH=jump/.."+"\x01"+argv("tool")+"\x01")
+		if err != nil || status != abi.MessageOK || out != "selected" {
+			t.Fatalf("relative PATH lookup = %v %q %v", status, out, err)
+		}
+	})
+}
+
+func symlinkExecTree(t *testing.T, absoluteJump bool) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "other", "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jump := "other/deep"
+	if absoluteJump {
+		jump = root + "/other/deep"
+	}
+	if err := os.Symlink(jump, filepath.Join(root, "jump")); err != nil {
+		t.Fatal(err)
+	}
+	script := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf "+text+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script(filepath.Join(root, "other", "tool"), "selected")
+	script(filepath.Join(root, "tool"), "wrong")
+	return root
+}
+
+func TestExecClassifiesLookupFailures(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink("loop", filepath.Join(root, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(root, "tool")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf selected\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in := serverHost(t, exthost.ServerConfig{})
+	failed(t, in, "exec", argv(filepath.Join(root, "loop")), "other")
+	failed(t, in, "exec", argv(file+"/no-such"), "other")
+	failed(t, in, "exec", argv(root), "permission")
+	failed(t, in, "execenv", "PATH="+filepath.Join(root, "loop")+"\x01"+argv("tool")+"\x01", "other")
+	failed(t, in, "execenv", "PATH="+file+":/bin\x01"+argv("no-such-cmd")+"\x01", "notexist")
+	failed(t, in, "execenv", "PATH="+file+"\x01"+argv("no-such-cmd")+"\x01", "notexist")
+	blocked := filepath.Join(root, "blocked")
+	if err := os.Mkdir(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocked, "missing-tool"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	failed(t, in, "execenv", "PATH="+blocked+":"+file+"\x01"+argv("missing-tool")+"\x01", "permission")
+	status, out, err := action(t, in, "execenv", "PATH="+file+":"+root+"\x01"+argv("tool")+"\x01")
+	if err != nil || status != abi.MessageOK || out != "selected" {
+		t.Fatalf("PATH past a non-directory = %v %q %v", status, out, err)
+	}
+}
+
 func TestExecTypedFailures(t *testing.T) {
 	in := serverHost(t, exthost.ServerConfig{})
 	failed(t, in, "exec", argv("dm-no-such-program"), "notexist")
@@ -424,6 +512,79 @@ func TestWritesNeverTouchTheAppBundle(t *testing.T) {
 	sibling := filepath.Join(root, "Daddy Menu.app.bak")
 	if status, _, err := action(t, in, "write", sibling+"\x00x"); err != nil || status != abi.MessageOK {
 		t.Fatalf("write beside the bundle = %v, %v", status, err)
+	}
+}
+
+func TestBundleSymlinksDoNotBlockOutsideWrites(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "DaddyMenu.app")
+	resources := filepath.Join(bundle, "Contents", "Resources")
+	macos := filepath.Join(bundle, "Contents", "MacOS")
+	if err := os.MkdirAll(resources, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(macos, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/no/such", filepath.Join(resources, "missing")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("loop", filepath.Join(resources, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(macos, "bin")
+	if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hard := filepath.Join(root, "hard")
+	if err := os.Link(bin, hard); err != nil {
+		t.Fatal(err)
+	}
+	in := serverHost(t, exthost.ServerConfig{AppBundle: bundle})
+	outside := filepath.Join(root, "cache.json")
+	for _, data := range []string{"hello", "replaced"} {
+		status, out, err := action(t, in, "write", outside+"\x00"+data)
+		if err != nil || status != abi.MessageOK {
+			t.Fatalf("write outside = %v %q %v", status, out, err)
+		}
+		if got, err := os.ReadFile(outside); err != nil || string(got) != data {
+			t.Fatalf("outside file = %q %v", got, err)
+		}
+	}
+	failed(t, in, "write", hard+"\x00changed", "permission")
+	if got, err := os.ReadFile(bin); err != nil || string(got) != "binary" {
+		t.Fatalf("bundle file = %q %v", got, err)
+	}
+}
+
+func TestFailedCreateLeavesNoEmptyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can list a directory with mode 000")
+	}
+	root := t.TempDir()
+	bundle := filepath.Join(root, "DaddyMenu.app")
+	secret := filepath.Join(bundle, "Contents", "Secret")
+	if err := os.MkdirAll(secret, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secret, "keep"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(secret, 0o700) })
+	if err := os.Chmod(secret, 0); err != nil {
+		t.Fatal(err)
+	}
+	in := serverHost(t, exthost.ServerConfig{AppBundle: bundle})
+	outside := filepath.Join(root, "cache.json")
+	failed(t, in, "write", outside+"\x00hello", "permission")
+	if _, err := os.Stat(outside); !os.IsNotExist(err) {
+		t.Fatalf("failed create left a file: %v", err)
+	}
+	if err := os.Chmod(secret, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(secret, "keep")); err != nil || string(got) != "keep" {
+		t.Fatalf("bundle file = %q %v", got, err)
 	}
 }
 

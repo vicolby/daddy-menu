@@ -47,7 +47,7 @@ type Kind int
 const (
 	// KindView is a view module: log, clock, and invoke, nothing privileged.
 	KindView Kind = iota + 1
-	// KindServer is a server module: the privileged dm_server table: log, clock, process exec, and filesystem read and write.
+	// KindServer is a server module: the privileged dm_server table: log, clock, HTTP, process exec, and filesystem read and write.
 	KindServer
 )
 
@@ -69,6 +69,8 @@ type Config struct {
 	Deadlines map[string]Deadline
 	// MemoryPages caps each instance's linear memory in 64 KiB pages. Zero means DefaultMemoryPages.
 	MemoryPages uint32
+	// HTTP overrides DefaultHTTPLimits field by field; a zero field keeps its default.
+	HTTP HTTPLimits
 	// Server configures the process and filesystem host functions of a server module.
 	Server ServerConfig
 }
@@ -88,6 +90,7 @@ type Host struct {
 	deadlines map[string]Deadline
 	cacheDir  string
 	cache     wazero.CompilationCache
+	http      *httpClient
 	runtimes  map[Kind]wazero.Runtime
 	server    *serverState
 
@@ -125,7 +128,11 @@ func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
 	if cfg.MemoryPages == 0 {
 		cfg.MemoryPages = DefaultMemoryPages
 	}
-	stateDir, err := filepath.Abs(stateDir)
+	httpLimits, err := cfg.HTTP.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	stateDir, err = filepath.Abs(stateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +145,7 @@ func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
 		return nil, fmt.Errorf("open wasm compilation cache: %w", err)
 	}
 	life, cancel := context.WithCancel(context.Background())
-	h := &Host{cfg: cfg, deadlines: deadlines, cacheDir: cacheDir, cache: cache, runtimes: map[Kind]wazero.Runtime{}, life: life, cancel: cancel}
+	h := &Host{cfg: cfg, deadlines: deadlines, cacheDir: cacheDir, cache: cache, http: newHTTPClient(httpLimits), runtimes: map[Kind]wazero.Runtime{}, life: life, cancel: cancel}
 	h.server = newServerState(cfg.Server)
 	// One runtime per kind, so a kind's import table is exactly the host modules instantiated into its runtime.
 	rt, err := h.newRuntime(ctx, KindView, instantiateViewImports)
@@ -447,7 +454,8 @@ func instantiateViewImports(ctx context.Context, rt wazero.Runtime) error {
 func (h *Host) instantiateServerImports(ctx context.Context, rt wazero.Runtime) error {
 	b := rt.NewHostModuleBuilder(abi.ModuleServer).
 		NewFunctionBuilder().WithFunc(hostLog).Export("log").
-		NewFunctionBuilder().WithFunc(hostClock).Export("clock")
+		NewFunctionBuilder().WithFunc(hostClock).Export("clock").
+		NewFunctionBuilder().WithFunc(hostHTTP).Export("http")
 	_, err := h.serverImports(b).Instantiate(ctx)
 	if err != nil {
 		return fmt.Errorf("instantiate %s: %w", abi.ModuleServer, err)

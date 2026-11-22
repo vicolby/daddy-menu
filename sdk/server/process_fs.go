@@ -39,15 +39,6 @@ func (e *HostError) Is(target error) bool {
 	return false
 }
 
-// The kinds of failure a host call has, for errors.Is. A missing file or program is fs.ErrNotExist and a refusal by the
-// operating system or for a write inside the app bundle is fs.ErrPermission.
-var (
-	// ErrLimit is a count, time, output, or file size limit. The host says which in the HostError's Status.
-	ErrLimit = errors.New("server: host limit exceeded")
-	// ErrInvalid is a request the host refuses, such as a relative path.
-	ErrInvalid = errors.New("server: invalid host request")
-)
-
 // call sends a request to a host function and decodes its response, returning the body of a HostOK one.
 func call(fn hostFunc, req []byte) ([]byte, error) {
 	resp, err := hostCall(fn, req)

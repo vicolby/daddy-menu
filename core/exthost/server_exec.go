@@ -187,20 +187,28 @@ func lastEnv(env []string, key string) string {
 // does. A zero status means program is the file.
 func lookProgram(ctx context.Context, name, path string) (program string, status abi.HostStatus, msg string) {
 	if strings.ContainsRune(name, filepath.Separator) {
-		return checkProgram(ctx, name)
+		program, status, msg, _ = checkProgram(ctx, name)
+		return program, status, msg
 	}
-	denied := ""
+	denied, failed := "", ""
 	for _, dir := range strings.Split(path, string(os.PathListSeparator)) {
 		if dir == "" {
 			dir = "."
 		}
-		candidate := filepath.Join(dir, name)
-		p, status, msg := checkProgram(ctx, candidate)
+		p, status, msg, cause := checkProgram(ctx, programCandidate(dir, name))
 		switch status {
 		case 0:
 			return p, 0, ""
 		case abi.HostFailed:
-			return p, status, msg
+			if ctx.Err() != nil {
+				return "", abi.HostFailed, "the call's deadline passed"
+			}
+			if errors.Is(cause, syscall.ENOTDIR) {
+				break
+			}
+			if failed == "" {
+				failed = msg
+			}
 		case abi.HostPermission:
 			if denied == "" {
 				denied = msg
@@ -210,32 +218,65 @@ func lookProgram(ctx context.Context, name, path string) (program string, status
 	if denied != "" {
 		return "", abi.HostPermission, denied
 	}
+	if failed != "" {
+		return "", abi.HostFailed, failed
+	}
 	return "", abi.HostNotFound, name + ": not found on PATH"
 }
 
-func checkProgram(ctx context.Context, path string) (string, abi.HostStatus, string) {
-	if ctx.Err() != nil {
-		return "", abi.HostFailed, "the call's deadline passed"
+func programCandidate(dir, name string) string {
+	if strings.HasSuffix(dir, string(filepath.Separator)) {
+		return dir + name
 	}
-	absolute, err := filepath.Abs(path)
+	return dir + string(filepath.Separator) + name
+}
+
+func absoluteProgram(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	wd, err := os.Getwd()
 	if err != nil {
-		return "", abi.HostFailed, "cannot resolve executable path"
+		return "", err
+	}
+	return programCandidate(wd, path), nil
+}
+
+func checkProgram(ctx context.Context, path string) (string, abi.HostStatus, string, error) {
+	if ctx.Err() != nil {
+		return "", abi.HostFailed, "the call's deadline passed", ctx.Err()
+	}
+	absolute, err := absoluteProgram(path)
+	if err != nil {
+		return "", abi.HostFailed, "cannot resolve executable path", err
 	}
 	path = absolute
 	fi, err := os.Stat(path)
 	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return "", abi.HostPermission, path + ": permission denied"
-		}
-		return "", abi.HostNotFound, path + ": no such file"
+		status, msg := programError(path, err)
+		return "", status, msg, err
 	}
 	if ctx.Err() != nil {
-		return "", abi.HostFailed, "the call's deadline passed"
+		return "", abi.HostFailed, "the call's deadline passed", ctx.Err()
 	}
-	if !fi.Mode().IsRegular() || unix.Access(path, unix.X_OK) != nil {
-		return "", abi.HostPermission, path + ": permission denied"
+	if !fi.Mode().IsRegular() {
+		return "", abi.HostPermission, path + ": permission denied", nil
 	}
-	return path, 0, ""
+	if err := unix.Access(path, unix.X_OK); err != nil {
+		status, msg := programError(path, err)
+		return "", status, msg, err
+	}
+	return path, 0, "", nil
+}
+
+func programError(path string, err error) (abi.HostStatus, string) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return abi.HostNotFound, path + ": no such file"
+	case errors.Is(err, fs.ErrPermission):
+		return abi.HostPermission, path + ": permission denied"
+	}
+	return abi.HostFailed, path + ": " + err.Error()
 }
 
 func startFailure(name string, err error) (abi.HostStatus, []byte) {

@@ -118,6 +118,7 @@ func (h *Host) writeFile(ctx context.Context, path string, data []byte) (abi.Hos
 	if err := ctx.Err(); err != nil {
 		return fileFailure(path, err)
 	}
+	created := false
 	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := ctx.Err(); err != nil {
@@ -136,18 +137,26 @@ func (h *Host) writeFile(ctx context.Context, path string, data []byte) (abi.Hos
 		}
 		parent := os.NewFile(uintptr(parentFD), filepath.Dir(resolved))
 		defer parent.Close()
+		name := filepath.Base(resolved)
+		defer func() {
+			if created {
+				unix.Unlinkat(int(parent.Fd()), name, 0)
+			}
+		}()
 		if perr = h.checkBundleParent(ctx, parent); perr != nil {
 			return fileFailure(path, perr)
 		}
 		if err := ctx.Err(); err != nil {
 			return fileFailure(path, err)
 		}
-		fd, openErr := unix.Openat(int(parent.Fd()), filepath.Base(resolved), unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o644)
+		fd, openErr := unix.Openat(int(parent.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o644)
 		if errors.Is(openErr, fs.ErrExist) {
 			if err := ctx.Err(); err != nil {
 				return fileFailure(path, err)
 			}
-			fd, openErr = unix.Openat(int(parent.Fd()), filepath.Base(resolved), unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+			fd, openErr = unix.Openat(int(parent.Fd()), name, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		} else if openErr == nil {
+			created = true
 		}
 		if openErr != nil {
 			return fileFailure(path, openErr)
@@ -186,6 +195,7 @@ func (h *Host) writeFile(ctx context.Context, path string, data []byte) (abi.Hos
 	if err = f.Close(); err != nil {
 		return fileFailure(path, err)
 	}
+	created = false
 	return abi.HostOK, nil
 }
 
@@ -207,9 +217,9 @@ func (h *Host) checkBundleFile(ctx context.Context, target fs.FileInfo) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		info, err := os.Stat(path)
+		info, err := os.Lstat(path)
 		if err != nil {
-			return err
+			return nil
 		}
 		if os.SameFile(info, target) {
 			return fmt.Errorf("app bundle is immutable: %w", fs.ErrPermission)
@@ -295,39 +305,51 @@ func within(path, dir string) bool {
 // a place the guard would not. The part that does not exist yet is kept as written.
 func resolvePath(ctx context.Context, path string) (string, error) {
 	path = filepath.Clean(path)
-	for hops := 0; hops < maxLinkHops; hops++ {
-		cur, rest := string(filepath.Separator), strings.TrimPrefix(path, string(filepath.Separator))
-		followed := false
-		for rest != "" {
-			elem, tail, _ := strings.Cut(rest, string(filepath.Separator))
-			next := filepath.Join(cur, elem)
+	cur, rest := string(filepath.Separator), strings.TrimPrefix(path, string(filepath.Separator))
+	hops := 0
+	for rest != "" {
+		elem, tail, more := strings.Cut(rest, string(filepath.Separator))
+		if elem == "" {
+			rest = tail
+			continue
+		}
+		next := filepath.Join(cur, elem)
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		fi, err := os.Lstat(next)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && !more {
+				return next, nil
+			}
+			return "", err
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			if hops == maxLinkHops {
+				return "", syscall.ELOOP
+			}
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			fi, err := os.Lstat(next)
+			target, err := os.Readlink(next)
 			if err != nil {
-				break
+				return "", err
 			}
-			if fi.Mode()&fs.ModeSymlink != 0 {
-				if err := ctx.Err(); err != nil {
-					return "", err
-				}
-				target, err := os.Readlink(next)
-				if err != nil {
-					break
-				}
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(cur, target)
-				}
-				path = filepath.Join(target, tail)
-				followed = true
-				break
+			if filepath.IsAbs(target) {
+				cur = string(filepath.Separator)
+				target = strings.TrimLeft(target, string(filepath.Separator))
 			}
-			cur, rest = next, tail
+			rest = target
+			if more {
+				rest += string(filepath.Separator) + tail
+			}
+			hops++
+			continue
 		}
-		if !followed {
-			return filepath.Join(cur, rest), nil
+		if more && !fi.IsDir() {
+			return "", syscall.ENOTDIR
 		}
+		cur, rest = next, tail
 	}
-	return path, nil
+	return cur, nil
 }

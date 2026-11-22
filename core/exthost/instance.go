@@ -61,6 +61,8 @@ type Instance struct {
 	nextInvoke uint32
 	// http counts the requests of the running call.
 	http httpCall
+	// calls are the privileged host calls the running call has made.
+	calls serverCalls
 
 	mu      sync.Mutex
 	busy    bool
@@ -152,8 +154,8 @@ func (in *Instance) run(ctx context.Context, export string, dl Deadline, input [
 	in.callCtx = callCtx
 	in.diagnostics = [2]int{}
 	in.memoryFault = false
-	in.running, in.invokes, in.http = export, nil, httpCall{}
-	defer func() { in.running, in.invokes, in.http = "", nil, httpCall{} }()
+	in.running, in.invokes, in.http, in.calls = export, nil, httpCall{}, serverCalls{}
+	defer func() { in.running, in.invokes, in.http, in.calls = "", nil, httpCall{}, serverCalls{} }()
 
 	start := time.Now()
 	var inPtr, inLen uint64

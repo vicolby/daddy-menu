@@ -62,7 +62,7 @@ Extensions never reach the filesystem, network, or a process except through host
   When the CLI cannot resume the retained session id, the adapter tells the user and starts a fresh process once.
   Failures are typed (CLI not found, sign-in, rate limit, provider, unreadable output, early exit) and their messages are written by the adapter, so failure text carries no raw provider payload or credential to the shell.
   Tool progress uses fixed activity summaries, never raw tool arguments or unknown tool names.
-  A GUI launch inherits launchd's minimal `PATH`, so the adapter asks the user's login shell for its `PATH` once and finds the CLI there; a missing CLI is reported with how to install it.
+  A GUI launch inherits launchd's minimal `PATH`, so the adapter uses the shared [login-shell resolver](core/shellpath/shellpath.go) and caches the first result completed before cancellation; a missing CLI is reported with how to install it.
   Cancelling a turn kills the CLI's process group and follows descendants, including tools that start their own process groups.
 - **All extensions in one core.**
   Every extension module runs as its own wazero module instance inside the core, not as its own process.
@@ -84,7 +84,7 @@ The layout kind remains planned. Startup integration is described under [Launch]
 | Module | Built from | Exports | Imports it gets |
 | --- | --- | --- | --- |
 | `view.wasm` | `<id>/view/` | `render` (pure), `on_event` (user input and the host's `shown` lifecycle event), `on_message`, optional `render_settings`, `snapshot`/`restore` | `dm_view` (defined above). Nothing privileged |
-| `server.wasm` | `<id>/server/`, optional | `action` dispatches named actions (see `sdk/abi/host.go`); optional `background` remains planned | `dm_server` (defined above), which carries HTTP (`http`, limits under [Extension limits](#extension-limits)); process exec, filesystem read/write, shared store, and notifications remain planned |
+| `server.wasm` | `<id>/server/`, optional | `action` dispatches named actions (see `sdk/abi/host.go`); optional `background` remains planned | `dm_server` (defined above), including HTTP (`http`, limits under [Extension limits](#extension-limits)), process exec, and filesystem read/write; shared store and notifications remain planned |
 | `layout.wasm` | root `layout/`, optional | `render` | log, clock, the active widget list |
 
 - **Two modules per extension, split by privilege.**
@@ -217,7 +217,7 @@ The core and shell each expose counters (RSS, wakeups, render and paint timings 
 
 ## Extension limits
 
-Every call into an extension runs under a deadline, and every host call it makes runs under that same deadline plus its own limits, so no extension can hold a core thread, the network, or a process beyond what is stated here.
+Every call into an extension runs under a deadline, and every host call it makes observes that same deadline plus its own limits.
 The core runs each call, including instantiation, with a context deadline and wazero's close-on-context-done, which interrupts guest code even inside a tight loop; host functions take the same context, so an expired deadline also cancels an in-flight HTTP request and kills a running process.
 
 | Entry point | Soft (reported as slow) | Hard (cut off) | Reason |
@@ -249,10 +249,12 @@ Because calls are serialized and HTTP and process exec are synchronous, a server
 | --- | --- | --- | --- | --- | --- |
 | `invoke` (`dm_view`) | `on_event` only, for user input or `shown` | No separate cap; each `invoke` is one server action, queued on the server instance | The named action's 20 s deadline | One `on_message` per `invoke` | Data is fetched only when a person acts or a widget is shown, and `render` and `on_message` cannot `invoke`, so a server result never starts another fetch and no loop exists |
 | HTTP request | Server actions and `background` | 16 | 10 s each | 4 MiB response body | A recipe fetches a few endpoints or pages, so 16 covers it and stops a request loop; provider APIs answer in well under a second, so past 10 s the truthful state is unavailable |
-| Process exec | Server actions and `background` | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
+| Process exec | Server actions | 4 | 10 s each, then its process group is killed | 1 MiB each for stdout and stderr | Recipes shell out to read a token or run one CLI, and each process is a fork and exec the user pays for; the output a widget parses is kilobytes |
+| Filesystem read or write | Server actions | No separate cap | Response wait ends at the call's deadline; see the ABI contract below for cancellation limits | 1 MiB per file, whole files only; writes inside the app bundle are refused | Recipes read a token file or keep a small cache, and a 16 MiB instance cannot hold more than a few copies of a larger file; the bundle holds the code the extension runs from, so filesystem host writes must protect it |
 
 HTTP connects directly, ignoring environment proxy settings, and does not follow redirects, so a 3xx is the response and a header the module set is never forwarded to a host it did not name. An HTTP failure is typed (limit, timeout, network, or invalid request) and its text carries no request header, credential, or URL.
 An HTTP or process result over its output cap fails the host call with an explicit limit error instead of returning truncated data, so a widget never parses half a response as if it were whole.
+The process and filesystem host functions' calling rules, cancellation behavior, encodings, typed errors, and path protection are stated in [`sdk/abi/server_host.go`](sdk/abi/server_host.go).
 
 ## Security boundaries
 

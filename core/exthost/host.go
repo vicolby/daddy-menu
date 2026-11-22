@@ -47,7 +47,7 @@ type Kind int
 const (
 	// KindView is a view module: log, clock, and invoke, nothing privileged.
 	KindView Kind = iota + 1
-	// KindServer is a server module: the privileged dm_server table, which is log, clock, and http so far.
+	// KindServer is a server module: the privileged dm_server table: log, clock, HTTP, process exec, and filesystem read and write.
 	KindServer
 )
 
@@ -71,6 +71,8 @@ type Config struct {
 	MemoryPages uint32
 	// HTTP overrides DefaultHTTPLimits field by field; a zero field keeps its default.
 	HTTP HTTPLimits
+	// Server configures the process and filesystem host functions of a server module.
+	Server ServerConfig
 }
 
 // Stats counts wazero compilations, so a restart that skips compilation can be observed.
@@ -90,6 +92,7 @@ type Host struct {
 	cache     wazero.CompilationCache
 	http      *httpClient
 	runtimes  map[Kind]wazero.Runtime
+	server    *serverState
 
 	compileMu sync.Mutex
 	compiles  atomic.Int64
@@ -143,6 +146,7 @@ func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
 	}
 	life, cancel := context.WithCancel(context.Background())
 	h := &Host{cfg: cfg, deadlines: deadlines, cacheDir: cacheDir, cache: cache, http: newHTTPClient(httpLimits), runtimes: map[Kind]wazero.Runtime{}, life: life, cancel: cancel}
+	h.server = newServerState(cfg.Server)
 	// One runtime per kind, so a kind's import table is exactly the host modules instantiated into its runtime.
 	rt, err := h.newRuntime(ctx, KindView, instantiateViewImports)
 	if err != nil {
@@ -151,7 +155,7 @@ func New(ctx context.Context, stateDir string, cfg Config) (*Host, error) {
 		return nil, err
 	}
 	h.runtimes[KindView] = rt
-	rt, err = h.newRuntime(ctx, KindServer, instantiateServerImports)
+	rt, err = h.newRuntime(ctx, KindServer, h.instantiateServerImports)
 	if err != nil {
 		h.runtimes[KindView].Close(ctx)
 		cancel()
@@ -447,12 +451,12 @@ func instantiateViewImports(ctx context.Context, rt wazero.Runtime) error {
 }
 
 // instantiateServerImports is the server kind's import table. Privileged capability is added here and nowhere else.
-func instantiateServerImports(ctx context.Context, rt wazero.Runtime) error {
-	_, err := rt.NewHostModuleBuilder(abi.ModuleServer).
+func (h *Host) instantiateServerImports(ctx context.Context, rt wazero.Runtime) error {
+	b := rt.NewHostModuleBuilder(abi.ModuleServer).
 		NewFunctionBuilder().WithFunc(hostLog).Export("log").
 		NewFunctionBuilder().WithFunc(hostClock).Export("clock").
-		NewFunctionBuilder().WithFunc(hostHTTP).Export("http").
-		Instantiate(ctx)
+		NewFunctionBuilder().WithFunc(hostHTTP).Export("http")
+	_, err := h.serverImports(b).Instantiate(ctx)
 	if err != nil {
 		return fmt.Errorf("instantiate %s: %w", abi.ModuleServer, err)
 	}

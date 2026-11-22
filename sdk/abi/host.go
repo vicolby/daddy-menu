@@ -23,6 +23,10 @@ package abi
 //	                                 use the response kinds defined in http.go, never truncated data.
 //	                                 It is legal only while a server action runs, and any other call
 //	                                 traps and cuts the instance off.
+//	dm_server.exec(req_ptr, req_len) u32
+//	dm_server.fs(req_ptr, req_len) u32
+//	dm_server.take(ptr, len)         run one process, read or write one whole file, and fetch the pending response.
+//	                                 Their contracts, encodings, and limits are in server_host.go.
 
 // The host module names.
 const (
@@ -34,7 +38,7 @@ const (
 var ViewImports = []string{"log", "clock", "invoke"}
 
 // ServerImports are the functions of ModuleServer, in the order the ABI introduced them.
-var ServerImports = []string{"log", "clock", "http"}
+var ServerImports = []string{"log", "clock", "http", "exec", "fs", "take"}
 
 // ActionExport is the export of a server module that runs a named action: input EncodeAction, output EncodeResult.
 const ActionExport = "action"

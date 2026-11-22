@@ -17,18 +17,18 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/shellpath"
 )
 
 // Config configures an Adapter. Every field is optional.
 type Config struct {
 	// Command is the CLI to run. A bare name is looked up on the login shell's PATH. It defaults to "claude".
 	Command string
-	// Shell is the login shell asked for PATH once. It defaults to $SHELL, then /bin/zsh.
+	// Shell is the login shell asked for PATH. It defaults to $SHELL, then /bin/zsh.
 	Shell string
 	// Env is extra KEY=VALUE environment for the CLI process.
 	Env []string
@@ -36,14 +36,15 @@ type Config struct {
 
 // Adapter drives the Claude Code CLI. Use New.
 type Adapter struct {
-	cfg  Config
-	once sync.Once
-	path string
+	cfg       Config
+	path      string
+	pathReady bool
+	pathGate  chan struct{}
 }
 
 var _ agent.Agent = (*Adapter)(nil)
 
-// New returns an Adapter. The login shell runs at most once, on the first turn.
+// New returns an Adapter. The first completed login-shell PATH result is cached.
 func New(cfg Config) *Adapter {
 	if cfg.Command == "" {
 		cfg.Command = "claude"
@@ -54,7 +55,7 @@ func New(cfg Config) *Adapter {
 	if cfg.Shell == "" {
 		cfg.Shell = "/bin/zsh"
 	}
-	return &Adapter{cfg: cfg}
+	return &Adapter{cfg: cfg, pathGate: make(chan struct{}, 1)}
 }
 
 // killDelay bounds how long Run waits for the process's pipes to close after it is killed.
@@ -81,7 +82,10 @@ func (a *Adapter) Turn(ctx context.Context, req agent.Request, updates func(agen
 }
 
 func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(agent.Update)) (agent.End, Kind) {
-	path := a.searchPath()
+	path := a.searchPath(ctx)
+	if ctx.Err() != nil {
+		return failed(KindCanceled, message(KindCanceled))
+	}
 	bin, err := lookPath(a.cfg.Command, path)
 	if err != nil {
 		return failed(KindNotFound, message(KindNotFound))
@@ -160,11 +164,24 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	return agent.End{Reason: agent.StopCompleted, SessionID: s.sessionID}, ""
 }
 
-// searchPath is the PATH the CLI is looked up on and runs with, resolved from the login shell once.
-func (a *Adapter) searchPath() string {
-	a.once.Do(func() {
-		a.path = mergePATH(loginPATH(a.cfg.Shell), os.Getenv("PATH"))
-	})
+// searchPath is the PATH the CLI is looked up on and runs with.
+func (a *Adapter) searchPath(ctx context.Context) string {
+	select {
+	case a.pathGate <- struct{}{}:
+		defer func() { <-a.pathGate }()
+	case <-ctx.Done():
+		return ""
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	if !a.pathReady {
+		path := shellpath.Resolve(ctx, a.cfg.Shell)
+		if ctx.Err() != nil {
+			return ""
+		}
+		a.path, a.pathReady = path, true
+	}
 	return a.path
 }
 

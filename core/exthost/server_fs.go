@@ -301,8 +301,8 @@ func within(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// resolvePath is the absolute, clean path with every symbolic link in its existing part followed, so a link cannot name
-// a place the guard would not. The part that does not exist yet is kept as written.
+// resolvePath cleans the absolute request path, then follows symbolic links without lexically cleaning their targets,
+// so intermediate symlinks are followed before a target's ".." elements. Only the final component may be missing.
 func resolvePath(ctx context.Context, path string) (string, error) {
 	path = filepath.Clean(path)
 	cur, rest := string(filepath.Separator), strings.TrimPrefix(path, string(filepath.Separator))

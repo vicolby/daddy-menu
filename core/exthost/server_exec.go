@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// execPATH is the PATH processes run with, resolved once.
+// execPATH is the PATH processes run with; caching follows ServerConfig.ExecPATH.
 func (h *Host) execPATH(ctx context.Context) string {
 	s := h.server
 	select {

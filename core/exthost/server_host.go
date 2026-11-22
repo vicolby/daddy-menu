@@ -17,7 +17,7 @@ import (
 // ServerConfig configures the privileged dm_server host functions beyond log and clock: process exec and filesystem
 // read and write. The zero value is the architecture's defaults.
 type ServerConfig struct {
-	// ExecPATH returns the PATH a process runs with. A completed result is cached, and an empty answer
+	// ExecPATH returns the PATH a process runs with. A result completed before action cancellation is cached, and an empty answer
 	// means the login shell's PATH merged with the core's own PATH.
 	ExecPATH func() string
 	// AppBundle is protected from filesystem host writes. Empty discovers the running executable's bundle, if any.
@@ -59,7 +59,7 @@ var ErrIllegalHostCall = errors.New("exthost: process and filesystem calls are l
 // serverCalls is the state of the privileged calls one call into an instance has made. It belongs to the call holding
 // execMu and starts empty for each.
 type serverCalls struct {
-	// execs counts the processes the call has started, whether or not they succeeded.
+	// execs counts exec requests, including malformed requests and failed starts.
 	execs int
 	// pending is the response of the last exec or fs call, until take copies it.
 	pending []byte

@@ -28,7 +28,7 @@ import (
 type Config struct {
 	// Command is the CLI to run. A bare name is looked up on the login shell's PATH. It defaults to "claude".
 	Command string
-	// Shell is the login shell asked for PATH once. It defaults to $SHELL, then /bin/zsh.
+	// Shell is the login shell asked for PATH. It defaults to $SHELL, then /bin/zsh.
 	Shell string
 	// Env is extra KEY=VALUE environment for the CLI process.
 	Env []string
@@ -164,7 +164,7 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	return agent.End{Reason: agent.StopCompleted, SessionID: s.sessionID}, ""
 }
 
-// searchPath is the PATH the CLI is looked up on and runs with, resolved from the login shell once.
+// searchPath is the PATH the CLI is looked up on and runs with.
 func (a *Adapter) searchPath(ctx context.Context) string {
 	select {
 	case a.pathGate <- struct{}{}:

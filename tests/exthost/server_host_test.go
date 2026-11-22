@@ -840,7 +840,8 @@ func TestServerPATHProbeCancellationKillsChildren(t *testing.T) {
 			}
 			table := deadlines(20 * time.Second)
 			if deadline {
-				table[exthost.Action] = exthost.Deadline{Hard: 400 * time.Millisecond}
+				// Allow process startup under build load before testing deadline cleanup.
+				table[exthost.Action] = exthost.Deadline{Hard: 2 * time.Second}
 			}
 			h, _ := newHost(t, exthost.Config{Deadlines: table})
 			in := loadServer(t, h, "serverhost")

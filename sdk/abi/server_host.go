@@ -49,7 +49,8 @@ import (
 // A path must be absolute. It is lexically cleaned, collapsing "." and ".." elements and repeated separators before
 // following symbolic links. "~" and environment variables are not expanded. FSRead returns the whole regular file. FSWrite
 // replaces the whole regular file, creating it with mode 0644 (before umask) if it does not exist, and never creates a
-// directory. Writes are not atomic: a failure after truncation may leave an empty or partially written file.
+// directory. Writes are not atomic: a failure after truncation may leave an existing file empty or partially written.
+// A failed write attempts to remove a file it created.
 // FSWrite refuses paths inside the running app bundle with HostPermission, including symbolic links, filesystem case
 // aliases, and hard links to bundled files. It validates the opened file's identity before truncation and the opened
 // parent directory's ancestry before creation. Default bundle discovery recognizes the executable's enclosing .app

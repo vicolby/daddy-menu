@@ -73,8 +73,8 @@ type ExecResult struct {
 
 // Exec runs argv to its exit and returns its exit code and output under the contract in sdk/abi/server_host.go.
 //
-// Limits match ErrLimit, a program that cannot be found matches fs.ErrNotExist, and one that cannot be run matches
-// fs.ErrPermission. Failure returns an empty ExecResult.
+// Limits match ErrLimit, a program that cannot be found matches fs.ErrNotExist, and denied access matches
+// fs.ErrPermission. Other execution failures have status abi.HostFailed. Failure returns an empty ExecResult.
 func Exec(argv []string, opts ExecOptions) (ExecResult, error) {
 	body, err := call(callExec, abi.EncodeExecRequest(abi.ExecRequest{Argv: argv, Env: opts.Env, Stdin: opts.Stdin}))
 	if err != nil {

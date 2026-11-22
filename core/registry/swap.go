@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -26,7 +28,6 @@ type changed struct{ view, server bool }
 // A module that fails keeps the old instance serving, and the sanitized reason is attached to the widget's card until
 // a later swap of that module succeeds. A widget with no instance to keep, as when its first build failed or its
 // instance was cut off, gets the error card for the failure, or its fresh tree on success.
-// A server module that has not been instantiated yet is not built here: the next invoke builds it from the new source.
 // A module that is not named is left alone, and so is a module of an extension that is not running.
 func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
 	r.syncMu.Lock()
@@ -102,7 +103,12 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 	}
 	var srv *exthost.Instance
 	var srvReason string
-	rebuildServer := c.server && w.srv.loaded()
+	rebuildServer := false
+	if c.server {
+		rebuildServer = w.srv.invalidate()
+		_, err := os.Stat(filepath.Join(r.cfg.Workspace, id, "server"))
+		rebuildServer = rebuildServer || !os.IsNotExist(err)
+	}
 	if rebuildServer {
 		if !slots.acquire(ctx) {
 			if next != nil {
@@ -111,21 +117,20 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 			return nil
 		}
 		var err error
-		if srv, err = r.loadServer(id); err != nil {
+		if srv, err = r.loadServer(ctx, id); err != nil {
 			srvReason = "Server: " + err.Error()
 		}
 		slots.release()
 	}
-
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.retired || r.life.Err() != nil {
+	if w.retired || r.life.Err() != nil || ctx.Err() != nil {
 		for _, inst := range []*exthost.Instance{next, srv} {
 			if inst != nil {
 				inst.Close(ctx)
 			}
 		}
-		return nil
+		return ctx.Err()
 	}
 	// swapped is set when new code now serves, so the widget is shown and fetches through it. A failed module changes
 	// nothing a view could fetch differently.
@@ -149,11 +154,7 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 		case srvReason != "":
 			w.serverNotice = srvReason
 		default:
-			// Nothing was running, so the next invoke builds from the new source, and there is no old instance a
-			// notice could say still serves.
-			w.srv.invalidate()
 			w.serverNotice = ""
-			swapped = true
 		}
 	}
 	if w.inst != nil {

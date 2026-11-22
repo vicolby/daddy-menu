@@ -176,6 +176,18 @@ func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *
 	}
 }
 
+func TestABrokenLeafRootEditShowsTheErrorBesideTheOldContent(t *testing.T) {
+	r := startWatched(t, "watched")
+	source := strings.Replace(watched("leaf"), `view.Card("Watched", view.Text(fmt.Sprintf("watch leaf shown=%d presses=%d", shown, presses)), view.Button("Count", 1, nil))`, `view.Text(fmt.Sprintf("watch leaf shown=%d presses=%d", shown, presses))`, 1)
+	writeSource(t, filepath.Join(r.dir, "view", "main.go"), source)
+	waitWidget(t, r.d, "watched", "watch ", "watch leaf shown=1 presses=0")
+	writeSource(t, filepath.Join(r.dir, "view", "main.go"), brokenWatched)
+	waitWidget(t, r.d, "watched", "Build failed", "undefinedName")
+	probeDrawing(t, r.d, "watch leaf shown=1 presses=0")
+	probeDrawing(t, r.d, "Status_Unavailable")
+	probeDrawing(t, r.d, "Build failed: main.go:3:15")
+}
+
 func TestNewAndDeletedExtensionDirectoriesAddAndRemoveWidgets(t *testing.T) {
 	r := startWatched(t, "watched")
 	d := r.d

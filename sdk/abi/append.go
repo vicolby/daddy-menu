@@ -9,8 +9,9 @@ import (
 var ErrKeyCollision = errors.New("abi: grafted node key collides with the tree")
 
 // AppendRootChild returns tree with sub's nodes added as the root's last child.
-// It works on the encoded bytes, so every node of tree and every prop it carries, including props this version does not
-// know, stays as it was; only the node count and the root hash change. The root hash is derived from its old value and
+// A leaf root is wrapped in a Column so both the leaf and sub remain visible.
+// It works on the encoded bytes, preserving every prop, including props this version does not know.
+// The root hash is derived from its old value and
 // the subtree's, so it differs from tree's and is the same for the same inputs.
 // The subtree's keys are derived from the root's key and its own, so grafting the same subtree twice is refused with
 // ErrKeyCollision. A tree or subtree that does not decode is refused with its *DecodeError.
@@ -22,6 +23,39 @@ func AppendRootChild(tree, sub []byte) ([]byte, error) {
 	s, err := Decode(sub)
 	if err != nil {
 		return nil, err
+	}
+	switch t.Nodes[0].Kind {
+	case KindBox, KindRow, KindColumn, KindCard:
+	default:
+		offsets, err := nodeOffsets(tree, len(t.Nodes))
+		if err != nil {
+			return nil, err
+		}
+		taken := make(map[uint64]bool, len(t.Nodes))
+		for _, n := range t.Nodes {
+			taken[n.Key] = true
+		}
+		key := mix(t.Nodes[0].Key, 0)
+		for taken[key] {
+			key++
+		}
+		wrapped := make([]byte, treeHeaderSize+nodeHeaderSize, len(tree)+nodeHeaderSize)
+		copy(wrapped, tree[:treeHeaderSize])
+		binary.LittleEndian.PutUint32(wrapped[treeOffNodeCount:], uint32(len(t.Nodes)+1))
+		head := wrapped[treeHeaderSize:]
+		binary.LittleEndian.PutUint64(head[nodeOffKey:], key)
+		head[nodeOffKind] = byte(KindColumn)
+		binary.LittleEndian.PutUint32(head[nodeOffParent:], RootParent)
+		binary.LittleEndian.PutUint64(head[nodeOffHash:], mix(t.Nodes[0].Hash, 0))
+		wrapped = append(wrapped, tree[treeHeaderSize:]...)
+		for i, off := range offsets {
+			parent := uint32(0)
+			if i > 0 {
+				parent = t.Nodes[i].Parent + 1
+			}
+			binary.LittleEndian.PutUint32(wrapped[off+nodeHeaderSize+nodeOffParent:], parent)
+		}
+		return AppendRootChild(wrapped, sub)
 	}
 	offsets, err := nodeOffsets(sub, len(s.Nodes))
 	if err != nil {

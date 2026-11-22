@@ -2,6 +2,7 @@ package abi_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/vicolby/daddy-menu/sdk/abi"
@@ -95,5 +96,30 @@ func TestAppendRootChildRefusesAKeyCollision(t *testing.T) {
 	// Grafting the same subtree twice would reuse its keys.
 	if _, err := abi.AppendRootChild(once, sub); !errors.Is(err, abi.ErrKeyCollision) {
 		t.Fatalf("got %v, want ErrKeyCollision", err)
+	}
+}
+
+func TestAppendRootChildKeepsEveryLeafAndItsNoticeVisible(t *testing.T) {
+	for _, leaf := range []view.Node{view.Text("value"), view.Badge("value"), view.Button("value", 9, []byte("payload")), view.Progress(0.5), view.Status(abi.StateOK, "value")} {
+		base := encode(t, leaf)
+		before, _ := abi.Decode(base)
+		got, err := abi.AppendRootChild(base, encode(t, view.Status(abi.StateUnavailable, "Build failed")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := abi.Decode(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(after.Nodes) != 3 || after.Nodes[0].Kind != abi.KindColumn || after.Nodes[1].Parent != 0 || after.Nodes[2].Parent != 0 {
+			t.Fatalf("leaf and notice must be siblings in a visible container: %+v", after.Nodes)
+		}
+		old := after.Nodes[1]
+		if old.Key != before.Nodes[0].Key || old.Hash != before.Nodes[0].Hash || old.Kind != before.Nodes[0].Kind {
+			t.Fatalf("original leaf changed: %+v", old)
+		}
+		if !reflect.DeepEqual(old.Props, before.Nodes[0].Props) {
+			t.Fatalf("original leaf props changed: %+v", old.Props)
+		}
 	}
 }

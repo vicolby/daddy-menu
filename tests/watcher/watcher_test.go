@@ -268,3 +268,39 @@ func TestAMissingWorkspaceIsAnError(t *testing.T) {
 		t.Fatal("watching a directory that does not exist succeeded")
 	}
 }
+
+func TestRelativeReplacementWritesReachEveryConsumingModule(t *testing.T) {
+	r := newRig(t)
+	write(t, filepath.Join(r.root, "common/go.mod"), "module example.com/common\ngo 1.26\n")
+	write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 1\n")
+	write(t, filepath.Join(r.root, "weather/go.mod"), "module weather\ngo 1.26\nreplace example.com/common => ../common\n")
+	write(t, filepath.Join(r.root, "clock/view/go.mod"), "module clock\ngo 1.26\nreplace example.com/common => ../../common\n")
+	write(t, filepath.Join(r.root, "clock/view/main.go"), "package main")
+	mkdir(t, filepath.Join(r.root, "clock/server"))
+	r.batch()
+	time.Sleep(settle)
+	drain(r.w)
+	write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 2\n")
+	if got, want := r.batch(), []watcher.Module{view("clock"), view("common"), server("common"), view("weather"), server("weather")}; !slices.Equal(got, want) {
+		t.Fatalf("replacement edit reached %v, want %v", got, want)
+	}
+	r.quiet()
+	if err := os.RemoveAll(filepath.Join(r.root, "common")); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.batch(); !slices.Contains(got, view("clock")) || !slices.Contains(got, view("weather")) || !slices.Contains(got, server("weather")) {
+		t.Fatalf("replacement removal missed its consumers: %v", got)
+	}
+}
+
+func TestMovingTheWorkspaceStillReportsAnEmptyRescan(t *testing.T) {
+	r := newRig(t)
+	moved := r.root + "-moved"
+	t.Cleanup(func() { os.RemoveAll(moved) })
+	if err := os.Rename(r.root, moved); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.batch(); len(got) != 0 {
+		t.Fatalf("empty rescan reported modules: %v", got)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/seed"
+	"golang.org/x/mod/modfile"
 )
 
 // Kind is which of an extension's two modules changed.
@@ -130,6 +131,7 @@ func (w *Watcher) run(ctx context.Context) {
 	var batch []Module
 	var out chan<- []Module
 	var first time.Time
+	rescan := false
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
@@ -141,11 +143,12 @@ func (w *Watcher) run(ctx context.Context) {
 			return
 		case events := <-w.src.events():
 			for _, e := range events {
+				rescan = rescan || e.rescan
 				for _, m := range w.modules(e) {
 					pending[m] = struct{}{}
 				}
 			}
-			if len(pending) == 0 {
+			if len(pending) == 0 && !rescan {
 				continue
 			}
 			now := time.Now()
@@ -157,6 +160,7 @@ func (w *Watcher) run(ctx context.Context) {
 		case <-timer.C:
 			batch = sorted(merge(batch, pending))
 			clear(pending)
+			rescan = false
 			first = time.Time{}
 			out = w.out
 		case out <- batch:
@@ -212,15 +216,59 @@ func (w *Watcher) modules(e rawEvent) []Module {
 	if ext == seed.SDKDir || (len(parts) == 1 && e.isFile) {
 		return nil
 	}
+	mods := w.dependents(e)
 	if len(parts) > 1 {
 		switch parts[1] {
 		case "view":
-			return []Module{{ext, View}}
+			return append(mods, Module{ext, View})
 		case "server":
-			return []Module{{ext, Server}}
+			return append(mods, Module{ext, Server})
 		}
 	}
-	return []Module{{ext, View}, {ext, Server}}
+	return append(mods, Module{ext, View}, Module{ext, Server})
+}
+
+func (w *Watcher) dependents(e rawEvent) []Module {
+	var mods []Module
+	for _, m := range w.all() {
+		dir := filepath.Join(w.root, m.Extension, m.Kind.String())
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			continue
+		}
+		for {
+			manifest := filepath.Join(dir, "go.mod")
+			data, err := os.ReadFile(manifest)
+			if os.IsNotExist(err) && dir != w.root {
+				dir = filepath.Dir(dir)
+				continue
+			}
+			if err != nil {
+				break
+			}
+			mod, err := modfile.Parse(manifest, data, nil)
+			if err != nil {
+				break
+			}
+			for _, replacement := range mod.Replace {
+				if replacement.New.Version != "" || filepath.IsAbs(replacement.New.Path) {
+					continue
+				}
+				source := filepath.Join(dir, replacement.New.Path)
+				rel, err := filepath.Rel(source, e.path)
+				affected := err == nil && filepath.IsLocal(rel)
+				if !e.isFile {
+					rel, err = filepath.Rel(e.path, source)
+					affected = affected || err == nil && filepath.IsLocal(rel)
+				}
+				if affected {
+					mods = append(mods, m)
+					break
+				}
+			}
+			break
+		}
+	}
+	return mods
 }
 
 // all returns both modules of every extension directory now in the workspace.

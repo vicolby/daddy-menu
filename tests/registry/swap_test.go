@@ -2,12 +2,20 @@ package registry_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -297,7 +305,7 @@ func TestABrokenServerEditKeepsTheOldServerServingAndTheErrorOnTheWidgetsCard(t 
 	}
 }
 
-func TestSwappingAServerThatNeverRanLeavesTheNextInvokeToBuildFromTheNewSource(t *testing.T) {
+func TestSwappingAServerThatNeverRanBuildsBeforeTheNextInvoke(t *testing.T) {
 	r := newRig(t)
 	// The view has no shown fetch here, so the server is only instantiated by a press.
 	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
@@ -306,8 +314,185 @@ func TestSwappingAServerThatNeverRanLeavesTheNextInvokeToBuildFromTheNewSource(t
 	r.drain()
 	r.server("feed", fetcherServerV2())
 	r.swapQuiet(reg, serverOf("feed"))
+	r.server("feed", brokenSource)
 	if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
 		t.Fatal(err)
 	}
 	r.waitText("feed", "ok:echo2:press")
+}
+
+func TestABrokenEditToANeverRunServerShowsTheSanitizedErrorOnSave(t *testing.T) {
+	r := newRig(t)
+	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+	r.server("feed", fetcherServer)
+	reg := r.start()
+	r.drain()
+	r.server("feed", brokenSource)
+	card := strings.Join(texts(t, trees(t, r.swap(reg, serverOf("feed")))["feed"].Tree), "\n")
+	if !strings.Contains(card, "undefinedName") || strings.Contains(card, r.scratch) {
+		t.Fatalf("server error card: %q", card)
+	}
+	if err := reg.Deliver(context.Background(), "feed", press(7)); err != nil {
+		t.Fatal(err)
+	}
+	card = strings.Join(texts(t, trees(t, r.drain())["feed"].Tree), "\n")
+	if !strings.Contains(card, "clicks=1") || !strings.Contains(card, "undefinedName") {
+		t.Fatalf("old view stopped serving with its notice: %q", card)
+	}
+}
+
+func blockFirstServerBuild(t *testing.T) (func(), func()) {
+	t.Helper()
+	real, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, bin := t.TempDir(), t.TempDir()
+	t.Setenv("DM_TEST_TINYGO", real)
+	t.Setenv("DM_TEST_BUILD_GATE", gate)
+	path := filepath.Join(bin, "tinygo")
+	script := `#!/bin/sh
+if [ "$1" = build ]; then
+  case "$PWD" in
+    */feed/server)
+      if mkdir "$DM_TEST_BUILD_GATE/claimed" 2>/dev/null; then
+        touch "$DM_TEST_BUILD_GATE/started"
+        while [ ! -f "$DM_TEST_BUILD_GATE/release" ]; do sleep 0.01; done
+      fi
+      ;;
+  esac
+fi
+exec "$DM_TEST_TINYGO" "$@"
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	release := func() { write(t, filepath.Join(gate, "release"), "") }
+	t.Cleanup(release)
+	wait := func() {
+		t.Helper()
+		deadline := time.After(hangGuard)
+		for {
+			if _, err := os.Stat(filepath.Join(gate, "started")); err == nil {
+				return
+			}
+			select {
+			case <-deadline:
+				t.Fatal("server compilation never started")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	return wait, release
+}
+
+func TestAnObsoleteLazyBuildCannotReplaceOrFailTheSwappedServer(t *testing.T) {
+	for _, source := range []string{fetcherServer, brokenSource} {
+		t.Run(fmt.Sprintf("broken=%t", source == brokenSource), func(t *testing.T) {
+			r := newRig(t)
+			wait, release := blockFirstServerBuild(t)
+			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+			r.server("feed", source)
+			reg := r.start()
+			r.drain()
+			if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+				t.Fatal(err)
+			}
+			wait()
+			r.server("feed", fetcherServerV2())
+			r.swapQuiet(reg, serverOf("feed"))
+			if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+				t.Fatal(err)
+			}
+			release()
+			r.waitText("feed", "ok:echo2:press")
+			if err := reg.Deliver(context.Background(), "feed", press(4)); err != nil {
+				t.Fatal(err)
+			}
+			seen := r.waitText("feed", "ok:echo2:press|ok:1")
+			last := seen[len(seen)-1].(wire.WidgetTree)
+			if strings.Contains(strings.Join(texts(t, last.Tree), "\n"), "ok:echo:press") {
+				t.Fatal("obsolete lazy build served a request after swap")
+			}
+		})
+	}
+}
+
+func TestCancelingAServerSwapStopsCompilationAndKeepsTheOldView(t *testing.T) {
+	r := newRig(t)
+	wait, release := blockFirstServerBuild(t)
+	defer release()
+	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+	r.server("feed", fetcherServer)
+	reg := r.start()
+	r.drain()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- reg.Swap(ctx, []watcher.Module{serverOf("feed")}) }()
+	wait()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("swap returned %v, want cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled swap kept waiting for compilation")
+	}
+	if got := r.drain(); len(got) != 0 {
+		t.Fatalf("canceled swap published %v", got)
+	}
+	if err := reg.Deliver(context.Background(), "feed", press(7)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitText("feed", "clicks=1")
+}
+
+func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
+	r := newRig(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	releaseOld := sync.OnceFunc(func() { close(release) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		close(started)
+		select {
+		case <-release:
+		case <-req.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer releaseOld()
+	r.fetcher("feed")
+	r.server("feed", fetcherServerV2())
+	if _, err := builder.New(r.stateDir).Build(context.Background(), filepath.Join(r.workspace, "feed", "server")); err != nil {
+		t.Fatal(err)
+	}
+	r.server("feed", strings.Replace(fetcherServer, `time.Sleep(300 * time.Millisecond); panic("action panic")`, fmt.Sprintf(`server.Get(%q); panic("action panic")`, srv.URL), 1))
+	reg := r.start()
+	r.waitText("feed", "ok:echo:shown")
+	if err := reg.Deliver(context.Background(), "feed", press(3)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(hangGuard):
+		t.Fatal("old action never reached HTTP")
+	}
+	r.server("feed", fetcherServerV2())
+	r.swapQuiet(reg, serverOf("feed"))
+	releaseOld()
+	r.waitText("feed", "ok:echo2:queued1|ok:echo2:queued2|ok:echo2:shown")
+}
+
+func TestASharedEditDoesNotInventAServerForAViewOnlyWidget(t *testing.T) {
+	r := newRig(t)
+	r.widget("feed", "value")
+	reg := r.start()
+	r.drain()
+	r.widget("feed", "new value")
+	card := texts(t, trees(t, r.swap(reg, viewOf("feed"), serverOf("feed")))["feed"].Tree)
+	if !slices.Equal(card, []string{"new value"}) {
+		t.Fatalf("view-only edit added a server error: %q", card)
+	}
 }

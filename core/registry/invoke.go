@@ -20,6 +20,12 @@ type server struct {
 	inst    *exthost.Instance
 	queue   []invocation
 	running bool
+	// calling is set while serve runs an action on inst, and retired holds the instances a swap replaced meanwhile, which
+	// serve closes when that action returns so a swap never interrupts it.
+	calling bool
+	retired []*exthost.Instance
+	// gen counts the swaps of the server's source, so an instance built before one is not kept.
+	gen uint64
 	// closed is set once the extension is removed or the registry closed, after which nothing is instantiated.
 	closed bool
 }
@@ -112,64 +118,129 @@ func (r *Registry) serve(id string, w *widget) {
 		}
 		call := s.queue[0]
 		s.queue = s.queue[1:]
-		inst, closed := s.inst, s.closed
+		s.calling = true
 		s.mu.Unlock()
-
-		if closed {
-			r.refuse(call, fmt.Sprintf("extension %q was removed", id))
-			continue
-		}
-		if inst == nil {
-			var err error
-			if inst, err = r.loadServer(id); err != nil {
-				// The same module fails the same way for everything waiting, so they share the answer.
-				r.failMany(s, call, err.Error(), nil)
-				continue
-			}
-			s.mu.Lock()
-			if s.closed {
-				s.mu.Unlock()
-				inst.Close(r.life)
-				r.refuse(call, fmt.Sprintf("extension %q was removed", id))
-				continue
-			}
-			s.inst = inst
-			s.mu.Unlock()
-		}
-		res, err := inst.Call(r.life, exthost.Action, abi.EncodeAction(call.action, call.input))
-		s.mu.Lock()
-		closed = s.closed
-		s.mu.Unlock()
-		if closed {
-			r.refuse(call, fmt.Sprintf("extension %q was removed", id))
-			continue
-		}
-		var cut *exthost.CutOff
-		var missing *exthost.NoExportError
-		switch {
-		case err == nil:
-			status, payload, ok := abi.DecodeResult(res.Output)
-			switch {
-			case !ok:
-				r.refuse(call, "the server action returned an invalid result")
-			case status == abi.MessageError:
-				r.refuse(call, string(payload))
-			default:
-				r.answer(call, abi.Message{ID: call.id, Status: abi.MessageOK, Payload: payload})
-			}
-		case errors.As(err, &cut) && r.life.Err() == nil:
-			inst.Close(r.life)
-			r.logf("registry: %s: server: %s", id, r.sanitizer.clean(err.Error()))
-			// The module is forgotten and the queue taken in one step, so an invoke queued after this is not failed
-			// with the ones queued before it and finds no instance to run on.
-			r.failMany(s, call, fmt.Sprintf("The server for %q stopped responding", id), inst)
-		case errors.As(err, &missing):
-			r.refuse(call, "the server module has no actions")
-		case r.life.Err() != nil:
-		default:
-			r.refuse(call, "the server is not running")
-		}
+		r.runCall(id, s, call)
+		s.endCall(r.life)
 	}
+}
+
+// endCall ends the action serve was running and closes the instances a swap replaced during it.
+func (s *server) endCall(ctx context.Context) {
+	s.mu.Lock()
+	s.calling = false
+	retired := s.retired
+	s.retired = nil
+	s.mu.Unlock()
+	for _, inst := range retired {
+		inst.Close(ctx)
+	}
+}
+
+// runCall runs one queued invoke on the server's instance, building the instance first when there is none.
+func (r *Registry) runCall(id string, s *server, call invocation) {
+	s.mu.Lock()
+	inst, closed := s.inst, s.closed
+	s.mu.Unlock()
+	if closed {
+		r.refuse(call, fmt.Sprintf("extension %q was removed", id))
+		return
+	}
+	for inst == nil {
+		s.mu.Lock()
+		gen := s.gen
+		s.mu.Unlock()
+		built, err := r.loadServer(id)
+		if err != nil {
+			// The same module fails the same way for everything waiting, so they share the answer.
+			r.failMany(s, call, err.Error(), nil)
+			return
+		}
+		s.mu.Lock()
+		switch {
+		case s.closed:
+			s.mu.Unlock()
+			built.Close(r.life)
+			r.refuse(call, fmt.Sprintf("extension %q was removed", id))
+			return
+		case s.gen != gen:
+			// The source changed while this was building, so it is not the module the widget now has.
+			s.mu.Unlock()
+			built.Close(r.life)
+			continue
+		}
+		s.inst, inst = built, built
+		s.mu.Unlock()
+	}
+	res, err := inst.Call(r.life, exthost.Action, abi.EncodeAction(call.action, call.input))
+	s.mu.Lock()
+	closed = s.closed
+	s.mu.Unlock()
+	if closed {
+		r.refuse(call, fmt.Sprintf("extension %q was removed", id))
+		return
+	}
+	var cut *exthost.CutOff
+	var missing *exthost.NoExportError
+	switch {
+	case err == nil:
+		status, payload, ok := abi.DecodeResult(res.Output)
+		switch {
+		case !ok:
+			r.refuse(call, "the server action returned an invalid result")
+		case status == abi.MessageError:
+			r.refuse(call, string(payload))
+		default:
+			r.answer(call, abi.Message{ID: call.id, Status: abi.MessageOK, Payload: payload})
+		}
+	case errors.As(err, &cut) && r.life.Err() == nil:
+		inst.Close(r.life)
+		r.logf("registry: %s: server: %s", id, r.sanitizer.clean(err.Error()))
+		// The module is forgotten and the queue taken in one step, so an invoke queued after this is not failed
+		// with the ones queued before it and finds no instance to run on.
+		r.failMany(s, call, fmt.Sprintf("The server for %q stopped responding", id), inst)
+	case errors.As(err, &missing):
+		r.refuse(call, "the server module has no actions")
+	case r.life.Err() != nil:
+	default:
+		r.refuse(call, "the server is not running")
+	}
+}
+
+// loaded reports whether the server has an instance.
+func (s *server) loaded() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inst != nil
+}
+
+// install makes next the server's instance, and closes the one it replaces: at once, or when the action running on it
+// returns. A server that was removed meanwhile closes next instead.
+func (s *server) install(next *exthost.Instance) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		next.Close(context.Background())
+		return
+	}
+	old := s.inst
+	s.inst = next
+	s.gen++
+	if old != nil && s.calling {
+		s.retired = append(s.retired, old)
+		old = nil
+	}
+	s.mu.Unlock()
+	if old != nil {
+		old.Close(context.Background())
+	}
+}
+
+// invalidate drops an instance still being built from the old source, so the next invoke builds from the new one.
+func (s *server) invalidate() {
+	s.mu.Lock()
+	s.gen++
+	s.mu.Unlock()
 }
 
 // loadServer builds and instantiates the extension's server module. A failure is the sanitized text that answers the

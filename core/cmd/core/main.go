@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/turn"
+	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/core/wireserver"
 	"github.com/vicolby/daddy-menu/sdk/abi"
@@ -161,12 +163,20 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		}
 	}()
 	var reg *registry.Registry
+	var watch *watcher.Watcher
+	// swapsDone is closed when the goroutine that applies workspace changes has ended; it is closed from the start
+	// while there is none.
+	var swapsDone <-chan struct{} = closedChan()
 	defer func() {
 		stopWork()
 		srv.Close()
 		<-messagesDone
 		events.wait()
 		runner.Wait()
+		if watch != nil {
+			watch.Close()
+		}
+		<-swapsDone
 		if reg != nil {
 			reg.Close()
 		}
@@ -178,6 +188,13 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	// devTrigger holds those trees until SIGUSR1 when it is armed.
 	// Without a state directory there is no workspace to discover, so no widgets.
 	if dir != "" {
+		// The watcher starts first so an edit made while the launch render builds is not missed; it is applied once
+		// the registry exists.
+		watch, err = watcher.Watch(ctx, workspace, watcher.Config{})
+		if err != nil {
+			fmt.Fprintf(stderr, "core: workspace watcher: %v\n", err)
+			watch = nil
+		}
 		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr})
 		if err != nil {
 			var unavailable *registry.UnavailableError
@@ -193,6 +210,9 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	events.ready(ctx, reg)
 	if reg != nil {
 		armDevTrigger(reg)
+		if watch != nil {
+			swapsDone = applyChanges(ctx, reg, watch, stderr)
+		}
 	}
 	<-messagesDone
 	if err := srv.Err(); err != nil {
@@ -200,6 +220,37 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	fmt.Fprintln(stderr, "core: shell gone, exiting")
 	return nil
+}
+
+// applyChanges swaps each batch of changed modules the watcher reports into the registry, until the watcher stops. The
+// returned channel is closed once it has.
+func applyChanges(ctx context.Context, reg *registry.Registry, watch *watcher.Watcher, stderr io.Writer) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for mods := range watch.Changes() {
+			fmt.Fprintf(stderr, "core: workspace changed: %s\n", describe(mods))
+			if err := reg.Swap(ctx, mods); err != nil && ctx.Err() == nil {
+				fmt.Fprintf(stderr, "core: swap: %v\n", err)
+			}
+		}
+	}()
+	return done
+}
+
+func closedChan() <-chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}
+
+// describe lists the modules of a batch, such as "weather/view weather/server".
+func describe(mods []watcher.Module) string {
+	parts := make([]string, len(mods))
+	for i, m := range mods {
+		parts[i] = m.Extension + "/" + m.Kind.String()
+	}
+	return strings.Join(parts, " ")
 }
 
 // logDeliver logs a failed delivery. The registry reports a failure only when the wire or the core is going away.

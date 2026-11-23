@@ -414,6 +414,13 @@ summary :: proc(s: ^Store, widget: string) -> (out: Summary, ok: bool) {
 	return Summary{nodes = len(h.view.nodes), root_hash = root_hash(h^), bytes = len(h.bytes), pending = e.pending, painted = e.painted, host = e.host}, true
 }
 
+// repaint asks the next frame to paint every widget in full.
+// An incremental frame leaves pixels outside its damage untouched, so it omits nodes that are still showing.
+repaint :: proc(s: ^Store) {
+	s.force_full = true
+	invalidate(s)
+}
+
 // set_visible tells the store whether any window is visible. A window coming back is painted in full from the
 // retained trees, because nothing says what the window server kept.
 set_visible :: proc(s: ^Store, visible: bool) {

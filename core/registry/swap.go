@@ -30,14 +30,6 @@ type changed struct{ view, server bool }
 // instance was cut off, gets the error card for the failure, or its fresh tree on success.
 // A module that is not named is left alone, and so is a module of an extension that is not running.
 func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
-	r.syncMu.Lock()
-	defer r.syncMu.Unlock()
-	r.mu.Lock()
-	closed := r.closed
-	r.mu.Unlock()
-	if closed {
-		return errors.New("registry: closed")
-	}
 	named := map[string]changed{}
 	for _, m := range modules {
 		c := named[m.Extension]
@@ -49,7 +41,7 @@ func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
 		}
 		named[m.Extension] = c
 	}
-	ids, widgets, created, err := r.reconcile(ctx)
+	ids, widgets, created, err := r.beginSwap(ctx)
 	if err != nil {
 		return err
 	}
@@ -67,6 +59,19 @@ func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
 		}
 		return r.swap(ctx, id, w, c, slots)
 	})
+}
+
+// beginSwap reconciles the widget set under syncMu, which is released before any build or extension call runs.
+func (r *Registry) beginSwap(ctx context.Context) ([]string, []*widget, map[string]bool, error) {
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
+		return nil, nil, nil, errors.New("registry: closed")
+	}
+	return r.reconcile(ctx)
 }
 
 // swap replaces the changed modules of the running widget w, as Swap describes.

@@ -21,6 +21,7 @@
 //	core-state                    the store's displayed state: connected, restarting, or down
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, pending, painted, and host state
 //	tree-bytes <widget>           the retained tree as hex
+//	redraw                        paint every widget in full; an incremental frame omits nodes that are still showing
 //	draw-list                     the last draw list the recording painter was given
 //	counters                      the store's, the painter's, the glyph atlas's, and the inbox's counters, one "name value" line each
 //	events                        the clicks and typed text that were accepted, in order
@@ -207,6 +208,13 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		return tree_summary(d, rest, allocator)
 	case "tree-bytes":
 		return tree_bytes(d, rest, allocator)
+	case "redraw":
+		if !popover.is_visible(d.popover) {
+			return {err = "the popover is not visible"}
+		}
+		retained.repaint(&d.store)
+		d.frame_wanted = true
+		return {head = "ok"}
 	case "draw-list":
 		return draw_list(d, allocator)
 	case "counters":

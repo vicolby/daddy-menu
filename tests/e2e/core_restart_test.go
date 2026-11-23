@@ -130,9 +130,13 @@ func TestACoreThatKeepsDyingEndsDownWithHowToRecover(t *testing.T) {
 	waitForStarter(t, d)
 	d.do("open-popover")
 
-	// 10, 20 and 40ms restarts, then the 80ms the cap allows is refused.
-	for range 4 {
+	// 10, 20 and 40ms restarts, then the 80ms the cap allows is refused: the fourth death.
+	// A core that exits before listening has already spent an attempt, so the kill that reaches four may be an earlier pass of this loop.
+	for {
 		killCore(t, l)
+		if restartAttempt(l.seen) >= 4 {
+			break
+		}
 	}
 	l.waitFor(`shell: core down: the core stopped 4 times in a row`)
 	waitCoreState(t, d, "down")

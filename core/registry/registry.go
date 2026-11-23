@@ -68,6 +68,8 @@ type Registry struct {
 	life   context.Context
 	cancel context.CancelFunc
 	jobs   sync.WaitGroup
+	// tails counts the shown deliveries that follow a widget's first tree, each on its own goroutine.
+	tails sync.WaitGroup
 	// ids is the widget list last sent, in built-in column order. It is nil before the first list.
 	ids []string
 }
@@ -81,6 +83,10 @@ type widget struct {
 	// root is the root hash of the tree last sent, valid once sent is set.
 	root uint64
 	sent bool
+	// first is closed once the widget's first tree or stopped message has been sent.
+	// A later sync waits on it, not on mu, so a handler that still holds mu does not hold that sync,
+	// and a sync cannot succeed while the widget still owes that first send.
+	first chan struct{}
 	// stopped is set while the widget's instance is cut off, until its next shown event gives it a fresh one.
 	stopped bool
 	retired bool
@@ -108,7 +114,8 @@ type outcome struct {
 }
 
 // Start returns a registry after its launch render: the widget list has been sent, and each widget has been sent
-// either its first tree or wire.WidgetStopped.
+// either its first tree or wire.WidgetStopped. The shown event that follows a first tree is delivered on the widget's
+// own queue, not awaited, so a hung handler delays only its own widget; Settle waits for those deliveries.
 // A widget whose view fails to build or instantiate, or whose render fails without being cut off, is sent as an error
 // card; a render that is cut off is reported with wire.WidgetStopped, so only a failure of the registry itself, a
 // failed send, or a canceled ctx returns an error.
@@ -143,21 +150,16 @@ func resolved(path string) string {
 	return p
 }
 
-// Sync makes the registry match the workspace and sends what differs from the last send.
+// Sync makes the registry match the workspace and sends what differs from the last send. It returns once every
+// widget's tree for this sync has been sent; the shown event a new widget receives after its first tree is delivered on
+// the widget's own queue, so a slow or hung handler delays that widget alone. Settle waits for those deliveries.
+// The registry-wide lock is held only to reconcile the widget set, never across a build or an extension call.
 // A removed extension is reported with wire.WidgetRemoved, a changed widget list with wire.WidgetList,
 // a widget whose instance was cut off with wire.WidgetStopped, and a widget whose tree has the same root hash as the
 // last one sent for it sends nothing. A cut-off widget stays stopped through a sync, which does not render it: its next
 // shown event runs it on a fresh instance and sends its tree even if it equals the last one.
 func (r *Registry) Sync(ctx context.Context) error {
-	r.syncMu.Lock()
-	defer r.syncMu.Unlock()
-	r.mu.Lock()
-	closed := r.closed
-	r.mu.Unlock()
-	if closed {
-		return errors.New("registry: closed")
-	}
-	ids, todo, _, err := r.reconcile(ctx)
+	ids, todo, err := r.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -165,9 +167,13 @@ func (r *Registry) Sync(ctx context.Context) error {
 		if !slots.acquire(ctx) {
 			return nil
 		}
-		w.mu.Lock()
-		defer w.mu.Unlock()
+		held, err := w.lockForSync(ctx)
+		if err != nil || !held {
+			slots.release()
+			return err
+		}
 		if w.stopped || w.retired {
+			w.mu.Unlock()
 			slots.release()
 			return nil
 		}
@@ -175,6 +181,63 @@ func (r *Registry) Sync(ctx context.Context) error {
 		slots.release()
 		return r.settle(ctx, id, w, o)
 	})
+}
+
+// lockForSync locks w for one widget of a sync.
+// A busy widget whose first tree is already out is skipped: its handler may be hung, and waiting on mu would hold
+// the sync. A widget that still owes its first tree is not skipped. This call either sends that tree itself or
+// returns only after the call that holds the widget has sent it, without waiting out that call's handler.
+func (w *widget) lockForSync(ctx context.Context) (held bool, err error) {
+	if w.mu.TryLock() {
+		return true, nil
+	}
+	select {
+	case <-w.first:
+		return false, nil
+	default:
+	}
+	// hold is unbuffered, so the goroutine keeps mu only when this select receives it.
+	hold := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		w.mu.Lock()
+		select {
+		case hold <- struct{}{}:
+		case <-release:
+			w.mu.Unlock()
+		}
+	}()
+	select {
+	case <-hold:
+		return true, nil
+	case <-w.first:
+		close(release)
+		return false, nil
+	case <-ctx.Done():
+		close(release)
+		return false, ctx.Err()
+	}
+}
+
+// noteFirst records that the widget's first tree or stopped message has been sent. w.mu must be held.
+func (w *widget) noteFirst() {
+	select {
+	case <-w.first:
+	default:
+		close(w.first)
+	}
+}
+
+// begin is beginSwap without the created set.
+func (r *Registry) begin(ctx context.Context) ([]string, []*widget, error) {
+	ids, todo, _, err := r.beginSwap(ctx)
+	return ids, todo, err
+}
+
+// Settle waits until the shown events that Start and Sync handed to the widgets' own queues have been delivered.
+func (r *Registry) Settle(ctx context.Context) error {
+	r.tails.Wait()
+	return nil
 }
 
 // slots bounds how many builds run at once.
@@ -240,7 +303,7 @@ func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget,
 	for i, id := range ids {
 		w := r.widgets[id]
 		if w == nil {
-			w = &widget{needShown: true}
+			w = &widget{needShown: true, first: make(chan struct{})}
 			r.widgets[id] = w
 			created[id] = true
 		}
@@ -268,14 +331,35 @@ func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget,
 	return ids, todo, created, nil
 }
 
-// settle applies a prepared outcome and, for a widget that has not seen it, delivers shown.
+// settle applies a prepared outcome, with w.mu held, and takes over that lock: it is released once the widget has seen
+// shown. The first tree goes out before settle returns; shown runs on the widget's own goroutine with the lock still
+// held, so nothing delivered later to this widget can overtake it, and no other widget waits for it.
 func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) error {
 	if err := r.finish(ctx, id, w, o); err != nil {
+		w.mu.Unlock()
 		return err
 	}
-	if w.needShown && w.inst != nil {
-		return r.deliver(ctx, id, w, abi.Event{Kind: abi.EventShown})
+	if !w.needShown || w.inst == nil {
+		w.mu.Unlock()
+		return nil
 	}
+	r.mu.Lock()
+	closed := r.closed
+	if !closed {
+		r.tails.Add(1)
+	}
+	r.mu.Unlock()
+	if closed {
+		w.mu.Unlock()
+		return errors.New("registry: closed")
+	}
+	go func() {
+		defer r.tails.Done()
+		defer w.mu.Unlock()
+		if err := r.deliver(r.life, id, w, abi.Event{Kind: abi.EventShown}); err != nil && r.life.Err() == nil {
+			r.logf("registry: %s: shown: %v", id, err)
+		}
+	}()
 	return nil
 }
 
@@ -289,17 +373,23 @@ func (r *Registry) apply(id string, w *widget, o outcome) error {
 	}
 	if o.stopped {
 		w.stopped, w.needShown, w.sent = true, true, false
-		return r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id})
+		if err := r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id}); err != nil {
+			return err
+		}
+		w.noteFirst()
+		return nil
 	}
 	w.stopped = false
 	tree, root := r.withNotice(id, w, o.tree, o.root)
 	if w.sent && w.root == root {
+		w.noteFirst()
 		return nil
 	}
 	if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: id, Tree: tree}); err != nil {
 		return err
 	}
 	w.root, w.sent = root, true
+	w.noteFirst()
 	return nil
 }
 
@@ -511,6 +601,7 @@ func (r *Registry) Close() {
 	for _, w := range widgets {
 		w.close(ctx)
 	}
+	r.tails.Wait()
 	r.host.Close(ctx)
 	r.jobs.Wait()
 }

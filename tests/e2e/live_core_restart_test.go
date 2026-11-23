@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,16 +80,22 @@ func TestLiveCoreRestart(t *testing.T) {
 				time.Sleep(firstTreeSettle)
 				if run.last == "restarted" {
 					shot("1-connected")
+					// 30000,600000: the first death waits 30s, and each death after that doubles it.
+					attempt := restartAttempt(l.seen)
+					delay, _ := backoffDelay(attempt, 30*time.Second, 600*time.Second)
 					kill(m)
-					l.waitFor(`shell: core restarting attempt=1`)
+					l.waitFor(fmt.Sprintf(`shell: core restarting attempt=%d delay=%s`, attempt, delay))
 					shot("2-restarting")
 					l.waitFor(`shell: connected to core pid=`)
 					time.Sleep(treeSettle)
 					shot("3-restarted")
 				} else {
+					// 10, 20 and 40ms, then the 80ms cap is refused on the fourth death.
+					attempt := restartAttempt(l.seen)
 					kill(m)
-					for range 3 {
+					for attempt < 4 {
 						kill(l.waitFor(`shell: connected to core pid=(\d+)`))
+						attempt = restartAttempt(l.seen)
 					}
 					l.waitFor(`shell: core down: the core stopped 4 times in a row`)
 					shot("4-down")

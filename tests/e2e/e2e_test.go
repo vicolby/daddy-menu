@@ -381,13 +381,84 @@ func TestShellRestartsAKilledCoreAndReportsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The first death of a fresh supervisor waits 250ms. A core that exits before it listens has already spent that attempt, and the kill is the next one: the delay doubles, and at the 30s cap the shell gives up.
+	attempt := restartAttempt(l.seen)
+	delay, giveUp := backoffDelay(attempt, 250*time.Millisecond, 30*time.Second)
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	l.waitFor(`shell: core restarting attempt=1 delay=250ms`)
+	if giveUp {
+		l.waitFor(fmt.Sprintf(`shell: core down: the core stopped %d times in a row`, attempt))
+		return
+	}
+	l.waitFor(fmt.Sprintf(`shell: core restarting attempt=%d delay=%s reason=wire to the core closed`, attempt, delay))
 	m = l.waitFor(`shell: connected to core pid=(\d+)`)
 	if restarted, _ := strconv.Atoi(m[1]); restarted == pid {
 		t.Fatalf("still pid %d", pid)
+	}
+}
+
+// restartAttempt is the attempt the next core death gets.
+// The supervisor numbers the first death 1 and keeps that count across a connection that has not stayed up for a minute, so a death before the first listen is already in the log when the connection arrives.
+func restartAttempt(seen []string) int {
+	re := regexp.MustCompile(`shell: core restarting attempt=(\d+) `)
+	spent := 0
+	for _, line := range seen {
+		m := re.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err == nil && n > spent {
+			spent = n
+		}
+	}
+	return spent + 1
+}
+
+// backoffDelay is the supervisor's wait for attempt.
+// It starts at initial and doubles for each later attempt, and giveUp is set once that wait reaches cap: the shell reports down instead of restarting.
+func backoffDelay(attempt int, initial, cap time.Duration) (delay time.Duration, giveUp bool) {
+	delay = initial
+	for range attempt - 1 {
+		delay *= 2
+		if delay >= cap {
+			return cap, true
+		}
+	}
+	return delay, delay >= cap
+}
+
+func TestRestartAttemptAndBackoffFollowTheSupervisorSchedule(t *testing.T) {
+	// A fresh supervisor's first death is attempt 1. One logged death means the next kill is attempt 2.
+	if got := restartAttempt(nil); got != 1 {
+		t.Fatalf("fresh attempt = %d", got)
+	}
+	seen := []string{
+		"shell: core restarting attempt=1 delay=250ms reason=core exited before listening",
+		"shell: connected to core pid=9, negotiated protocol 1.0",
+	}
+	if got := restartAttempt(seen); got != 2 {
+		t.Fatalf("attempt after a death before listening = %d", got)
+	}
+	// 250ms doubles. 10ms doubles through 20 and 40, and the fourth death is the 80ms cap, which is refused.
+	for _, tc := range []struct {
+		attempt      int
+		initial, cap time.Duration
+		want         time.Duration
+		giveUp       bool
+	}{
+		{1, 250 * time.Millisecond, 30 * time.Second, 250 * time.Millisecond, false},
+		{2, 250 * time.Millisecond, 30 * time.Second, 500 * time.Millisecond, false},
+		{1, 10 * time.Millisecond, 80 * time.Millisecond, 10 * time.Millisecond, false},
+		{2, 10 * time.Millisecond, 80 * time.Millisecond, 20 * time.Millisecond, false},
+		{3, 10 * time.Millisecond, 80 * time.Millisecond, 40 * time.Millisecond, false},
+		{4, 10 * time.Millisecond, 80 * time.Millisecond, 80 * time.Millisecond, true},
+	} {
+		delay, giveUp := backoffDelay(tc.attempt, tc.initial, tc.cap)
+		if delay != tc.want || giveUp != tc.giveUp {
+			t.Fatalf("attempt %d (%v cap %v) = %v giveUp %v, want %v giveUp %v", tc.attempt, tc.initial, tc.cap, delay, giveUp, tc.want, tc.giveUp)
+		}
 	}
 }
 

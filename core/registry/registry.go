@@ -1,6 +1,6 @@
 // Package registry owns the set of running extensions.
 // It hides discovery, the builder, the host, error card generation, and root-hash deduplication
-// behind Start, Sync, Deliver, Shown, Close, and generic wire messages. Startup integration and shell support
+// behind Start, Sync, Swap, Deliver, Shown, Close, and generic wire messages. Startup integration and shell support
 // are described in ARCHITECTURE.md under Data flow and Rendering.
 package registry
 
@@ -23,7 +23,7 @@ import (
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
-// maxParallelBuilds bounds the TinyGo builds one sync runs at once.
+// maxParallelBuilds bounds the TinyGo builds one sync or swap runs at once.
 const maxParallelBuilds = 4
 
 // Sender carries the registry's output to the shell.
@@ -86,6 +86,11 @@ type widget struct {
 	retired bool
 	// needShown is set until the widget's current instance has been sent the shown event.
 	needShown bool
+	// tree is the latest rendered tree or host error card, before notices. It is nil while stopped.
+	tree []byte
+	// viewNotice and serverNotice are the sanitized reasons the latest swap of the view or server module failed while
+	// the previous instance kept serving. They are attached to the widget's card until a swap of that module succeeds.
+	viewNotice, serverNotice string
 	// srv is the widget's server module, which has its own lock: an action runs for up to 20 s and never holds mu.
 	srv server
 }
@@ -98,6 +103,8 @@ type outcome struct {
 	root uint64
 	// stopped is set when the render cut the instance off, so there is no tree.
 	stopped bool
+	// reason is the sanitized failure text when inst is nil, whether the outcome is an error card or stopped.
+	reason string
 }
 
 // Start returns a registry after its launch render: the widget list has been sent, and each widget has been sent
@@ -150,70 +157,54 @@ func (r *Registry) Sync(ctx context.Context) error {
 	if closed {
 		return errors.New("registry: closed")
 	}
-	ids, err := discover(r.cfg.Workspace)
+	ids, todo, _, err := r.reconcile(ctx)
 	if err != nil {
-		return &UnavailableError{Err: err}
+		return err
 	}
-	r.mu.Lock()
-	removed := map[string]*widget{}
-	for id, w := range r.widgets {
-		if !slices.Contains(ids, id) {
-			removed[id] = w
-			delete(r.widgets, id)
+	return forEach(ctx, ids, todo, func(ctx context.Context, id string, w *widget, slots slots) error {
+		if !slots.acquire(ctx) {
+			return nil
 		}
-	}
-	todo := make([]*widget, len(ids))
-	for i, id := range ids {
-		w := r.widgets[id]
-		if w == nil {
-			w = &widget{needShown: true}
-			r.widgets[id] = w
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.stopped || w.retired {
+			slots.release()
+			return nil
 		}
-		todo[i] = w
-	}
-	r.mu.Unlock()
-	for _, w := range removed {
-		w.close(ctx)
-	}
-	for _, id := range slices.Sorted(mapKeys(removed)) {
-		if err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id}); err != nil {
-			return err
-		}
-	}
-	if r.ids == nil || !slices.Equal(r.ids, ids) {
-		list := make([]wire.WidgetEntry, len(ids))
-		for i, id := range ids {
-			list[i] = wire.WidgetEntry{ExtensionID: id}
-		}
-		if err := r.cfg.Out.Send(wire.WidgetList{Widgets: list}); err != nil {
-			return err
-		}
-		r.ids = ids
-	}
+		o := r.prepare(ctx, id, w)
+		slots.release()
+		return r.settle(ctx, id, w, o)
+	})
+}
 
+// slots bounds how many builds run at once.
+type slots chan struct{}
+
+// acquire waits for a free slot, and reports false if ctx ended first.
+func (s slots) acquire(ctx context.Context) bool {
+	select {
+	case s <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (s slots) release() { <-s }
+
+// forEach runs job for every widget in parallel, sharing maxParallelBuilds slots, and returns the joined errors. The
+// first error cancels the context the others run with.
+func forEach(ctx context.Context, ids []string, ws []*widget, job func(ctx context.Context, id string, w *widget, slots slots) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	results := make(chan error, len(todo))
-	slots := make(chan struct{}, maxParallelBuilds)
+	results := make(chan error, len(ws))
+	pool := make(slots, maxParallelBuilds)
 	var wg sync.WaitGroup
-	for i, w := range todo {
+	for i, w := range ws {
 		wg.Add(1)
 		go func(id string, w *widget) {
 			defer wg.Done()
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			w.mu.Lock()
-			defer w.mu.Unlock()
-			if w.stopped || w.retired {
-				<-slots
-				return
-			}
-			o := r.prepare(ctx, id, w)
-			<-slots
-			if err := r.settle(ctx, id, w, o); err != nil {
+			if err := job(ctx, id, w, pool); err != nil {
 				results <- err
 				cancel()
 			}
@@ -228,6 +219,55 @@ func (r *Registry) Sync(ctx context.Context) error {
 	return errors.Join(append(errs, ctx.Err())...)
 }
 
+// reconcile makes the widget set match the workspace: it closes the widgets whose extension is gone, creates the ones
+// for new extensions, and sends the removals and the widget list when they changed. It returns the extension ids in
+// built-in column order, their widgets, and the ids that are new. r.syncMu must be held.
+func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget, created map[string]bool, err error) {
+	ids, err = discover(r.cfg.Workspace)
+	if err != nil {
+		return nil, nil, nil, &UnavailableError{Err: err}
+	}
+	created = map[string]bool{}
+	r.mu.Lock()
+	removed := map[string]*widget{}
+	for id, w := range r.widgets {
+		if !slices.Contains(ids, id) {
+			removed[id] = w
+			delete(r.widgets, id)
+		}
+	}
+	todo = make([]*widget, len(ids))
+	for i, id := range ids {
+		w := r.widgets[id]
+		if w == nil {
+			w = &widget{needShown: true}
+			r.widgets[id] = w
+			created[id] = true
+		}
+		todo[i] = w
+	}
+	r.mu.Unlock()
+	for _, w := range removed {
+		w.close(ctx)
+	}
+	for _, id := range slices.Sorted(mapKeys(removed)) {
+		if err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id}); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if r.ids == nil || !slices.Equal(r.ids, ids) {
+		list := make([]wire.WidgetEntry, len(ids))
+		for i, id := range ids {
+			list[i] = wire.WidgetEntry{ExtensionID: id}
+		}
+		if err := r.cfg.Out.Send(wire.WidgetList{Widgets: list}); err != nil {
+			return nil, nil, nil, err
+		}
+		r.ids = ids
+	}
+	return ids, todo, created, nil
+}
+
 // settle applies a prepared outcome and, for a widget that has not seen it, delivers shown.
 func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) error {
 	if err := r.finish(ctx, id, w, o); err != nil {
@@ -240,20 +280,26 @@ func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) 
 }
 
 // apply records o as the widget's state and sends what changed.
+// While a swap of the widget's view or server module has failed, the tree of the instance still serving carries the
+// failure's notice, so a render of that instance does not clear it.
 func (r *Registry) apply(id string, w *widget, o outcome) error {
-	w.inst = o.inst
+	w.inst, w.tree = o.inst, o.tree
+	if o.inst == nil {
+		w.viewNotice = ""
+	}
 	if o.stopped {
 		w.stopped, w.needShown, w.sent = true, true, false
 		return r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id})
 	}
 	w.stopped = false
-	if w.sent && w.root == o.root {
+	tree, root := r.withNotice(id, w, o.tree, o.root)
+	if w.sent && w.root == root {
 		return nil
 	}
-	if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: id, Tree: o.tree}); err != nil {
+	if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: id, Tree: tree}); err != nil {
 		return err
 	}
-	w.root, w.sent = o.root, true
+	w.root, w.sent = root, true
 	return nil
 }
 
@@ -351,7 +397,7 @@ func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) 
 		if o.inst != nil {
 			o.inst.Close(ctx)
 		}
-		w.inst = nil
+		w.inst, w.tree = nil, nil
 		return err
 	}
 	return r.apply(id, w, o)
@@ -414,10 +460,11 @@ func (r *Registry) recover(ctx context.Context, id string, inst *exthost.Instanc
 	inst.Close(ctx)
 	var cut *exthost.CutOff
 	if errors.As(err, &cut) && ctx.Err() == nil {
+		reason := r.sanitizer.clean(err.Error())
 		if r.cfg.Log != nil {
-			fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, r.sanitizer.clean(err.Error()))
+			fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, reason)
 		}
-		return outcome{stopped: true}
+		return outcome{stopped: true, reason: reason}
 	}
 	return r.fail(ctx, id, what, err)
 }
@@ -432,7 +479,7 @@ func (r *Registry) fail(ctx context.Context, id string, what string, err error) 
 		fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, reason)
 	}
 	tree, root := errorCard(id, reason)
-	return outcome{tree: tree, root: root}
+	return outcome{tree: tree, root: root, reason: reason}
 }
 
 func (r *Registry) logExtension(id string) func(exthost.Stream, []byte) {

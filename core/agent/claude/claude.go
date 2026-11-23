@@ -233,7 +233,8 @@ func (a *Adapter) configDirs() []string {
 	return dirs
 }
 
-// configDir is where the CLI keeps the user's own configuration: $CLAUDE_CONFIG_DIR, else ~/.claude.
+// configDir is the user's own Claude configuration directory: $CLAUDE_CONFIG_DIR, else ~/.claude.
+// A turn excludes instructions there. With StateDir set, the CLI keeps its own state in StateDir instead.
 func (a *Adapter) configDir() string {
 	if v, _ := a.lookupEnv("CLAUDE_CONFIG_DIR"); v != "" {
 		return v

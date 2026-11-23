@@ -7,12 +7,24 @@
 //	truncated    after the fixture, exit with status 3 and no result
 //	resume_missing  is played whatever the arguments, and also when --resume names a session no earlier run produced
 //
-// Every invocation appends a JSON line with its arguments, working directory, PATH, and prompt to FAKE_CLAUDE_LOG.
+// Every invocation appends a JSON line with its arguments, working directory, PATH, prompt, and the environment that
+// decides where the real CLI keeps its state and finds its login to FAKE_CLAUDE_LOG.
+//
+// The fake follows the real CLI's rules for those two places, which were read from the CLI and checked against it:
+//   - A session transcript is written to <config dir>/projects/<working directory with / and . as ->/<session id>.jsonl,
+//     where the config dir is $CLAUDE_CONFIG_DIR, else $HOME/.claude.
+//   - The login is the OS keychain item "Claude Code-credentials" plus "-" and the first 8 hex digits of the SHA-256 of a
+//     directory, except for the default directory. That directory is $CLAUDE_SECURESTORAGE_CONFIG_DIR when it is set, else
+//     $CLAUDE_CONFIG_DIR. An empty directory is the default one. FAKE_CLAUDE_KEYCHAIN lists the item names the fake keychain
+//     holds, one per line; a login that is not there plays the auth_error fixture.
+//
 // A session id is known once a fixture other than an error has produced it, kept in FAKE_CLAUDE_STATE.
 package main
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -60,11 +72,16 @@ func main() {
 	record(map[string]any{
 		"args": args, "cwd": cwd, "path": os.Getenv("PATH"), "prompt": string(prompt),
 		"settings": json.RawMessage(settings), "settings_mode": info.Mode().Perm(),
+		"config_dir": os.Getenv("CLAUDE_CONFIG_DIR"), "secure_storage_dir": os.Getenv("CLAUDE_SECURESTORAGE_CONFIG_DIR"),
+		"secure_storage_set": isSet("CLAUDE_SECURESTORAGE_CONFIG_DIR"),
 	})
 
 	name := strings.TrimSpace(strings.TrimPrefix(strings.SplitN(string(prompt), "\n", 2)[0], "fixture "))
 	if i := slices.Index(args, "--resume"); i >= 0 && name != "resume_missing" && !known(args[i+1]) {
 		name = "resume_missing"
+	}
+	if os.Getenv("FAKE_CLAUDE_KEYCHAIN") != "" && !signedIn() {
+		name = "auth_error"
 	}
 	lines := fixture(name)
 	for _, l := range lines {
@@ -73,6 +90,7 @@ func main() {
 	switch name {
 	case "success", "refusal":
 		learn(lines[0])
+		transcript(lines[0], cwd)
 	case "slow":
 		child := exec.Command("sleep", "1000")
 		if os.Getenv("FAKE_CLAUDE_DETACHED_TOOL") != "" {
@@ -93,6 +111,44 @@ func main() {
 	case "auth_error", "rate_limit", "provider_error", "resume_missing":
 		os.Exit(1)
 	}
+}
+
+func isSet(key string) bool {
+	_, ok := os.LookupEnv(key)
+	return ok
+}
+
+// signedIn reports whether the fake keychain holds the login the CLI would look for.
+func signedIn() bool {
+	dir, set := os.Getenv("CLAUDE_SECURESTORAGE_CONFIG_DIR"), isSet("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+	if !set {
+		dir = os.Getenv("CLAUDE_CONFIG_DIR")
+	}
+	item := "Claude Code-credentials"
+	if dir != "" {
+		sum := sha256.Sum256([]byte(dir))
+		item += "-" + hex.EncodeToString(sum[:])[:8]
+	}
+	data, err := os.ReadFile(os.Getenv("FAKE_CLAUDE_KEYCHAIN"))
+	must(err)
+	return slices.Contains(strings.Split(strings.TrimSpace(string(data)), "\n"), item)
+}
+
+// transcript writes the session's transcript where the real CLI keeps it.
+func transcript(initLine, cwd string) {
+	var init struct {
+		SessionID string `json:"session_id"`
+	}
+	must(json.Unmarshal([]byte(initLine), &init))
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		must(err)
+		dir = filepath.Join(home, ".claude")
+	}
+	project := strings.NewReplacer("/", "-", ".", "-").Replace(cwd)
+	must(os.MkdirAll(filepath.Join(dir, "projects", project), 0o700))
+	must(os.WriteFile(filepath.Join(dir, "projects", project, init.SessionID+".jsonl"), []byte("{\"type\":\"user\"}\n"), 0o600))
 }
 
 func fixture(name string) []string {

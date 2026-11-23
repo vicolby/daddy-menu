@@ -58,3 +58,14 @@ func TestDirRefusesAPackagedCoreWithoutAHome(t *testing.T) {
 		t.Fatalf("err %v does not name %s", err, exe)
 	}
 }
+
+func TestAgentStateIsOneDirectoryPerAgentInsideTheStateDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), ".daddy-menu")
+	claude, other := statedir.Agent(dir, "claude"), statedir.Agent(dir, "other")
+	if want := filepath.Join(dir, "agents", "claude"); claude != want {
+		t.Fatalf("claude state %s, want %s", claude, want)
+	}
+	if claude == other || claude == statedir.Workspace(dir) || claude == statedir.Snapshots(dir) {
+		t.Fatalf("agent state must not overlap another directory: %s, %s", claude, other)
+	}
+}

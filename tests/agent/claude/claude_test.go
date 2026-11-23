@@ -2,6 +2,8 @@ package claude_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -62,6 +64,10 @@ type invocation struct {
 	Prompt       string          `json:"prompt"`
 	Settings     json.RawMessage `json:"settings"`
 	SettingsMode uint32          `json:"settings_mode"`
+	ConfigDir    string          `json:"config_dir"`
+	// SecureStorageDir is the CLI's credential location override; SecureStorageSet tells empty from absent.
+	SecureStorageDir string `json:"secure_storage_dir"`
+	SecureStorageSet bool   `json:"secure_storage_set"`
 }
 
 func newRig(t *testing.T) *rig {
@@ -989,5 +995,170 @@ func TestCancelledLoginShellWaitAndProbeReturnPromptly(t *testing.T) {
 	}
 	if end, kind, _ := r.run(context.Background(), "success", ""); end.Reason != agent.StopCompleted || kind != "" {
 		t.Fatalf("turn after cancellation: %+v %s", end, kind)
+	}
+}
+
+// stateRig is a rig whose adapter keeps the CLI's state in its own directory, with a fake keychain and home directory.
+type stateRig struct {
+	*rig
+	home, state string
+}
+
+// newStateRig has no CLAUDE_CONFIG_DIR of its own, so the user's configuration directory is $HOME/.claude.
+// userEnv is more environment for the CLI process, as the user's own shell would hold. keychain is the fake keychain's items.
+func newStateRig(t *testing.T, keychain []string, userEnv ...string) *stateRig {
+	t.Helper()
+	r := newRig(t)
+	home := r.file("home")
+	state := r.file("daddy-menu/agents/claude")
+	if err := os.WriteFile(r.file("keychain"), []byte(strings.Join(keychain, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := append([]string{"HOME=" + home, "CLAUDE_CONFIG_DIR=", "FAKE_CLAUDE_KEYCHAIN=" + r.file("keychain")}, r.env()[1:]...)
+	r.adapter = claude.New(claude.Config{Command: fakeBinary, Shell: loginShell(t, "/usr/bin", ""), StateDir: state, Env: append(env, userEnv...)})
+	return &stateRig{rig: r, home: home, state: state}
+}
+
+// transcripts lists the session transcripts under a CLI configuration directory.
+func transcripts(t *testing.T, configDir string) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(configDir, "projects", "*", "*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func keychainItem(dir string) string {
+	if dir == "" {
+		return "Claude Code-credentials"
+	}
+	sum := sha256.Sum256([]byte(dir))
+	return "Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]
+}
+
+func TestSessionTranscriptsAreWrittenUnderTheStateDirNotTheUsersClaudeDir(t *testing.T) {
+	r := newStateRig(t, []string{keychainItem("")})
+	end, kind, _ := r.run(context.Background(), "success", "")
+
+	if end.Reason != agent.StopCompleted || kind != "" || end.SessionID != sessionID {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	if got := transcripts(t, r.state); len(got) != 1 || filepath.Base(got[0]) != sessionID+".jsonl" {
+		t.Fatalf("transcripts under the state dir: %q", got)
+	}
+	if got := transcripts(t, filepath.Join(r.home, ".claude")); len(got) != 0 {
+		t.Fatalf("transcripts left in the user's Claude dir: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(r.home, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf("the user's Claude dir was touched: %v", err)
+	}
+	if inv := r.invocations(); len(inv) != 1 || inv[0].ConfigDir != r.state {
+		t.Fatalf("the CLI must run with CLAUDE_CONFIG_DIR=%s: %+v", r.state, inv)
+	}
+}
+
+func TestAnExistingLoginKeepsWorkingWhenTheStateMoves(t *testing.T) {
+	custom := filepath.Join(t.TempDir(), "claude-work")
+	for _, tc := range []struct {
+		name    string
+		env     []string
+		item    string
+		storage string
+	}{
+		{"default configuration directory", nil, keychainItem(""), ""},
+		{"custom configuration directory", []string{"CLAUDE_CONFIG_DIR=" + custom}, keychainItem(custom), custom},
+		{"credential location set by the user", []string{"CLAUDE_SECURESTORAGE_CONFIG_DIR=/elsewhere"}, keychainItem("/elsewhere"), "/elsewhere"},
+		{"empty credential location set by the user", []string{"CLAUDE_CONFIG_DIR=" + custom, "CLAUDE_SECURESTORAGE_CONFIG_DIR="}, keychainItem(""), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The keychain holds only the item the user's own login lives in.
+			r := newStateRig(t, []string{tc.item, "Claude Code-credentials-00000000"}, tc.env...)
+			end, kind, _ := r.run(context.Background(), "success", "")
+
+			if end.Reason != agent.StopCompleted || kind != "" {
+				t.Fatalf("the login was lost: end %+v kind %q", end, kind)
+			}
+			inv := r.invocations()
+			if len(inv) != 1 || !inv[0].SecureStorageSet || inv[0].SecureStorageDir != tc.storage {
+				t.Fatalf("credential location %q (set %v), want %q: %+v", inv[0].SecureStorageDir, inv[0].SecureStorageSet, tc.storage, inv)
+			}
+			if got := transcripts(t, r.state); len(got) != 1 {
+				t.Fatalf("transcripts under the state dir: %q", got)
+			}
+		})
+	}
+}
+
+func TestStateMovingWithoutTheCredentialLocationLosesTheLogin(t *testing.T) {
+	// The control for the test above: the fake only signs in through the credential location the adapter passes.
+	r := newStateRig(t, []string{keychainItem("")})
+	r.adapter = claude.New(claude.Config{Command: fakeBinary, Shell: loginShell(t, "/usr/bin", ""), Env: append(r.env(), "CLAUDE_CONFIG_DIR="+r.state, "FAKE_CLAUDE_KEYCHAIN="+r.file("keychain"))})
+	end, kind, _ := r.run(context.Background(), "success", "")
+	if kind != claude.KindAuth {
+		t.Fatalf("end %+v kind %q, want the sign-in failure", end, kind)
+	}
+}
+
+func TestWithoutAStateDirTheCLIKeepsItsOwnDefaults(t *testing.T) {
+	r := newRig(t)
+	r.adapter = claude.New(claude.Config{Command: fakeBinary, Shell: loginShell(t, "/usr/bin", ""), Env: r.env()})
+	if end, kind, _ := r.run(context.Background(), "success", ""); end.Reason != agent.StopCompleted || kind != "" {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	inv := r.invocations()
+	if len(inv) != 1 || inv[0].ConfigDir != r.file("userconfig") || inv[0].SecureStorageSet {
+		t.Fatalf("an adapter with no state dir must leave the CLI's environment alone: %+v", inv)
+	}
+}
+
+func TestTheStateDirIsPrivateAndTheUsersConfigurationStaysExcluded(t *testing.T) {
+	r := newStateRig(t, []string{keychainItem("")})
+	if end, kind, _ := r.run(context.Background(), "success", ""); end.Reason != agent.StopCompleted || kind != "" {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	info, err := os.Stat(r.state)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("state dir %v, %v: want a directory with mode 700", info, err)
+	}
+	// The user's own Claude directory is no longer the CLI's configuration directory, but its instructions stay out of the turn.
+	assertInstructionExclusions(t, r.invocations()[0], filepath.Join(r.home, ".claude"), filepath.Join(r.state, "**"))
+}
+
+func TestNoCredentialIsCopiedOrShown(t *testing.T) {
+	const canary = "sk-ant-oat01-CANARY-do-not-leak-4471"
+	for _, fixture := range []string{"success", "auth_error", "truncated"} {
+		t.Run(fixture, func(t *testing.T) {
+			r := newStateRig(t, []string{keychainItem("")},
+				"ANTHROPIC_API_KEY="+canary, "ANTHROPIC_AUTH_TOKEN="+canary, "CLAUDE_CODE_OAUTH_TOKEN="+canary)
+			end, _, updates := r.run(context.Background(), fixture, "")
+
+			for _, text := range append([]string{end.Error, end.SessionID}, updateTexts(updates)...) {
+				if strings.Contains(text, canary) {
+					t.Fatalf("%q leaks a credential", text)
+				}
+			}
+			// Nothing the adapter wrote for the CLI holds a credential: no copied login file, no token in any file under the state dir.
+			err := filepath.WalkDir(r.state, func(path string, d os.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				if strings.HasPrefix(d.Name(), ".credentials") {
+					t.Errorf("a login was copied into %s", path)
+				}
+				if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), canary) {
+					t.Errorf("%s holds a credential", path)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, call := range r.invocations() {
+				if strings.Contains(string(call.Settings), canary) || strings.Contains(strings.Join(call.Args, " "), canary) {
+					t.Fatalf("a credential reached the settings or the arguments: %+v", call)
+				}
+			}
+		})
 	}
 }

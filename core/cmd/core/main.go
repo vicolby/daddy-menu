@@ -131,10 +131,15 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	defer stopLifetime()
 	fmt.Fprintf(stderr, "core: negotiated protocol %s\n", srv.Version())
 
+	// Without a state directory there is no workspace, so no turn reaches the agent and nothing is left to place.
+	var claudeState string
+	if dir != "" {
+		claudeState = statedir.Agent(dir, "claude")
+	}
 	runner := turn.New(turn.Config{
 		Workspace: workspace,
 		Sessions:  snapshot.Adapter{Store: store},
-		Agent:     claude.New(claude.Config{}),
+		Agent:     claude.New(claude.Config{StateDir: claudeState}),
 		Out:       srv,
 	})
 	// Input and visibility that arrive before the launch render is done wait in order and are replayed once the registry

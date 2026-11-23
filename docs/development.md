@@ -31,6 +31,11 @@ Go modules are fetched by `go` into the usual module cache, which an offline mac
 Running turns in the app requires an installed Claude Code CLI, separate from the build toolchain.
 Run `claude` in a terminal to sign in before submitting a request in the composer.
 The CLI must be on your login shell's `PATH`; a missing CLI or rejected credentials produces an actionable turn failure.
+The adapter keeps the CLI's sessions and configuration file in `agents/claude` under the state directory (`~/.daddy-menu`, or the checkout's gitignored `.daddy-menu` for a source build) and reuses the login that `claude` stored in the keychain, so there is no second sign-in.
+The CLI finds that login through `CLAUDE_SECURESTORAGE_CONFIG_DIR`, a variable the CLI does not document (it was read from CLI 2.1.323 and confirmed against it), so a CLI release can change it.
+If turns start reporting that Claude Code is not signed in after a CLI update, `claude auth status` in a terminal tells whether the login itself is intact, and the adapter's tests in `tests/agent/claude` show the contract it relies on.
+To check state placement and login against your own account, run a turn from the app, then look for `agents/claude/projects/*/*.jsonl` under the state directory; `~/.claude/projects` gains no new entry for the extension workspace.
+`DADDY_MENU_TEST_CLAUDE=$(command -v claude) make test` also runs the real-CLI tests, which use a local stand-in provider and no account.
 See [the agent process model](../ARCHITECTURE.md#process-model) for workspace configuration isolation and session handling.
 
 ## Tests that need a GPU session

@@ -30,6 +30,10 @@ type Config struct {
 	Command string
 	// Shell is the login shell asked for PATH. It defaults to $SHELL, then /bin/zsh.
 	Shell string
+	// StateDir is where the CLI keeps what it writes while it works: session transcripts and its own configuration file.
+	// The CLI reuses the user's existing login, which lives in the OS keychain, without a new sign-in and without a copy of it.
+	// When empty, the CLI keeps that state in the user's own configuration directory.
+	StateDir string
 	// Env is extra KEY=VALUE environment for the CLI process.
 	Env []string
 }
@@ -97,7 +101,7 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	if err != nil {
 		return failed(KindExit, "could not open the extension workspace.")
 	}
-	settings, err := turnSettings(a.configDir(), workspace)
+	settings, err := turnSettings(a.configDirs(), workspace)
 	if err != nil {
 		return failed(KindExit, "could not read the extension workspace's local Claude Code settings.")
 	}
@@ -122,6 +126,12 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	cmd.Dir = workspace
 	cmd.Env = append(os.Environ(), "PATH="+path)
 	cmd.Env = append(cmd.Env, a.cfg.Env...)
+	if a.cfg.StateDir != "" {
+		if err := os.MkdirAll(a.cfg.StateDir, 0o700); err != nil {
+			return failed(KindExit, "could not prepare the Claude Code state directory.")
+		}
+		cmd.Env = append(cmd.Env, a.stateEnv()...)
+	}
 	// Tools can start their own process groups, so cancellation also follows descendants.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return killProcessTree(cmd.Process.Pid) }
@@ -185,19 +195,56 @@ func (a *Adapter) searchPath(ctx context.Context) string {
 	return a.path
 }
 
-// configDir is where the CLI keeps the user's own configuration: $CLAUDE_CONFIG_DIR, else ~/.claude.
-func (a *Adapter) configDir() string {
+// lookupEnv is the CLI process's value for key before the adapter's own state variables: the adapter's Env, then the core's.
+func (a *Adapter) lookupEnv(key string) (string, bool) {
 	for _, kv := range slices.Backward(a.cfg.Env) {
-		if v, ok := strings.CutPrefix(kv, "CLAUDE_CONFIG_DIR="); ok && v != "" {
-			return v
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			return v, true
 		}
 	}
-	if v := os.Getenv("CLAUDE_CONFIG_DIR"); v != "" {
+	return os.LookupEnv(key)
+}
+
+// stateEnv moves the CLI's state to StateDir and leaves its login where it is.
+//
+// The CLI keeps its login in the OS keychain in an item named after its configuration directory, so moving the directory
+// alone would sign the user out. CLAUDE_SECURESTORAGE_CONFIG_DIR names the directory whose login to use, independently
+// of CLAUDE_CONFIG_DIR: empty names the default one, and any other value names the item the CLI would use for a
+// CLAUDE_CONFIG_DIR of that value. The user's own choice of either variable therefore keeps selecting the same login.
+// This variable is not in the CLI's documentation, so the real-CLI test and docs/development.md record how it was found.
+func (a *Adapter) stateEnv() []string {
+	env := []string{"CLAUDE_CONFIG_DIR=" + a.cfg.StateDir}
+	if _, ok := a.lookupEnv("CLAUDE_SECURESTORAGE_CONFIG_DIR"); !ok {
+		login, _ := a.lookupEnv("CLAUDE_CONFIG_DIR")
+		env = append(env, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+login)
+	}
+	return env
+}
+
+// configDirs are the directories whose instructions never reach a turn: the user's own configuration directory,
+// and the directory the CLI treats as its own when its state is moved.
+func (a *Adapter) configDirs() []string {
+	var dirs []string
+	for _, dir := range []string{a.configDir(), a.cfg.StateDir} {
+		if dir != "" {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// configDir is the user's own Claude configuration directory: $CLAUDE_CONFIG_DIR, else ~/.claude.
+// A turn excludes instructions there. With StateDir set, the CLI keeps its own state in StateDir instead.
+func (a *Adapter) configDir() string {
+	if v, _ := a.lookupEnv("CLAUDE_CONFIG_DIR"); v != "" {
 		return v
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	home, _ := a.lookupEnv("HOME")
+	if home == "" {
+		var err error
+		if home, err = os.UserHomeDir(); err != nil {
+			return ""
+		}
 	}
 	return filepath.Join(home, ".claude")
 }
@@ -225,7 +272,7 @@ func args(settingsPath, sessionID string) []string {
 	return a
 }
 
-func turnSettings(configDir, workspace string) (string, error) {
+func turnSettings(configDirs []string, workspace string) (string, error) {
 	settings := map[string]json.RawMessage{}
 	data, err := os.ReadFile(filepath.Join(workspace, ".claude", "settings.local.json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -275,8 +322,8 @@ func turnSettings(configDir, workspace string) (string, error) {
 			return "", err
 		}
 	}
-	if configDir != "" {
-		excludes = append(excludes, filepath.Join(escapeInstructionGlobPath(configDir), "**"))
+	for _, dir := range configDirs {
+		excludes = append(excludes, filepath.Join(escapeInstructionGlobPath(dir), "**"))
 	}
 	for dir := filepath.Dir(workspace); dir != workspace; dir = filepath.Dir(dir) {
 		literalDir := escapeInstructionGlobPath(dir)

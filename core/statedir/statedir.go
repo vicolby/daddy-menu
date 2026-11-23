@@ -37,6 +37,10 @@ func Workspace(dir string) string { return filepath.Join(dir, "extensions") }
 // It sits beside the workspace, never inside it.
 func Snapshots(dir string) string { return filepath.Join(dir, "snapshots") }
 
+// Agent returns where the agent adapter called name keeps its CLI's own state inside the runtime state directory dir,
+// such as session transcripts. It sits beside the workspace, never inside it.
+func Agent(dir, name string) string { return filepath.Join(dir, "agents", name) }
+
 func isCheckout(dir string) bool {
 	for _, marker := range []string{"core/go.mod", "sdk/go.mod"} {
 		if _, err := os.Stat(filepath.Join(dir, marker)); err != nil {

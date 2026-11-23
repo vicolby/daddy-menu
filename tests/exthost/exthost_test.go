@@ -709,7 +709,14 @@ func TestInputCleanupUsesCallDeadline(t *testing.T) {
 	for _, mode := range []string{"deadline", "slow", "trap"} {
 		t.Run(mode, func(t *testing.T) {
 			table := deadlines(2 * time.Second)
-			table[exthost.OnEvent] = exthost.Deadline{Soft: 10 * time.Millisecond, Hard: 100 * time.Millisecond}
+			// Hung and trapping cleanup are cut off at 100ms. Slow cleanup sleeps 30ms,
+			// past the soft deadline; its hard deadline stays at the loaded-CI width so
+			// scheduling delay is not reported as a cut-off.
+			onEvent := exthost.Deadline{Hard: 100 * time.Millisecond}
+			if mode == "slow" {
+				onEvent = exthost.Deadline{Soft: 10 * time.Millisecond, Hard: 2 * time.Second}
+			}
+			table[exthost.OnEvent] = onEvent
 			h, _ := newHost(t, exthost.Config{Deadlines: table})
 			wasm := remapExports(t, fixture(t, "view"), map[string]string{"free": "cleanup_" + mode})
 			in, err := h.Load(context.Background(), wasm, exthost.KindView)

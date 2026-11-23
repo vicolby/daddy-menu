@@ -20,7 +20,7 @@ type changed struct{ view, server bool }
 
 // Swap applies a batch of changed modules to the running extensions.
 //
-// A new extension directory becomes a new widget, built, rendered, and sent shown as at launch, and a removed one is
+// A new extension directory becomes a new widget, with both present modules built before shown, and a removed one is
 // closed and reported with wire.WidgetRemoved. For an extension that is running, each changed module is rebuilt and
 // instantiated beside the instance that serves, and only a module that builds, instantiates, and (for a view) renders
 // replaces it: the new instance starts with fresh state, the old one is closed, and the widget's tree is sent and the

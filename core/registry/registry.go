@@ -1,6 +1,6 @@
 // Package registry owns the set of running extensions.
 // It hides discovery, the builder, the host, error card generation, and root-hash deduplication
-// behind Start, Sync, Deliver, Shown, Close, and generic wire messages. Startup integration and shell support
+// behind Start, Sync, Swap, Deliver, Shown, Close, and generic wire messages. Startup integration and shell support
 // are described in ARCHITECTURE.md under Data flow and Rendering.
 package registry
 
@@ -23,7 +23,7 @@ import (
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
-// maxParallelBuilds bounds the TinyGo builds one sync runs at once.
+// maxParallelBuilds bounds the TinyGo builds one sync or swap runs at once.
 const maxParallelBuilds = 4
 
 // Sender carries the registry's output to the shell.

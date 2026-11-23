@@ -115,6 +115,7 @@ func Watch(ctx context.Context, workspace string, cfg Config) (*Watcher, error) 
 }
 
 // Changes delivers one sorted batch of changed modules at a time. It is closed when the watcher stops.
+// An empty batch requests workspace reconciliation after lost events or a root change.
 func (w *Watcher) Changes() <-chan []Module { return w.out }
 
 // Close stops the watcher and returns once it has. It is safe to call more than once.

@@ -44,6 +44,17 @@ column :: proc(a: string) -> string {
 	return string(hex.encode(data, context.temp_allocator))
 }
 
+// column_pair is two text leaves. Changing one leaf's text leaves the other outside that frame's damage.
+column_pair :: proc(a, b: string) -> string {
+	data := treegen.encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Text, parent = 0, text = a},
+		{key = 3, kind = .Text, parent = 0, text = b},
+	})
+	defer delete(data)
+	return string(hex.encode(data, context.temp_allocator))
+}
+
 @(test)
 the_driver_still_opens_and_closes_the_popover :: proc(t: ^testing.T) {
 	r: Rig
@@ -77,6 +88,29 @@ a_tree_put_while_closed_is_stored_and_nothing_is_drawn :: proc(t: ^testing.T) {
 	list := say(&r, "draw-list")
 	testing.expect(t, len(list.body) > 0)
 	testing.expect(t, strings.contains(strings.join(list.body, "\n", context.temp_allocator), `"hi"`))
+}
+
+@(test)
+redraw_paints_a_node_an_incremental_frame_left_in_place :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	testing.expect_value(t, say(&r, "redraw").err, "the popover is not visible")
+
+	say(&r, "open-popover")
+	first := say(&r, strings.concatenate({"put-tree w ", column_pair("kept", "old")}, context.temp_allocator))
+	testing.expect_value(t, first.head, "ok stored")
+	second := say(&r, strings.concatenate({"put-tree w ", column_pair("kept", "new")}, context.temp_allocator))
+	testing.expect_value(t, second.head, "ok stored")
+	partial := strings.join(say(&r, "draw-list").body, "\n", context.temp_allocator)
+	testing.expect(t, strings.contains(partial, `"new"`), partial)
+	testing.expect(t, !strings.contains(partial, `"kept"`), partial)
+
+	testing.expect_value(t, say(&r, "redraw").head, "ok")
+	full := strings.join(say(&r, "draw-list").body, "\n", context.temp_allocator)
+	testing.expect(t, strings.contains(full, `"kept"`), full)
+	testing.expect(t, strings.contains(full, `"new"`), full)
 }
 
 @(test)

@@ -243,6 +243,11 @@ func TestANewPressOnlyWidgetsBrokenServerShowsItsErrorOnCreation(t *testing.T) {
 	installServerProbe(t, r.home, "added", probeView("clicks++", `ctx.Invoke("echo", []byte("press"))`, "", ""), brokenWatched)
 	waitWidget(t, r.d, "added", "Server: ", "undefinedName")
 	waitWidget(t, r.d, "added", "probe ", "probe clicks=1 msgs=")
+	// Shown rewrites the body after the notice is on the card, so that frame's damage is the body line.
+	// Redraw paints the whole card, including the status that frame left in place.
+	if reply := r.d.do("redraw"); reply != "ok" {
+		t.Fatalf("redraw answered %q", reply)
+	}
 	probeDrawing(t, r.d, "Status_Unavailable")
 	if notice := textWithPrefix(t, r.d, "added", "Server: "); strings.Contains(notice, r.home) {
 		t.Fatalf("server error leaked a path: %q", notice)

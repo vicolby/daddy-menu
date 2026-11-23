@@ -6,6 +6,7 @@ package watcher
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,6 +84,7 @@ type Watcher struct {
 	stopped chan struct{}
 	once    sync.Once
 	cfg     Config
+	seen    map[string]os.FileInfo
 }
 
 // Watch starts watching workspace. Writes to a module's files, and the creation or removal of an extension directory,
@@ -110,6 +112,26 @@ func Watch(ctx context.Context, workspace string, cfg Config) (*Watcher, error) 
 		return nil, err
 	}
 	w := &Watcher{root: root, src: src, out: make(chan []Module), done: make(chan struct{}), stopped: make(chan struct{}), cfg: cfg}
+	// FSEvents can report writes buffered before the stream started. Record the starting filesystem state so those
+	// notifications cannot reset widgets loaded from that same state. Start the stream first to cover later writes.
+	w.seen = make(map[string]os.FileInfo)
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			// Entries can disappear during the scan; leave those without a baseline.
+			return nil
+		}
+		if path != root && (strings.HasPrefix(entry.Name(), ".") || path == filepath.Join(root, seed.SDKDir)) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := entry.Info()
+		if err == nil {
+			w.seen[path] = info
+		}
+		return nil
+	})
 	go w.run(ctx)
 	return w, nil
 }
@@ -145,8 +167,12 @@ func (w *Watcher) run(ctx context.Context) {
 			return
 		case events := <-w.src.events():
 			for _, e := range events {
+				modules := w.modules(e)
+				if !e.rescan && (len(modules) == 0 || !w.changed(e.path)) {
+					continue
+				}
 				rescan = rescan || e.rescan
-				for _, m := range w.modules(e) {
+				for _, m := range modules {
 					pending[m] = struct{}{}
 				}
 			}
@@ -169,6 +195,30 @@ func (w *Watcher) run(ctx context.Context) {
 			batch, out = nil, nil
 		}
 	}
+}
+
+// changed treats notifications as hints: an unchanged path, including one already absent when Watch started, has
+// nothing new to build. Lost-event and root-change notifications bypass this comparison and still reconcile.
+func (w *Watcher) changed(path string) bool {
+	old := w.seen[path]
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		delete(w.seen, path)
+		if old != nil && old.IsDir() {
+			for child := range w.seen {
+				if strings.HasPrefix(child, path+string(filepath.Separator)) {
+					delete(w.seen, child)
+				}
+			}
+		}
+		return old != nil
+	}
+	if err != nil {
+		return true
+	}
+	w.seen[path] = info
+	return old == nil || !os.SameFile(old, info) || old.Size() != info.Size() ||
+		old.Mode() != info.Mode() || !old.ModTime().Equal(info.ModTime())
 }
 
 func merge(batch []Module, pending map[Module]struct{}) map[Module]struct{} {

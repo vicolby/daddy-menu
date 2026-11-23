@@ -96,6 +96,31 @@ func (r *rig) quiet() {
 func view(ext string) watcher.Module   { return watcher.Module{Extension: ext, Kind: watcher.View} }
 func server(ext string) watcher.Module { return watcher.Module{Extension: ext, Kind: watcher.Server} }
 
+// Launch loads the existing workspace itself. Replaying its earlier writes would reset live widget state in Swap.
+func TestWritesBeforeWatchDoNotReportChanges(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "weather/view/main.go"), "package main")
+	write(t, filepath.Join(root, "weather/server/main.go"), "package main")
+	write(t, filepath.Join(root, "weather/go.mod"), "module weather")
+	removed := filepath.Join(root, "removed")
+	write(t, filepath.Join(removed, "view/main.go"), "package main")
+	if err := os.RemoveAll(removed); err != nil {
+		t.Fatal(err)
+	}
+	w, err := watcher.Watch(context.Background(), root, watcher.Config{Debounce: debounce})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	r := &rig{t: t, root: root, w: w}
+	r.quiet()
+	write(t, filepath.Join(root, "weather/view/main.go"), "package main\n// edited")
+	if got := r.batch(); !slices.Equal(got, []watcher.Module{view("weather")}) {
+		t.Fatalf("edit after watching reached %v", got)
+	}
+	r.quiet()
+}
+
 func TestAViewWriteReportsOnlyTheViewModule(t *testing.T) {
 	r := newRig(t)
 	write(t, filepath.Join(r.root, "weather/view/main.go"), "package main")

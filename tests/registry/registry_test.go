@@ -160,6 +160,9 @@ func (r *rig) start() *registry.Registry {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(reg.Close)
+	if err := reg.Settle(context.Background()); err != nil {
+		r.t.Fatal(err)
+	}
 	return reg
 }
 

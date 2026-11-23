@@ -178,6 +178,9 @@ func TestNewWidgetGetsShownAfterItsFirstRender(t *testing.T) {
 	if err := reg.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if err := reg.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	got := r.drain()
 	if s := states(t, got, "later"); !slices.Equal(s, []string{"count=0 shown=0 last=", "count=0 shown=1 last="}) {
 		t.Fatalf("new widget trees %q", s)
@@ -237,6 +240,9 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 	if err := reg.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := reg.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
 	got := r.drain()
 	if s := states(t, got, "counter"); len(s) != 0 {
 		t.Fatalf("a sync restarted the cut-off view: %q", s)
@@ -294,6 +300,9 @@ func TestLaunchSettlementsProgressIndependently(t *testing.T) {
 		t.Fatalf("one widget's settlement blocked another: %v", err)
 	}
 	defer reg.Close()
+	if err := reg.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
 	got := r.drain()
 	for _, id := range []string{"alpha", "beta"} {
 		if states := states(t, got, id); len(states) != 2 {

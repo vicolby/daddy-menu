@@ -225,3 +225,54 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 		t.Fatalf("running widget trees %q", s)
 	}
 }
+
+// A canceled context does not end Settle before the in-flight shown tails finish, and the next Sync still publishes
+// a new widget.
+func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
+	r := newRig(t)
+	r.extension("hung", hungShownSource)
+	g := newGate(r, "hung")
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-g.release:
+		default:
+			g.open()
+		}
+		reg.Close()
+	})
+	waitFor(t, "the hung widget's cut-off", g.reached)
+	settleCtx, settleCancel := context.WithCancel(context.Background())
+	settleCancel()
+	settled := make(chan error, 1)
+	go func() { settled <- reg.Settle(settleCtx) }()
+	select {
+	case err := <-settled:
+		t.Fatalf("Settle returned while a shown tail was still running: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	g.open()
+	select {
+	case err := <-settled:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Settle did not return after the shown tail finished")
+	}
+	r.widget("later", "later")
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s := states(t, r.drain(), "later"); len(s) == 0 || s[0] != "later" {
+		t.Fatalf("sync after settle sent %q", s)
+	}
+}

@@ -83,6 +83,10 @@ type widget struct {
 	// root is the root hash of the tree last sent, valid once sent is set.
 	root uint64
 	sent bool
+	// first is closed once the widget's first tree or stopped message has been sent.
+	// A later sync waits on it, not on mu, so a handler that still holds mu does not hold that sync,
+	// and a sync cannot succeed while the widget still owes that first send.
+	first chan struct{}
 	// stopped is set while the widget's instance is cut off, until its next shown event gives it a fresh one.
 	stopped bool
 	retired bool
@@ -163,11 +167,10 @@ func (r *Registry) Sync(ctx context.Context) error {
 		if !slots.acquire(ctx) {
 			return nil
 		}
-		// A widget that is busy is already running its own current state: a build, an event, or the shown that
-		// follows its first tree. Waiting for it would let one slow widget hold the sync for all the others.
-		if !w.mu.TryLock() {
+		held, err := w.lockForSync(ctx)
+		if err != nil || !held {
 			slots.release()
-			return nil
+			return err
 		}
 		if w.stopped || w.retired {
 			w.mu.Unlock()
@@ -180,26 +183,61 @@ func (r *Registry) Sync(ctx context.Context) error {
 	})
 }
 
+// lockForSync locks w for one widget of a sync.
+// A busy widget whose first tree is already out is skipped: its handler may be hung, and waiting on mu would hold
+// the sync. A widget that still owes its first tree is not skipped. This call either sends that tree itself or
+// returns only after the call that holds the widget has sent it, without waiting out that call's handler.
+func (w *widget) lockForSync(ctx context.Context) (held bool, err error) {
+	if w.mu.TryLock() {
+		return true, nil
+	}
+	select {
+	case <-w.first:
+		return false, nil
+	default:
+	}
+	// hold is unbuffered, so the goroutine keeps mu only when this select receives it.
+	hold := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		w.mu.Lock()
+		select {
+		case hold <- struct{}{}:
+		case <-release:
+			w.mu.Unlock()
+		}
+	}()
+	select {
+	case <-hold:
+		return true, nil
+	case <-w.first:
+		close(release)
+		return false, nil
+	case <-ctx.Done():
+		close(release)
+		return false, ctx.Err()
+	}
+}
+
+// noteFirst records that the widget's first tree or stopped message has been sent. w.mu must be held.
+func (w *widget) noteFirst() {
+	select {
+	case <-w.first:
+	default:
+		close(w.first)
+	}
+}
+
 // begin is beginSwap without the created set.
 func (r *Registry) begin(ctx context.Context) ([]string, []*widget, error) {
 	ids, todo, _, err := r.beginSwap(ctx)
 	return ids, todo, err
 }
 
-// Settle waits until the shown events that Start and Sync handed to the widgets' own queues have been delivered, or
-// until ctx ends.
+// Settle waits until the shown events that Start and Sync handed to the widgets' own queues have been delivered.
 func (r *Registry) Settle(ctx context.Context) error {
-	done := make(chan struct{})
-	go func() {
-		r.tails.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	r.tails.Wait()
+	return nil
 }
 
 // slots bounds how many builds run at once.
@@ -265,7 +303,7 @@ func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget,
 	for i, id := range ids {
 		w := r.widgets[id]
 		if w == nil {
-			w = &widget{needShown: true}
+			w = &widget{needShown: true, first: make(chan struct{})}
 			r.widgets[id] = w
 			created[id] = true
 		}
@@ -335,17 +373,23 @@ func (r *Registry) apply(id string, w *widget, o outcome) error {
 	}
 	if o.stopped {
 		w.stopped, w.needShown, w.sent = true, true, false
-		return r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id})
+		if err := r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id}); err != nil {
+			return err
+		}
+		w.noteFirst()
+		return nil
 	}
 	w.stopped = false
 	tree, root := r.withNotice(id, w, o.tree, o.root)
 	if w.sent && w.root == root {
+		w.noteFirst()
 		return nil
 	}
 	if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: id, Tree: tree}); err != nil {
 		return err
 	}
 	w.root, w.sent = root, true
+	w.noteFirst()
 	return nil
 }
 

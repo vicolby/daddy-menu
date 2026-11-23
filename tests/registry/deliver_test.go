@@ -382,6 +382,101 @@ exec %q "$@"
 	}
 }
 
+// An overlapping Sync must not succeed while a new widget's first tree is still unsent. If the sync that is
+// building it is canceled, the overlapping sync sends that tree itself.
+func TestOverlappingSyncDoesNotReportSuccessBeforeANewWidgetsFirstTree(t *testing.T) {
+	r := newRig(t)
+	r.counter("running")
+	reg := r.start()
+	r.drain()
+	r.widget("fresh", "fresh")
+	tinygo, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(r.scratch, "bin")
+	started, release := filepath.Join(r.scratch, "started"), filepath.Join(r.scratch, "release")
+	write(t, filepath.Join(bin, "tinygo"), fmt.Sprintf(`#!/bin/sh
+if [ "$1" = build ]; then
+ case "$PWD" in
+  */fresh/view)
+   : > "$DM_BUILD_STARTED"
+   while [ ! -f "$DM_BUILD_RELEASE" ]; do sleep 0.01; done
+   ;;
+ esac
+fi
+exec %q "$@"
+`, tinygo))
+	if err := os.Chmod(filepath.Join(bin, "tinygo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DM_BUILD_STARTED", started)
+	t.Setenv("DM_BUILD_RELEASE", release)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	sync1Ctx, sync1Cancel := context.WithCancel(ctx)
+	sync1 := make(chan error, 1)
+	sync1Done := make(chan struct{})
+	go func() { defer close(sync1Done); sync1 <- reg.Sync(sync1Ctx) }()
+	sync2 := make(chan error, 1)
+	sync2Done := make(chan struct{})
+	var sync2Started bool
+	defer func() {
+		sync1Cancel()
+		cancel()
+		_ = os.WriteFile(release, nil, 0o644)
+		<-sync1Done
+		if sync2Started {
+			<-sync2Done
+		}
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("new widget build never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sync2Started = true
+	go func() { defer close(sync2Done); sync2 <- reg.Sync(ctx) }()
+	select {
+	case err := <-sync2:
+		t.Fatalf("overlapping Sync returned %v before the new widget's first tree was sent", err)
+	case <-time.After(3 * time.Second):
+	}
+	sync1Cancel()
+	select {
+	case err := <-sync1:
+		if err == nil {
+			t.Fatal("the sync canceled during the build returned success")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the canceled sync did not return")
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-sync2:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the overlapping sync did not send the new widget's first tree")
+	}
+	if err := reg.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s := states(t, r.drain(), "fresh"); len(s) == 0 || s[0] != "fresh" {
+		t.Fatalf("new widget trees %q, want its first tree", s)
+	}
+}
+
 func TestSaturatedSyncBuildsDoNotBlockHealthyWidgetEvents(t *testing.T) {
 	r := newRig(t)
 	r.counter("counter")

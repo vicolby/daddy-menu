@@ -304,3 +304,43 @@ func TestMovingTheWorkspaceStillReportsAnEmptyRescan(t *testing.T) {
 		t.Fatalf("empty rescan reported modules: %v", got)
 	}
 }
+
+func TestVendorModeReplacementWritesReachOnlyActiveConsumers(t *testing.T) {
+	for _, tc := range []struct {
+		name, goLine, metadata string
+		nested                 bool
+		consumers              []watcher.Module
+	}{
+		{name: "automatic vendor", goLine: "go 1.26\n", metadata: "# example.com/common v0.0.0 => ../common\n"},
+		{name: "missing metadata", goLine: "go 1.26\n"},
+		{name: "old Go", goLine: "go 1.13\n", consumers: []watcher.Module{view("weather"), server("weather")}},
+		{name: "no Go directive", consumers: []watcher.Module{view("weather"), server("weather")}},
+		{name: "workspace metadata", goLine: "go 1.26\n", metadata: "## explicit; workspace\n", consumers: []watcher.Module{view("weather"), server("weather")}},
+		{name: "independent server manifest", goLine: "go 1.26\n", nested: true, consumers: []watcher.Module{server("weather")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			write(t, filepath.Join(r.root, "common/go.mod"), "module example.com/common\ngo 1.26\n")
+			write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 1\n")
+			write(t, filepath.Join(r.root, "weather/go.mod"), "module weather\n"+tc.goLine+"replace example.com/common => ../common\n")
+			mkdir(t, filepath.Join(r.root, "weather/vendor"))
+			if tc.metadata != "" {
+				write(t, filepath.Join(r.root, "weather/vendor/modules.txt"), tc.metadata)
+			}
+			if tc.nested {
+				write(t, filepath.Join(r.root, "weather/server/go.mod"), "module backend\ngo 1.26\nreplace example.com/common => ../../common\n")
+			}
+			r.batch()
+			r.quiet()
+			write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 2\n")
+			want := append([]watcher.Module{view("common"), server("common")}, tc.consumers...)
+			if got := r.batch(); !slices.Equal(got, want) {
+				t.Fatalf("external replacement edit reached %v, want only active consumers %v", got, want)
+			}
+			write(t, filepath.Join(r.root, "weather/vendor/example.com/common/value.go"), "package common\nconst Value = 3\n")
+			if got := r.batch(); !slices.Contains(got, view("weather")) || !tc.nested && !slices.Contains(got, server("weather")) {
+				t.Fatalf("vendored source edit missed its enclosing module: %v", got)
+			}
+		})
+	}
+}

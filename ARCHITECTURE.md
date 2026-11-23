@@ -236,7 +236,7 @@ The core runs each call, including instantiation, with a context deadline and wa
   An extension's view and server modules are separate instances, so a slow server action never delays its own widget's `render`, and different extensions run in parallel.
 - **Cut off means closed.**
   When a call hits a hard limit or traps (a panic, the memory cap, or an illegal `invoke`), the core closes the instance and fails every call queued behind it rather than replaying them against a fresh instance whose state they were not issued against.
-  Each queued `invoke` is answered through `on_message` with a "stopped responding" error, and queued view calls are dropped. A server cut-off leaves its view running to handle those errors.
+  Each queued `invoke` is answered through `on_message` with a "stopped responding" error, and queued view calls are dropped. Requests issued after a successful server swap belong to the replacement, including its `shown` fetch, and survive the old instance's cut-off. A server cut-off leaves its view running to handle those errors.
   A server result whose issuing view instance was closed is discarded.
   A cut-off view ignores input and stays stopped through ordinary registry syncs. Its next `shown` loads a fresh instance, calls `on_event`, then renders; that tree is sent as described under [Rendering](#rendering). A view without `on_event` renders directly on recovery.
   The failed server instance is forgotten atomically with taking its pending invokes, so later invokes can use a fresh instance. A cut-off server module is re-instantiated by its next `invoke` (or, once implemented, `background` tick); if that instantiation fails, the `invoke` is answered through `on_message` with the error, as in build and load step 5.

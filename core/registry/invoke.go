@@ -21,10 +21,18 @@ type server struct {
 	queue   []invocation
 	running bool
 	calling *exthost.Instance
+	epoch   uint64
+	builds  map[uint64]*serverBuild
 	// gen counts the swaps of the server's source, so an instance built before one is not kept.
 	gen uint64
 	// closed is set once the extension is removed or the registry closed, after which nothing is instantiated.
 	closed bool
+}
+
+type serverBuild struct {
+	done chan struct{}
+	wasm []byte
+	err  error
 }
 
 // invocation is one view's request for a server action, with the view instance that issued it.
@@ -37,6 +45,7 @@ type invocation struct {
 	id     uint32
 	action string
 	input  []byte
+	epoch  uint64
 }
 
 func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instance, invokes []exthost.Invoke) {
@@ -76,6 +85,9 @@ func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instanc
 			continue
 		}
 		w.srv.mu.Lock()
+		for i := range calls {
+			calls[i].epoch = w.srv.epoch
+		}
 		w.srv.queue = append(w.srv.queue, calls...)
 		start := !w.srv.running
 		w.srv.running = true
@@ -137,7 +149,7 @@ func (s *server) endCall(ctx context.Context) {
 // runCall runs one queued invoke on the server's instance, building the instance first when there is none.
 func (r *Registry) runCall(id string, s *server, call invocation) {
 	var inst *exthost.Instance
-	var gen uint64
+	var gen, epoch uint64
 	for {
 		s.mu.Lock()
 		if s.closed {
@@ -145,16 +157,16 @@ func (r *Registry) runCall(id string, s *server, call invocation) {
 			r.refuse(call, fmt.Sprintf("extension %q was removed", id))
 			return
 		}
-		inst, gen = s.inst, s.gen
+		inst, gen, epoch = s.inst, s.gen, s.epoch
 		if inst != nil {
 			s.calling = inst
 			s.mu.Unlock()
 			break
 		}
 		s.mu.Unlock()
-		built, err := r.loadServer(r.life, id)
+		built, err := r.loadServer(r.life, id, s, gen)
 		if err != nil {
-			r.failMany(s, call, err.Error(), gen, nil)
+			r.failMany(s, call, err.Error(), epoch, nil)
 			return
 		}
 		s.mu.Lock()
@@ -198,7 +210,7 @@ func (r *Registry) runCall(id string, s *server, call invocation) {
 	case errors.As(err, &cut) && r.life.Err() == nil:
 		inst.Close(r.life)
 		r.logf("registry: %s: server: %s", id, r.sanitizer.clean(err.Error()))
-		r.failMany(s, call, fmt.Sprintf("The server for %q stopped responding", id), gen, inst)
+		r.failMany(s, call, fmt.Sprintf("The server for %q stopped responding", id), epoch, inst)
 	case errors.As(err, &missing):
 		r.refuse(call, "the server module has no actions")
 	case r.life.Err() != nil:
@@ -219,6 +231,7 @@ func (s *server) install(next *exthost.Instance) {
 	old := s.inst
 	s.inst = next
 	s.gen++
+	s.epoch++
 	if old == s.calling {
 		old = nil
 	}
@@ -228,25 +241,49 @@ func (s *server) install(next *exthost.Instance) {
 	}
 }
 
-func (s *server) invalidate() bool {
+func (s *server) invalidate() (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gen++
-	return s.inst != nil
+	return s.gen, s.inst != nil
 }
 
 // loadServer builds and instantiates the extension's server module. A failure is the sanitized text that answers the
 // invokes waiting for it.
-func (r *Registry) loadServer(ctx context.Context, id string) (*exthost.Instance, error) {
+func (r *Registry) loadServer(ctx context.Context, id string, s *server, gen uint64) (*exthost.Instance, error) {
 	dir := filepath.Join(r.cfg.Workspace, id, "server")
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("extension %q has no server module", id)
 	}
-	mod, err := r.builder.Build(ctx, dir)
-	if err != nil {
-		return nil, r.reason("Build failed", id, err)
+	s.mu.Lock()
+	build := s.builds[gen]
+	owner := build == nil
+	if owner {
+		build = &serverBuild{done: make(chan struct{})}
+		if s.builds == nil {
+			s.builds = make(map[uint64]*serverBuild)
+		}
+		s.builds[gen] = build
 	}
-	inst, err := r.host.Load(ctx, mod.Wasm, exthost.KindServer, exthost.WithLog(r.logExtension(id)))
+	s.mu.Unlock()
+	if owner {
+		mod, err := r.builder.Build(ctx, dir)
+		build.wasm, build.err = mod.Wasm, err
+		s.mu.Lock()
+		delete(s.builds, gen)
+		close(build.done)
+		s.mu.Unlock()
+	} else {
+		select {
+		case <-build.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if build.err != nil {
+		return nil, r.reason("Build failed", id, build.err)
+	}
+	inst, err := r.host.Load(ctx, build.wasm, exthost.KindServer, exthost.WithLog(r.logExtension(id)))
 	if err != nil {
 		return nil, r.reason("Could not start", id, err)
 	}
@@ -266,15 +303,20 @@ func (r *Registry) logf(format string, args ...any) {
 	}
 }
 
-func (r *Registry) failMany(s *server, call invocation, text string, gen uint64, dead *exthost.Instance) {
+func (r *Registry) failMany(s *server, call invocation, text string, epoch uint64, dead *exthost.Instance) {
 	s.mu.Lock()
 	if dead != nil && s.inst == dead {
 		s.inst = nil
 	}
-	var rest []invocation
-	if s.gen == gen {
-		rest, s.queue = s.queue, nil
+	var rest, keep []invocation
+	for _, c := range s.queue {
+		if c.epoch <= epoch {
+			rest = append(rest, c)
+		} else {
+			keep = append(keep, c)
+		}
 	}
+	s.queue = keep
 	s.mu.Unlock()
 	for _, c := range append([]invocation{call}, rest...) {
 		r.refuse(c, text)

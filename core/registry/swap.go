@@ -88,9 +88,10 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 	}
 	var srv *exthost.Instance
 	var srvReason string
+	var srvGen uint64
 	rebuildServer := false
 	if c.server {
-		rebuildServer = w.srv.invalidate()
+		srvGen, rebuildServer = w.srv.invalidate()
 		_, err := os.Stat(filepath.Join(r.cfg.Workspace, id, "server"))
 		rebuildServer = rebuildServer || !os.IsNotExist(err)
 	}
@@ -102,7 +103,7 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 			return nil
 		}
 		var err error
-		if srv, err = r.loadServer(ctx, id); err != nil {
+		if srv, err = r.loadServer(ctx, id, &w.srv, srvGen); err != nil {
 			srvReason = "Server: " + err.Error()
 		}
 		slots.release()

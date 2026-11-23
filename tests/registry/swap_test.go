@@ -341,7 +341,7 @@ func TestABrokenEditToANeverRunServerShowsTheSanitizedErrorOnSave(t *testing.T) 
 	}
 }
 
-func blockFirstServerBuild(t *testing.T) (func(), func()) {
+func blockFirstServerBuild(t *testing.T) (func(), func(), string) {
 	t.Helper()
 	real, err := exec.LookPath("tinygo")
 	if err != nil {
@@ -355,6 +355,7 @@ func blockFirstServerBuild(t *testing.T) (func(), func()) {
 if [ "$1" = build ]; then
   case "$PWD" in
     */feed/server)
+      printf 'build\n' >> "$DM_TEST_BUILD_GATE/builds"
       if mkdir "$DM_TEST_BUILD_GATE/claimed" 2>/dev/null; then
         touch "$DM_TEST_BUILD_GATE/started"
         while [ ! -f "$DM_TEST_BUILD_GATE/release" ]; do sleep 0.01; done
@@ -384,14 +385,14 @@ exec "$DM_TEST_TINYGO" "$@"
 			}
 		}
 	}
-	return wait, release
+	return wait, release, filepath.Join(gate, "builds")
 }
 
 func TestAnObsoleteLazyBuildCannotReplaceOrFailTheSwappedServer(t *testing.T) {
 	for _, source := range []string{fetcherServer, brokenSource} {
 		t.Run(fmt.Sprintf("broken=%t", source == brokenSource), func(t *testing.T) {
 			r := newRig(t)
-			wait, release := blockFirstServerBuild(t)
+			wait, release, _ := blockFirstServerBuild(t)
 			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
 			r.server("feed", source)
 			reg := r.start()
@@ -421,7 +422,7 @@ func TestAnObsoleteLazyBuildCannotReplaceOrFailTheSwappedServer(t *testing.T) {
 
 func TestCancelingAServerSwapStopsCompilationAndKeepsTheOldView(t *testing.T) {
 	r := newRig(t)
-	wait, release := blockFirstServerBuild(t)
+	wait, release, _ := blockFirstServerBuild(t)
 	defer release()
 	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
 	r.server("feed", fetcherServer)
@@ -464,6 +465,7 @@ func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
 	defer srv.Close()
 	defer releaseOld()
 	r.fetcher("feed")
+	r.extension("feed", strings.NewReplacer(`ctx.Invoke("echo", []byte("queued1"))`, `ctx.Invoke("count", nil)`, `ctx.Invoke("echo", []byte("queued2"))`, `ctx.Invoke("count", nil)`).Replace(fetcherSource))
 	r.server("feed", fetcherServerV2())
 	if _, err := builder.New(r.stateDir).Build(context.Background(), filepath.Join(r.workspace, "feed", "server")); err != nil {
 		t.Fatal(err)
@@ -482,7 +484,48 @@ func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
 	r.server("feed", fetcherServerV2())
 	r.swapQuiet(reg, serverOf("feed"))
 	releaseOld()
-	r.waitText("feed", "ok:echo2:queued1|ok:echo2:queued2|ok:echo2:shown")
+	r.waitText("feed", "ok:echo:shown"+strings.Repeat(`|err:The server for "feed" stopped responding`, 3)+"|ok:echo2:shown")
+	if err := reg.Deliver(context.Background(), "feed", press(4)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitText("feed", "ok:echo2:shown|ok:1")
+}
+
+func TestASwapAndFirstInvokeShareTheServerCompilation(t *testing.T) {
+	for _, source := range []string{fetcherServerV2(), brokenSource} {
+		t.Run(fmt.Sprintf("broken=%t", source == brokenSource), func(t *testing.T) {
+			r := newRig(t)
+			wait, release, log := blockFirstServerBuild(t)
+			defer release()
+			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+			r.server("feed", source)
+			reg := r.start()
+			r.drain()
+			done := make(chan error, 1)
+			go func() { done <- reg.Swap(context.Background(), []watcher.Module{serverOf("feed")}) }()
+			wait()
+			if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second)
+			release()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			want := "ok:echo2:press"
+			if source == brokenSource {
+				want = "err:Build failed:"
+			}
+			r.waitText("feed", want)
+			calls, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(calls), "build\n"); n != 1 {
+				t.Fatalf("one source change and its concurrent first invoke compiled %d times, want 1", n)
+			}
+		})
+	}
 }
 
 func TestASharedEditDoesNotInventAServerForAViewOnlyWidget(t *testing.T) {

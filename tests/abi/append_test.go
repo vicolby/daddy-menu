@@ -123,3 +123,29 @@ func TestAppendRootChildKeepsEveryLeafAndItsNoticeVisible(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendRootChildKeepsARowIntactAboveItsNotice(t *testing.T) {
+	base := encode(t, view.Row(view.Text("value"), view.Button("Run", 9, []byte("payload"))))
+	before, _ := abi.Decode(base)
+	got, err := abi.AppendRootChild(base, encode(t, view.Status(abi.StateUnavailable, "Build failed: main.go:3:15: undefined: undefinedName")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := abi.Decode(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Nodes) != 5 || after.Nodes[0].Kind != abi.KindColumn || after.Nodes[1].Parent != 0 || after.Nodes[4].Parent != 0 {
+		t.Fatalf("the row and notice must be vertical siblings: %+v", after.Nodes)
+	}
+	for i, old := range before.Nodes {
+		want := old
+		want.Parent = 0
+		if i > 0 {
+			want.Parent = old.Parent + 1
+		}
+		if !reflect.DeepEqual(after.Nodes[i+1], want) {
+			t.Fatalf("original row node changed: %+v, want %+v", after.Nodes[i+1], want)
+		}
+	}
+}

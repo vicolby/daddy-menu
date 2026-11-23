@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"golang.org/x/mod/modfile"
 )
@@ -247,6 +248,9 @@ func (w *Watcher) dependents(e rawEvent) []Module {
 			}
 			mod, err := modfile.Parse(manifest, data, nil)
 			if err != nil {
+				break
+			}
+			if vendor, err := builder.VendorMode(dir, mod); err != nil || vendor {
 				break
 			}
 			for _, replacement := range mod.Replace {

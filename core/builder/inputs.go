@@ -79,27 +79,9 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnaps
 	if err != nil {
 		return nil, err
 	}
-	vendorMode := false
-	if mod.Go != nil && version.Compare("go"+mod.Go.Version, "go1.14") >= 0 {
-		info, err := os.Stat(filepath.Join(mainTree.copy, "vendor"))
-		if err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-		vendorMode = err == nil && info.IsDir()
-		if vendorMode {
-			metadata, err := os.ReadFile(filepath.Join(mainTree.copy, "vendor", "modules.txt"))
-			if err != nil && !os.IsNotExist(err) {
-				return nil, err
-			}
-			header, _, _ := strings.Cut(string(metadata), "\n")
-			if annotations, ok := strings.CutPrefix(header, "## "); ok {
-				for annotation := range strings.SplitSeq(annotations, ";") {
-					if strings.TrimSpace(annotation) == "workspace" {
-						vendorMode = false
-					}
-				}
-			}
-		}
+	vendorMode, err := VendorMode(mainTree.copy, mod)
+	if err != nil {
+		return nil, err
 	}
 	ancestor := moduleDir
 	sources := []string{moduleDir}
@@ -156,6 +138,33 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnaps
 		}
 	}
 	return &inputSnapshot{root: dst, dir: filepath.Join(moduleCopy, target), sourceRoot: ancestor}, nil
+}
+
+// VendorMode reports whether builds of mod in dir use its vendor directory.
+func VendorMode(dir string, mod *modfile.File) (bool, error) {
+	if mod.Go == nil || version.Compare("go"+mod.Go.Version, "go1.14") < 0 {
+		return false, nil
+	}
+	info, err := os.Stat(filepath.Join(dir, "vendor"))
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	if err != nil || !info.IsDir() {
+		return false, nil
+	}
+	metadata, err := os.ReadFile(filepath.Join(dir, "vendor", "modules.txt"))
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	header, _, _ := strings.Cut(string(metadata), "\n")
+	if annotations, ok := strings.CutPrefix(header, "## "); ok {
+		for annotation := range strings.SplitSeq(annotations, ";") {
+			if strings.TrimSpace(annotation) == "workspace" {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 func copyInputTree(ctx context.Context, tree inputTree, cacheDir, dir string, captured []string) error {

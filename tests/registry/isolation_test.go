@@ -127,13 +127,24 @@ func TestHungShownHandlerDoesNotDelayASiblingAtLaunch(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("a hung shown handler delayed a sibling's input")
 	}
+	// Hold the hung widget's cut-off for ten times the 50 ms hard cutoff: the sibling's whole sequence must already be
+	// on the wire, and the hung widget not yet reported stopped, so no part of its progress waited for the cut-off.
+	time.Sleep(500 * time.Millisecond)
+	held := r.drain()
+	want := []string{"count=0 shown=0 last=", "count=0 shown=1 last=", "count=1 shown=1 last=p"}
+	if s := states(t, held, "sibling"); !slices.Equal(s, want) {
+		t.Fatalf("sibling trees while the hung widget was held %q, want %q", s, want)
+	}
+	if slices.Contains(held, any(wire.WidgetStopped{ExtensionID: "hung"})) {
+		t.Fatal("the hung widget was reported stopped while its cut-off was held")
+	}
 	g.open()
 	if err := reg.Settle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got := r.drain()
+	got = append(held, got...)
 	// Per-widget order: the launch render, then shown, then the press.
-	want := []string{"count=0 shown=0 last=", "count=0 shown=1 last=", "count=1 shown=1 last=p"}
 	if s := states(t, got, "sibling"); !slices.Equal(s, want) {
 		t.Fatalf("sibling trees %q, want %q", s, want)
 	}

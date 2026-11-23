@@ -188,6 +188,47 @@ func TestABrokenLeafRootEditShowsTheErrorBesideTheOldContent(t *testing.T) {
 	probeDrawing(t, r.d, "Build failed: main.go:3:15")
 }
 
+func TestAServerBuildNoticeSurvivesViewRecoveryThroughTheShell(t *testing.T) {
+	home := shortTemp(t)
+	dir := installServerProbe(t, home, "probe", probeView(`if len(messages) > 0 { ctx.Invoke("echo", []byte("shown")) }`, `ctx.Invoke("echo", []byte("press"))`, "", ""), serverProbeServer)
+	_, d := startProbe(t, home)
+	pressProbe(t, d, "Run")
+	waitProbe(t, d, "1:ok:echo:press")
+	pressProbe(t, d, "Ping")
+	waitProbe(t, d, "probe clicks=1 msgs=")
+	writeSource(t, filepath.Join(dir, "server", "main.go"), brokenWatched)
+	waitWidget(t, d, "probe", "Server: ", "undefinedName")
+	pressProbe(t, d, "Stop view")
+	probeDrawing(t, d, "Stopped responding")
+	d.do("close-popover")
+	d.do("open-popover")
+	waitProbe(t, d, "probe clicks=0 msgs=")
+	notice := textWithPrefix(t, d, "probe", "Server: ")
+	if !strings.Contains(notice, "undefinedName") || strings.Contains(notice, home) {
+		t.Fatalf("view recovery lost the sanitized server error: %q", notice)
+	}
+	probeDrawing(t, d, "Status_Unavailable")
+	pressProbe(t, d, "Run")
+	waitProbe(t, d, "1:ok:echo:press")
+	waitWidget(t, d, "probe", "Server: ", "undefinedName")
+	writeSource(t, filepath.Join(dir, "server", "main.go"), serverProbeServer)
+	waitProbe(t, d, "2:ok:echo:shown")
+	if notice := textWithPrefix(t, d, "probe", "Server: "); notice != "" {
+		t.Fatalf("successful server swap kept the notice: %q", notice)
+	}
+}
+
+func TestANewPressOnlyWidgetsBrokenServerShowsItsErrorOnCreation(t *testing.T) {
+	r := startWatched(t, "watched")
+	installServerProbe(t, r.home, "added", probeView("clicks++", `ctx.Invoke("echo", []byte("press"))`, "", ""), brokenWatched)
+	waitWidget(t, r.d, "added", "Server: ", "undefinedName")
+	waitWidget(t, r.d, "added", "probe ", "probe clicks=1 msgs=")
+	probeDrawing(t, r.d, "Status_Unavailable")
+	if notice := textWithPrefix(t, r.d, "added", "Server: "); strings.Contains(notice, r.home) {
+		t.Fatalf("server error leaked a path: %q", notice)
+	}
+}
+
 func TestNewAndDeletedExtensionDirectoriesAddAndRemoveWidgets(t *testing.T) {
 	r := startWatched(t, "watched")
 	d := r.d

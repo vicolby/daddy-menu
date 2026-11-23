@@ -86,9 +86,8 @@ type widget struct {
 	retired bool
 	// needShown is set until the widget's current instance has been sent the shown event.
 	needShown bool
-	// good is the tree the current instance last rendered, before any notice is attached to it. It is nil without an
-	// instance.
-	good []byte
+	// tree is the latest rendered tree or host error card, before notices. It is nil while stopped.
+	tree []byte
 	// viewNotice and serverNotice are the sanitized reasons the latest swap of the view or server module failed while
 	// the previous instance kept serving. They are attached to the widget's card until a swap of that module succeeds.
 	viewNotice, serverNotice string
@@ -284,20 +283,16 @@ func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) 
 // While a swap of the widget's view or server module has failed, the tree of the instance still serving carries the
 // failure's notice, so a render of that instance does not clear it.
 func (r *Registry) apply(id string, w *widget, o outcome) error {
-	w.inst = o.inst
+	w.inst, w.tree = o.inst, o.tree
 	if o.inst == nil {
-		w.good, w.viewNotice, w.serverNotice = nil, "", ""
+		w.viewNotice = ""
 	}
 	if o.stopped {
 		w.stopped, w.needShown, w.sent = true, true, false
 		return r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id})
 	}
 	w.stopped = false
-	tree, root := o.tree, o.root
-	if o.inst != nil {
-		w.good = o.tree
-		tree, root = r.withNotice(id, w, o.tree, o.root)
-	}
+	tree, root := r.withNotice(id, w, o.tree, o.root)
 	if w.sent && w.root == root {
 		return nil
 	}
@@ -402,7 +397,7 @@ func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) 
 		if o.inst != nil {
 			o.inst.Close(ctx)
 		}
-		w.inst = nil
+		w.inst, w.tree = nil, nil
 		return err
 	}
 	return r.apply(id, w, o)

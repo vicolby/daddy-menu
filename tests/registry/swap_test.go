@@ -496,3 +496,172 @@ func TestASharedEditDoesNotInventAServerForAViewOnlyWidget(t *testing.T) {
 		t.Fatalf("view-only edit added a server error: %q", card)
 	}
 }
+
+func TestNewWidgetsValidateTheirServersBeforeShown(t *testing.T) {
+	for _, tc := range []struct {
+		name, server, reason string
+	}{
+		{"build failure", brokenSource, "undefinedName"},
+		{"instantiate failure", strings.Replace(fetcherServer, "func init() {", "func init() { panic(\"server init failed\")", 1), "Could not start"},
+		{"success", fetcherServerV2(), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			reg := r.start()
+			r.drain()
+			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "clicks++", 1))
+			r.server("feed", tc.server)
+			msgs := r.swap(reg, viewOf("feed"))
+			if got, want := states(t, msgs, "feed"), []string{"clicks=0 msgs= kept=", "clicks=1 msgs= kept="}; !slices.Equal(got, want) {
+				t.Fatalf("new widget render and shown: %q, want %q", got, want)
+			}
+			for _, msg := range msgs {
+				if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "feed" {
+					card := strings.Join(texts(t, tree.Tree), "\n")
+					if tc.reason != "" && (!strings.Contains(card, tc.reason) || !strings.Contains(card, "Server: ")) || strings.Contains(card, r.scratch) {
+						t.Fatalf("new widget published without its sanitized server failure: %q", card)
+					}
+				}
+			}
+			if tc.reason != "" {
+				r.server("feed", fetcherServerV2())
+				r.swapQuiet(reg, serverOf("feed"))
+			} else {
+				r.server("feed", brokenSource)
+			}
+			if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+				t.Fatal(err)
+			}
+			seen := r.waitText("feed", "ok:echo2:press")
+			last := seen[len(seen)-1].(wire.WidgetTree)
+			if card := strings.Join(texts(t, last.Tree), "\n"); strings.Contains(card, "Server: ") {
+				t.Fatalf("healthy server retained its notice: %q", card)
+			}
+		})
+	}
+}
+
+func TestAnUnlistedNewWidgetValidatesItsServerDuringReconciliation(t *testing.T) {
+	r := newRig(t)
+	reg := r.start()
+	r.drain()
+	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+	r.server("feed", brokenSource)
+	msgs := r.swap(reg)
+	for _, msg := range msgs {
+		if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "feed" {
+			card := strings.Join(texts(t, tree.Tree), "\n")
+			if !strings.Contains(card, "undefinedName") || strings.Contains(card, r.scratch) {
+				t.Fatalf("reconciliation published a new widget without its sanitized server failure: %q", card)
+			}
+			return
+		}
+	}
+	t.Fatal("reconciliation did not publish the new widget")
+}
+
+func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		handler      uint32
+		message      bool
+		errorCard    bool
+		brokenView   bool
+	}{
+		{name: "event", source: fetcherSource, handler: 2},
+		{name: "render", source: strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { panic(\"render failed\") }", 1), handler: 7},
+		{name: "message", source: strings.Replace(fetcherSource, "func onMessage(m widget.Message) {", "func onMessage(m widget.Message) { if clicks > 0 { panic(\"message failed\") }", 1), handler: 7, message: true},
+		{name: "error card", source: strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { return 0 }", 1), handler: 7, errorCard: true},
+		{name: "failed view installation", source: fetcherSource, handler: 2, brokenView: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.extension("feed", tc.source)
+			r.server("feed", fetcherServer)
+			reg := r.start()
+			r.waitText("feed", "ok:echo:shown")
+			r.drain()
+			r.server("feed", brokenSource)
+			r.swap(reg, serverOf("feed"))
+			if err := reg.Deliver(context.Background(), "feed", press(tc.handler)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.message {
+				if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.errorCard {
+				card := strings.Join(texts(t, trees(t, r.drain())["feed"].Tree), "\n")
+				if !strings.Contains(card, "Render failed") || !strings.Contains(card, "undefinedName") {
+					t.Fatalf("view error card lost the server failure: %q", card)
+				}
+				if err := reg.Sync(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.waitStopped("feed")
+			}
+			if tc.brokenView {
+				r.extension("feed", "package main\nfunc main() { viewUndefined() }\n")
+				card := strings.Join(texts(t, trees(t, r.swap(reg, viewOf("feed")))["feed"].Tree), "\n")
+				if !strings.Contains(card, "viewUndefined") || !strings.Contains(card, "undefinedName") {
+					t.Fatalf("failed view installation lost a failure: %q", card)
+				}
+				r.extension("feed", tc.source)
+				r.swapQuiet(reg, viewOf("feed"))
+			} else if err := reg.Deliver(context.Background(), "feed", abi.Event{Kind: abi.EventShown}); err != nil {
+				t.Fatal(err)
+			}
+			seen := r.waitText("feed", "ok:echo:shown")
+			last := seen[len(seen)-1].(wire.WidgetTree)
+			if card := strings.Join(texts(t, last.Tree), "\n"); !strings.Contains(card, "undefinedName") || strings.Contains(card, r.scratch) {
+				t.Fatalf("view recovery lost the sanitized server failure: %q", card)
+			}
+			if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+				t.Fatal(err)
+			}
+			r.waitText("feed", "ok:echo:press")
+			r.server("feed", fetcherServerV2())
+			r.swapQuiet(reg, serverOf("feed"))
+			seen = r.waitText("feed", "ok:echo2:shown")
+			last = seen[len(seen)-1].(wire.WidgetTree)
+			if card := strings.Join(texts(t, last.Tree), "\n"); strings.Contains(card, "undefinedName") {
+				t.Fatalf("server fix retained the notice: %q", card)
+			}
+		})
+	}
+}
+
+func TestServerNoticesUpdateWhileTheViewShowsAnErrorCard(t *testing.T) {
+	r := newRig(t)
+	r.fetcher("feed")
+	reg := r.start()
+	r.waitText("feed", "ok:echo:shown")
+	r.drain()
+	r.server("feed", brokenSource)
+	r.swap(reg, serverOf("feed"))
+	if err := reg.Deliver(context.Background(), "feed", press(2)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitStopped("feed")
+	r.extension("feed", "package main\nfunc main() { viewUndefined() }\n")
+	r.swap(reg, viewOf("feed"))
+	r.server("feed", fetcherServerV2())
+	card := strings.Join(texts(t, trees(t, r.swap(reg, serverOf("feed")))["feed"].Tree), "\n")
+	if !strings.Contains(card, "viewUndefined") || strings.Contains(card, "undefinedName") {
+		t.Fatalf("server success did not clear only its own failure: %q", card)
+	}
+	r.server("feed", brokenSource)
+	card = strings.Join(texts(t, trees(t, r.swap(reg, serverOf("feed")))["feed"].Tree), "\n")
+	if !strings.Contains(card, "viewUndefined") || !strings.Contains(card, "undefinedName") {
+		t.Fatalf("server failure did not update the existing error card: %q", card)
+	}
+	r.extension("feed", fetcherSource)
+	r.swapQuiet(reg, viewOf("feed"))
+	seen := r.waitText("feed", "ok:echo2:shown")
+	card = strings.Join(texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree), "\n")
+	if strings.Contains(card, "viewUndefined") || !strings.Contains(card, "undefinedName") {
+		t.Fatalf("view recovery did not clear only its own failure: %q", card)
+	}
+}

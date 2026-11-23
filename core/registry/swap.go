@@ -61,27 +61,12 @@ func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
 		}
 	}
 	return forEach(ctx, jobIDs, jobs, func(ctx context.Context, id string, w *widget, slots slots) error {
+		c := named[id]
 		if created[id] {
-			return r.start(ctx, id, w, slots)
+			c = changed{view: true, server: true}
 		}
-		return r.swap(ctx, id, w, named[id], slots)
+		return r.swap(ctx, id, w, c, slots)
 	})
-}
-
-// start builds, renders, and shows a widget that was just added.
-func (r *Registry) start(ctx context.Context, id string, w *widget, slots slots) error {
-	if !slots.acquire(ctx) {
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.retired {
-		slots.release()
-		return nil
-	}
-	o := r.prepare(ctx, id, w)
-	slots.release()
-	return r.settle(ctx, id, w, o)
 }
 
 // swap replaces the changed modules of the running widget w, as Swap describes.
@@ -135,16 +120,6 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 	// swapped is set when new code now serves, so the widget is shown and fetches through it. A failed module changes
 	// nothing a view could fetch differently.
 	swapped := false
-	if c.view {
-		swappedView, err := r.installView(ctx, id, w, next, nextOut)
-		if err != nil {
-			if srv != nil {
-				srv.Close(ctx)
-			}
-			return err
-		}
-		swapped = swappedView
-	}
 	if c.server {
 		switch {
 		case srv != nil:
@@ -157,9 +132,16 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 			w.serverNotice = ""
 		}
 	}
-	if w.inst != nil {
+	if c.view {
+		swappedView, err := r.installView(ctx, id, w, next, nextOut)
+		if err != nil {
+			return err
+		}
+		swapped = swapped || swappedView
+	}
+	if len(w.tree) > 0 {
 		// The notices changed what the card shows even when the view kept serving, so the tree is sent again.
-		if err := r.apply(id, w, outcome{inst: w.inst, tree: w.good, root: rootHash(w.good)}); err != nil {
+		if err := r.apply(id, w, outcome{inst: w.inst, tree: w.tree, root: rootHash(w.tree)}); err != nil {
 			return err
 		}
 	}
@@ -202,7 +184,7 @@ func (r *Registry) installView(ctx context.Context, id string, w *widget, next *
 	return true, err
 }
 
-// withNotice attaches the widget's failure notices to tree, the tree its instance rendered, and returns the tree to
+// withNotice attaches the widget's failure notices to its base tree and returns the tree to
 // send and its root hash. Without a notice it returns tree and root unchanged.
 func (r *Registry) withNotice(id string, w *widget, tree []byte, root uint64) ([]byte, uint64) {
 	var reasons []string

@@ -110,7 +110,7 @@ The layout kind remains planned. Startup integration is described under [Launch]
   Modules are reactors (`-buildmode=c-shared`), and the [extension host](core/exthost/host.go) calls their entry points with the signature and memory protocol it documents.
 - **Module lifetime.**
   An unchanged module instance stays alive across renders and invokes, so module-scope values remain an ephemeral cache.
-  The registry builds and instantiates a server on its first invoke and retains it across registry syncs; a source change builds and instantiates the server even if it has never been invoked. Extension removal and registry shutdown close both the view and server instances.
+  The registry builds and instantiates a server on its first invoke and retains it across registry syncs; a source change builds and instantiates the server even if it has never been invoked. A widget discovered by the workspace watcher builds both present modules before receiving `shown`. Server build notices survive view failures and recovery until a successful server swap clears them. Extension removal and registry shutdown close both the view and server instances.
   Background ticks remain planned; a build swap currently starts every new instance with fresh state, because snapshot and restore are deferred.
 
 ## Build and load

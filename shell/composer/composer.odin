@@ -186,9 +186,10 @@ insert_text :: proc(c: ^Composer, text: string, replace: Maybe(textfield.Range) 
 }
 
 // paste_text commits text from the pasteboard. A pasteboard with no text, empty or holding only an image, pastes
-// nothing: inserting an empty string would still delete the selection or end the composition.
+// nothing: inserting an empty string would still delete the selection or end the composition. While a composition is
+// in progress a paste is refused, as a cut is, so the marked range stays the one the input session holds.
 paste_text :: proc(c: ^Composer, text: string) {
-	if text == "" {
+	if text == "" || textfield.has_marked(&c.field) {
 		return
 	}
 	insert_text(c, text)

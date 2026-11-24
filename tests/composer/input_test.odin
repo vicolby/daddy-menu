@@ -270,6 +270,31 @@ pasting_nothing_leaves_the_selection_and_the_composition_alone :: proc(t: ^testi
 }
 
 @(test)
+pasting_during_a_composition_leaves_it_and_works_once_committed :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "hello")
+	composer.set_marked_text_utf16(&r.c, "あ", {1, 1})
+	// "hello" is five UTF-16 units and あ is one, so the composition occupies {5, 6}.
+	marked := textfield.Range{5, 6}
+	got, has := composer.marked_range_utf16(&r.c)
+	testing.expect(t, has)
+	testing.expect_value(t, got, marked)
+	// Command+V never reaches the input context, so a paste must not replace the marked text or clear the mark.
+	composer.paste_text(&r.c, "XY")
+	still, still_has := composer.marked_range_utf16(&r.c)
+	testing.expect(t, still_has, "a paste ended the composition")
+	testing.expect_value(t, still, marked)
+	testing.expect_value(t, textfield.display(&r.c.field), "helloあ")
+	composer.unmark_text(&r.c)
+	composer.paste_text(&r.c, "XY")
+	testing.expect_value(t, textfield.display(&r.c.field), "helloあXY")
+	_, after := composer.marked_range_utf16(&r.c)
+	testing.expect(t, !after)
+}
+
+@(test)
 a_composition_the_input_method_drops_is_committed_so_enter_submits :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)

@@ -409,7 +409,7 @@ a_core_that_goes_away_mid_turn_fails_the_turn_truthfully :: proc(t: ^testing.T) 
 	accepted(&r)
 	composer.core_lost(&r.c)
 	testing.expect_value(t, composer.state(&r.c), composer.State.Idle)
-	status_is(t, &r, "Failed: the core restarted before the turn finished", .Failed)
+	status_is(t, &r, "Failed: the core stopped before the turn finished", .Failed)
 	testing.expect_value(t, textfield.display(&r.c.field), "add a clock")
 	testing.expect(t, composer.can_submit(&r.c))
 }

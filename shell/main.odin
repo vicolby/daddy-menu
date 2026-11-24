@@ -67,8 +67,8 @@ main :: proc() {
 	supervisor.init(&core.supervisor, supervisor.real_clock(), supervisor.real_spawner(&process), supervisor.real_sockets(), socket)
 	link := popover.Link {
 		data = &core.supervisor,
-		send = proc(data: rawptr, msg: wire.Message) {
-			_ = supervisor.send((^supervisor.Supervisor)(data), msg)
+		send = proc(data: rawptr, msg: wire.Message) -> bool {
+			return supervisor.send((^supervisor.Supervisor)(data), msg).kind == .None
 		},
 	}
 

@@ -19,7 +19,7 @@ Rig :: struct {
 
 setup :: proc(r: ^Rig) {
 	testdriver.init(&r.d, &r.p, &r.inbox)
-	popover.init(&r.p, testdriver.window(&r.d), {data = r, send = proc(_: rawptr, _: wire.Message) {}})
+	popover.init(&r.p, testdriver.window(&r.d), {data = r, send = proc(_: rawptr, _: wire.Message) -> bool {return true}})
 }
 
 teardown :: proc(r: ^Rig) {

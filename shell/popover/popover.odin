@@ -15,10 +15,11 @@ Window :: struct {
 	request_frame: proc(data: rawptr),
 }
 
-// Link sends one message to the core. A message sent without a wire is lost, and connected repairs that.
+// Link sends one message to the core and reports whether a wire carried it. A message sent without a wire is lost, and
+// connected repairs that.
 Link :: struct {
 	data: rawptr,
-	send: proc(data: rawptr, msg: wire.Message),
+	send: proc(data: rawptr, msg: wire.Message) -> bool,
 }
 
 // Popover is driven from the thread that owns its window, except connected, which may come from any thread.
@@ -71,7 +72,7 @@ visibility_changed :: proc(p: ^Popover, visible: bool) {
 			return
 		}
 		p.visible = visible
-		p.link.send(p.link.data, wire.Visibility{visible = visible})
+		_ = p.link.send(p.link.data, wire.Visibility{visible = visible})
 	}
 	if visible {
 		p.window.request_frame(p.window.data)
@@ -81,13 +82,21 @@ visibility_changed :: proc(p: ^Popover, visible: bool) {
 // connected tells a newly connected core the current visibility.
 connected :: proc(p: ^Popover) {
 	sync.guard(&p.lock)
-	p.link.send(p.link.data, wire.Visibility{visible = p.visible})
+	_ = p.link.send(p.link.data, wire.Visibility{visible = p.visible})
 }
 
 // input sends a user interaction to the core. A closed popover has nothing to press, so it sends nothing.
 input :: proc(p: ^Popover, msg: wire.Input) {
 	sync.guard(&p.lock)
 	if p.visible {
-		p.link.send(p.link.data, msg)
+		_ = p.link.send(p.link.data, msg)
 	}
+}
+
+// submit sends the user's request to the core as a new turn, and reports whether a wire carried it. The composer is in
+// the popover, so it is only used while the popover is open, and a submit does not check that. A false means the core
+// never heard it, so the composer has no turn to wait for.
+submit :: proc(p: ^Popover, text: string) -> bool {
+	sync.guard(&p.lock)
+	return p.link.send(p.link.data, wire.Turn_Submit{text = text})
 }

@@ -294,7 +294,7 @@ core_lost :: proc(c: ^Composer) {
 		return
 	}
 	c.state = .Idle
-	set_status(c, .Failed, "Failed: the core restarted before the turn finished")
+	set_status(c, .Failed, "Failed: the core stopped before the turn finished")
 	changed(c)
 }
 

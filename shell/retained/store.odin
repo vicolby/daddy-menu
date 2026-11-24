@@ -17,6 +17,7 @@ package retained
 import "core:slice"
 import "core:strings"
 import abi "../abi"
+import "../draw"
 import "../kit"
 import "../layout"
 
@@ -40,6 +41,17 @@ Counters :: struct {
 Held :: struct {
 	bytes: []byte,
 	view:  abi.Tree,
+}
+
+// Top is a region the shell owns above the column of widgets, as the composer is. It is drawn by its owner, not from a
+// view tree, so it takes no widget id and no hit goes to a widget from inside it. data is the owner's, and the store
+// asks for the region's height and its ops each time it paints.
+Top :: struct {
+	data:   rawptr,
+	// height is how tall the region is at the store's width. The column of widgets starts below it.
+	height: proc(data: rawptr) -> f32,
+	// emit appends the region's ops, drawn at the top left of the window, width points wide.
+	emit:   proc(data: rawptr, width: f32, list: ^draw.Draw_List),
 }
 
 // Entry is one widget. latest is the newest tree when pending; otherwise base is.
@@ -95,6 +107,14 @@ Store :: struct {
 	damage:     [dynamic]layout.Rect,
 
 	awaiting_launch_list: bool,
+
+	// top is the region above the column. top_dirty is that its content changed since it was painted, top_painted_h its
+	// height as last painted, and top_drawn that it was painted at all.
+	top:           Top,
+	top_dirty:     bool,
+	top_painted_h: f32,
+	top_next_h:    f32,
+	top_drawn:     bool,
 }
 
 init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
@@ -446,6 +466,34 @@ set_width :: proc(s: ^Store, width: f32) {
 	invalidate(s)
 }
 
+// set_top puts region above the column of widgets, in place of the one there. A zero Top has none. The next frame lays
+// the column out below it and paints it.
+set_top :: proc(s: ^Store, region: Top) {
+	s.top = region
+	s.top_dirty = true
+	invalidate(s)
+}
+
+// top_changed tells the store the region above the column draws differently, or has another height, so the next frame
+// paints it, and the column under it too when its height changed.
+top_changed :: proc(s: ^Store) {
+	s.top_dirty = true
+	invalidate(s)
+}
+
+// in_top reports whether a point of the window is inside the region above the column.
+in_top :: proc(s: ^Store, x, y: f32) -> bool {
+	return s.top.height != nil && x >= 0 && x < s.width && y >= 0 && y < top_height(s)
+}
+
+@(private)
+top_height :: proc(s: ^Store) -> f32 {
+	if s.top.height == nil {
+		return 0
+	}
+	return max(s.top.height(s.top.data), 0)
+}
+
 // has_pending reports whether a frame would have anything to do.
 has_pending :: proc(s: ^Store) -> bool {
 	if !s.visible {
@@ -455,7 +503,10 @@ has_pending :: proc(s: ^Store) -> bool {
 		return true
 	}
 	if s.force_full {
-		return len(s.order) > 0
+		return len(s.order) > 0 || s.top.emit != nil
+	}
+	if s.top_dirty || top_height(s) != s.top_painted_h {
+		return true
 	}
 	for e in s.order {
 		if e.pending || !e.painted {

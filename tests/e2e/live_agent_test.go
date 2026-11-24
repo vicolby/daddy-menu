@@ -21,12 +21,21 @@ const liveAgentEnv = "DADDY_MENU_TEST_LIVE_AGENT"
 // liveTurnGuard bounds one real agent turn, which builds and verifies a widget.
 const liveTurnGuard = 15 * time.Minute
 
+// livePumpGuard bounds each wire wait after the turn: the built widget, undo, and its removal.
+const livePumpGuard = 2 * time.Minute
+
 // This test drives the real core with the real, signed-in Claude Code CLI: a plain-English request for a widget backed by a
 // server action must build and appear with the server's answer, and Undo must remove it again.
-// Run it with DADDY_MENU_TEST_LIVE_AGENT=1 on a machine where `claude` is signed in.
+// Run it with DADDY_MENU_TEST_LIVE_AGENT=1 and -timeout 25m on a machine where `claude` is signed in.
 func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 	if os.Getenv(liveAgentEnv) == "" {
 		t.Skipf("set %s=1 to run the real Claude Code CLI", liveAgentEnv)
+	}
+	budget := hangGuard + liveTurnGuard + 3*livePumpGuard
+	if deadline, ok := t.Deadline(); ok {
+		if left := time.Until(deadline); left < budget {
+			t.Fatalf("the test deadline is %s away, sooner than the %s this run may wait; pass -timeout 25m", left, budget)
+		}
 	}
 	const (
 		widget = "hello"
@@ -149,7 +158,7 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 	}
 
 	// The widget builds, appears, and shows what its server action answered.
-	pump(2*time.Minute, func(any) bool {
+	pump(livePumpGuard, func(any) bool {
 		return slices.Contains(ui.widgets, widget) && bytes.Contains(ui.trees[widget], []byte(answer))
 	})
 	workspace := statedir.Workspace(state)
@@ -162,11 +171,11 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 	if err := client.Send(wire.Undo{}); err != nil {
 		t.Fatal(err)
 	}
-	undone := pump(2*time.Minute, func(m any) bool { _, ok := m.(wire.ChangeActionResult); return ok }).(wire.ChangeActionResult)
+	undone := pump(livePumpGuard, func(m any) bool { _, ok := m.(wire.ChangeActionResult); return ok }).(wire.ChangeActionResult)
 	if !undone.Ok {
 		t.Fatalf("undo failed: %+v", undone)
 	}
-	pump(2*time.Minute, func(any) bool { return ui.removed[widget] && !slices.Contains(ui.widgets, widget) })
+	pump(livePumpGuard, func(any) bool { return ui.removed[widget] && !slices.Contains(ui.widgets, widget) })
 	if _, err := os.Stat(filepath.Join(workspace, widget)); !os.IsNotExist(err) {
 		t.Fatalf("undo left the extension on disk: %v", err)
 	}

@@ -1,4 +1,5 @@
-// Command fakeagent is the scripted fake agent for the turn runner tests.
+// Command fakeagent is the scripted fake agent tests run in place of a model: the turn runner's wire tests, and a
+// dev core when DM_FAKE_AGENT names this helper.
 // It reads one request line from stdin, treats the prompt as a script of lines, and answers on stdout.
 // Every wait is on a sentinel file the test creates, never on time.
 //

@@ -53,7 +53,7 @@ Extensions never reach the filesystem, network, or a process except through host
   Built-in agent adapters are Go packages in the core, so no Node runtime ships with the app.
   ACP is the shape of the core's agent seam, `core/agent`: a prompt in, a stream of updates out, then one end with a stop reason.
   Each built-in adapter translates its CLI's own protocol to that seam, so a native ACP adapter can be added without changing the turn runner.
-  The current [core entry point](core/cmd/core/main.go) uses the [Claude Code adapter](core/agent/claude/claude.go); the [fake adapter](core/agent/fake/fake.go) runs the scripted helper in wire-level tests.
+  The current [core entry point](core/cmd/core/main.go) uses the [Claude Code adapter](core/agent/claude/claude.go). A core built with the `devtrigger` tag runs the [fake adapter](core/agent/fake/fake.go) instead when `DM_FAKE_AGENT` names the scripted helper; a release build ignores that variable. The same adapter runs the helper in the turn runner's wire-level tests. The composer end-to-end setup is in [`tests/e2e/doc.go`](tests/e2e/doc.go).
   The Claude adapter runs a print-mode `claude` process per attempt with streaming JSON output, in the extension workspace, with permission prompts bypassed because the change session is the safety boundary.
   Automatic settings loading is restricted to project settings; the adapter reads only the extension workspace's `.claude/settings.local.json` for local settings, so repository ancestors and a worktree's main checkout cannot supply local settings.
   It merges instruction exclusions into those local settings and passes them through a private `0600` temporary file, removed after each attempt, so credentials in settings never enter process arguments. The prompt arrives on stdin.
@@ -162,7 +162,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The Metal painter requests frames from a display link only while a painted frame waits to be shown, and draws nothing while no window is visible; host-owned transitions will keep it running when they exist.
   The shell creates it and attaches it to the popover at launch, and paints the retained store into it, with glyphs from the Core Text atlas, whenever the popover opens or a message changes what it holds.
   The painter follows the system appearance, read each time the popover opens.
-  Its tests require a Metal device in a macOS GUI session ([development setup](docs/development.md)) and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, each core banner, and the core's error-card tree in light and dark at 1x and 2x.
+  Its tests require a Metal device in a macOS GUI session ([development setup](docs/development.md)) and compare offscreen renders with the [reference images](tests/metal/testdata): the quad scene at 1x and 2x, text at 1x and 2x in light and dark, and each kit node, each host state, each core banner, the core's error-card tree, and each composer state in light and dark at 1x and 2x.
   `PATH="$(toolchain/toolchain.sh bin):$PATH" DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites them, and a visual change ships with the new images.
   How far a pixel may differ is stated in [`tests/metal/png_test.odin`](tests/metal/png_test.odin).
 - **Text.**

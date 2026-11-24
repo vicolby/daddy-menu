@@ -62,7 +62,8 @@ Only a server module reaches the network, processes, and files. Its actions are 
 - `server.Action` registers a handler `func(input []byte) ([]byte, error)` under a name. Call it from `init`. A name registered twice panics.
 - A returned error becomes the `Err` of the view's `widget.Message`, so it must say what went wrong in words a person can act on, and never carry a secret.
 - Return a small, normalized result, such as JSON the view parses with `encoding/json`. Only that output crosses into the view, so a token, a header, or a raw provider response stays here.
-- `server.Log` writes a line to the extension log, and `server.Now` is the host clock. Never log a secret.
+- `server.Log` writes a line to the extension log, and `server.Now` is the host clock. Both are legal from `init` and from an action. Never log a secret.
+- `server.Get`, `server.Post`, `server.Do`, `server.Exec`, `server.ReadFile`, and `server.WriteFile` run only inside an action handler. A call from `init`, or from any other part of the module, traps, and the host cuts the module off.
 - HTTP: `server.Get` and `server.Post` are the short forms of `server.Do`, which takes a `server.Request` (method, absolute `http` or `https` URL, `server.Header`, body) and returns a `server.Response` (`StatusCode`, `Header`, `Body`).
   - A `server.Header` has `Header.Add`, `Header.Set`, and `Header.Get`.
   - Redirects are not followed, so a 3xx is the response. A non-2xx status is not an error: check `StatusCode`.

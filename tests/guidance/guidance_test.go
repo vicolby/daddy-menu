@@ -180,6 +180,20 @@ func TestCoverageFailsWhenAnEntryPointIsAddedWithoutGuidance(t *testing.T) {
 	if missing, _ := guidance.Uncovered(src, text+" `Brand` `Header` `Header.Add`"); len(missing) != 0 {
 		t.Fatalf("a described SDK still reports %v", missing)
 	}
+
+	// Header.Get names that method. It does not name a function Get in this package or another.
+	src["view/view.go"] = &fstest.MapFile{Data: []byte("package view\nfunc Card() {}\nfunc Get() {}\n")}
+	src["server/server.go"] = &fstest.MapFile{Data: []byte("package server\nfunc Get() {}\ntype Header map[string]string\nfunc (Header) Get() {}\n")}
+	missing, err = guidance.Uncovered(src, text+" `Header.Get`")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(missing, []string{"server.Get", "view.Get"}) {
+		t.Fatalf("Header.Get counted as Get: %v", missing)
+	}
+	if missing, _ := guidance.Uncovered(src, text+" `Get`"); !slices.Equal(missing, []string{"server.Header", "server.Header.Get"}) {
+		t.Fatalf("bare Get counted as Header.Get: %v", missing)
+	}
 }
 
 func TestGuidanceShipsNoProviderSpecificDefaultWidget(t *testing.T) {

@@ -154,7 +154,8 @@ func named(spans []string, entry string) bool {
 	return false
 }
 
-// hasIdentifier reports whether span holds name, which may contain dots, bounded by non-identifier characters.
+// hasIdentifier reports whether span holds name, which may contain dots, as a whole identifier.
+// A match preceded by '.' counts only when that qualifier is a component of name.
 func hasIdentifier(span, name string) bool {
 	for from := 0; ; {
 		i := strings.Index(span[from:], name)
@@ -162,11 +163,36 @@ func hasIdentifier(span, name string) bool {
 			return false
 		}
 		start, end := from+i, from+i+len(name)
-		if (start == 0 || !isIdent(span[start-1])) && (end == len(span) || !isIdent(span[end])) {
+		if (start == 0 || !isIdent(span[start-1])) && (end == len(span) || !isIdent(span[end])) && !foreignQualifier(span, start, name) {
 			return true
 		}
 		from = start + 1
 	}
+}
+
+// foreignQualifier reports whether the match is the selector of a dotted name whose qualifier is not part of name.
+func foreignQualifier(span string, start int, name string) bool {
+	if start == 0 || span[start-1] != '.' {
+		return false
+	}
+	end := start - 1
+	begin := end
+	for begin > 0 && isIdent(span[begin-1]) {
+		begin--
+	}
+	return !component(name, span[begin:end])
+}
+
+func component(name, part string) bool {
+	if part == "" {
+		return false
+	}
+	for _, c := range strings.Split(name, ".") {
+		if c == part {
+			return true
+		}
+	}
+	return false
 }
 
 func isIdent(b byte) bool {

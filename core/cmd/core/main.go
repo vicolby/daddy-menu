@@ -139,7 +139,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	runner := turn.New(turn.Config{
 		Workspace: workspace,
 		Sessions:  snapshot.Adapter{Store: store},
-		Agent:     claude.New(claude.Config{StateDir: claudeState}),
+		Agent:     devAgent(claude.New(claude.Config{StateDir: claudeState}), stderr),
 		Out:       srv,
 	})
 	// Input and visibility that arrive before the launch render is done wait in order and are replayed once the registry

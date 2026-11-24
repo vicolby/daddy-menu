@@ -17,6 +17,8 @@
 //	refuse <message>         end refused
 //	exit <code>              exit at once with no end line
 //
+// A line break and the three characters " ; " both end a script line, so a script fits in a prompt typed on one line.
+//
 // A script that reaches its last line ends completed with session id "fake-session".
 package main
 
@@ -47,7 +49,7 @@ func main() {
 	if err := json.Unmarshal(line, &req); err != nil {
 		fatal(err)
 	}
-	for _, step := range strings.Split(req.Prompt, "\n") {
+	for _, step := range strings.Split(strings.ReplaceAll(req.Prompt, " ; ", "\n"), "\n") {
 		verb, arg, _ := strings.Cut(strings.TrimSpace(step), " ")
 		switch verb {
 		case "":

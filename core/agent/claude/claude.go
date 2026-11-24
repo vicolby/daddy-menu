@@ -136,7 +136,7 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return killProcessTree(cmd.Process.Pid) }
 	cmd.WaitDelay = killDelay
-	// The prompt goes in on stdin, so it is neither parsed as a flag nor visible in the process list.
+	// The user's text goes in on stdin, so it is neither parsed as a flag nor visible in the process list.
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

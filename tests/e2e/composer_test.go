@@ -85,7 +85,13 @@ func waitFile(t *testing.T, path string) {
 // startComposer opens the popover of a shell whose core runs turns with the fake agent.
 func startComposer(t *testing.T) *driver {
 	t.Helper()
-	_, l, d := startDriver(t, fakeAgentEnv+"="+fakeAgent(t))
+	return startComposerIn(t, shortTemp(t))
+}
+
+// startComposerIn is startComposer with the given HOME.
+func startComposerIn(t *testing.T, home string) *driver {
+	t.Helper()
+	_, l, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t))
 	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
 	l.waitFor(`^core: popover visible=false$`)
 	if reply := d.do("open-popover"); reply != "ok" {
@@ -161,21 +167,27 @@ func TestTheComposerSaysSoWhenATurnChangedNothing(t *testing.T) {
 }
 
 func TestTheComposerShowsASanitizedReasonWhenATurnFails(t *testing.T) {
-	d := startComposer(t)
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.do("type fail no model")
+	home := shortTemp(t)
+	d := startComposerIn(t, home)
+	// The agent's error names a file under the person's home directory, which the core must not pass on.
+	d.do("type fail cannot read " + home + "/secrets/token")
 	if reply := d.do("submit"); reply != "ok sent" {
 		t.Fatalf("submit: %q", reply)
 	}
 	line := waitComposer(t, d, `tone=failed`)
-	if !strings.Contains(line, `status="Failed: the agent failed: no model" text="fail no model"`) {
+	if !strings.Contains(line, `status="Failed: the agent failed: cannot read ~/secrets/token"`) {
 		t.Fatalf("the turn failed but the composer says %q", line)
 	}
-	if strings.Contains(line, home) || !strings.Contains(drawn(d), `"Failed: the agent failed: no model"`) {
-		t.Fatalf("the failure is not drawn as the sanitized reason:\n%s", drawn(d))
+	// The request is the person's own text and stays in the field, so only the status label is checked. Its drawn text may
+	// be cut to the width, so it is the label's start that must be the sanitized reason.
+	label := ""
+	for _, op := range strings.Split(drawn(d), "\n") {
+		if strings.Contains(op, " Label ") {
+			label = op
+		}
+	}
+	if !strings.Contains(label, `"Failed: the agent failed: cannot read ~/`) || strings.Contains(label, home) {
+		t.Fatalf("the failure is not drawn as the sanitized reason, the status label is %q", label)
 	}
 }
 

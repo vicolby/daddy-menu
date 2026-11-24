@@ -450,3 +450,47 @@ the_candidate_window_is_placed_at_the_range_being_composed :: proc(t: ^testing.T
 	empty := composer.range_rect(&v.c, textfield.Range{1, 1})
 	testing.expect_value(t, empty, layout.Rect{g.text_x + ADVANCE, g.text_top, 0, LINE})
 }
+
+// Counting_Measurer is the fixed measurer that counts how many times text is measured.
+Counting_Measurer :: struct {
+	fixed:  layout.Fixed_Measurer,
+	widths: int,
+}
+
+counting_measurer :: proc(c: ^Counting_Measurer) -> layout.Measurer {
+	inner := layout.fixed_measurer(&c.fixed)
+	return layout.Measurer {
+		data = c,
+		width = proc(data: rawptr, text: string, style: tokens.Text_Style) -> f32 {
+			c := (^Counting_Measurer)(data)
+			c.widths += 1
+			return layout.fixed_measurer(&c.fixed).width(&c.fixed, text, style)
+		},
+		fit = inner.fit,
+		metrics = inner.metrics,
+	}
+}
+
+@(test)
+a_click_in_a_long_request_measures_a_few_times_not_once_per_character :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	counting := Counting_Measurer {
+		fixed = v.fixed,
+	}
+	measurer := counting_measurer(&counting)
+	composer.set_measurer(&v.c, measurer)
+	long := strings.repeat("a", 4000)
+	defer delete(long)
+	type(&v.rig, long)
+	paint(&v)
+	g := composer.geometry(&v.c, WIDTH)
+
+	counting.widths = 0
+	got := composer.offset_at(&v.c, g.text_x + 70)
+	// The field is scrolled to its end, so 70 points in is the scroll plus 70, and every character is 7 wide.
+	want := int((v.c.scroll + 70) / ADVANCE + 0.5)
+	testing.expect_value(t, got, want)
+	testing.expectf(t, counting.widths <= 64, "a click on 4000 characters measured text %d times", counting.widths)
+}

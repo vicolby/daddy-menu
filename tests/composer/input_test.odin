@@ -233,3 +233,54 @@ the_focus_ring_and_caret_follow_the_windows_focus :: proc(t: ^testing.T) {
 	paint(&v)
 	testing.expect_value(t, len(quads(&v, .Text)), 0)
 }
+
+@(test)
+a_utf16_range_is_cut_to_the_text_it_names :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "a😀")
+	// The input method is told which range was really used, so the replies cannot claim more text than exists.
+	testing.expect_value(t, composer.clamp_utf16(&r.c, {0, 10}), textfield.Range{0, 3})
+	testing.expect_value(t, composer.clamp_utf16(&r.c, {1, 2}), textfield.Range{1, 2})
+	testing.expect_value(t, composer.clamp_utf16(&r.c, {5, 9}), textfield.Range{3, 3})
+	testing.expect_value(t, composer.clamp_utf16(&r.c, {2, 1}), textfield.Range{2, 2})
+	testing.expect_value(t, composer.clamp_utf16(&r.c, {1, max(int)}), textfield.Range{1, 3})
+	testing.expect_value(t, composer.clamp_utf16(&r.c, {-4, 2}), textfield.Range{0, 2})
+}
+
+@(test)
+pasting_nothing_leaves_the_selection_and_the_composition_alone :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "hello")
+	composer.run_command(&r.c, .Select_All)
+	// An empty clipboard, or one holding only an image, gives no text, and no text must not delete the selection.
+	composer.paste_text(&r.c, "")
+	testing.expect_value(t, textfield.display(&r.c.field), "hello")
+	composer.paste_text(&r.c, "bye")
+	testing.expect_value(t, textfield.display(&r.c.field), "bye")
+
+	composer.set_marked_text_utf16(&r.c, "にほ", {2, 2})
+	composer.paste_text(&r.c, "")
+	_, has := composer.marked_range_utf16(&r.c)
+	testing.expect(t, has, "an empty paste ended the composition")
+	testing.expect_value(t, textfield.display(&r.c.field), "byeにほ")
+}
+
+@(test)
+a_composition_the_input_method_drops_is_committed_so_enter_submits :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "add ")
+	composer.set_marked_text_utf16(&r.c, "とけい", {3, 3})
+	testing.expect(t, !composer.can_submit(&r.c), "a composition in progress cannot be submitted")
+	// A click anywhere else in the popover makes the input method discard its session; the field keeps the text.
+	composer.unmark_text(&r.c)
+	testing.expect_value(t, textfield.display(&r.c.field), "add とけい")
+	testing.expect(t, composer.can_submit(&r.c))
+	testing.expect(t, composer.submit(&r.c))
+	testing.expect_value(t, len(r.sent), 1)
+}

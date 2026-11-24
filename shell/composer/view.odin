@@ -193,24 +193,31 @@ x_at :: proc(c: ^Composer, g: Geometry, offset: int) -> f32 {
 }
 
 // offset_at is the byte offset of the grapheme boundary nearest to x, a point in the popover. A click and a drag use it.
+// The boundaries are in order and so are their widths, so it searches them and measures only a few of them.
 offset_at :: proc(c: ^Composer, x: f32) -> int {
 	g := geometry(c, c.width)
 	target := x - g.text_x + c.scroll
 	bounds := textfield.boundaries(&c.field)
 	defer delete(bounds)
-	before := 0
-	before_width := f32(0)
-	for b in bounds {
-		at := prefix_width(c, b)
-		if at >= target {
-			if target - before_width <= at - target {
-				return before
-			}
-			return b
+	// first is the first boundary at or past the target, or the last one.
+	low, high := 0, len(bounds) - 1
+	for low < high {
+		mid := (low + high) / 2
+		if prefix_width(c, bounds[mid]) >= target {
+			high = mid
+		} else {
+			low = mid + 1
 		}
-		before, before_width = b, at
 	}
-	return before
+	at := prefix_width(c, bounds[low])
+	if at < target || low == 0 {
+		return bounds[low]
+	}
+	before := bounds[low - 1]
+	if target - prefix_width(c, before) <= at - target {
+		return before
+	}
+	return bounds[low]
 }
 
 // range_rect is where a byte range of the text is drawn in the popover, as the input method's candidate window is

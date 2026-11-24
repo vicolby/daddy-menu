@@ -161,8 +161,13 @@ main :: proc() {
 			core.dragging_text = retained.in_top(&core.store, x, y)
 			if core.dragging_text {
 				composer.click(&core.composer, x)
-			} else if msg, ok := input.click(&core.store, x, y); ok {
-				popover.input(&core.popover, msg)
+			} else {
+				// The input method drops its composition on any click, so the field commits it, or Enter would wait
+				// on a composition nothing will finish.
+				composer.unmark_text(&core.composer)
+				if msg, ok := input.click(&core.store, x, y); ok {
+					popover.input(&core.popover, msg)
+				}
 			}
 		},
 		mouse_dragged = proc(data: rawptr, x, y: f32) {
@@ -302,7 +307,7 @@ text_client :: proc(core: ^Core) -> platform.Text_Client {
 					platform.set_pasteboard_text(text)
 				}
 			case "v":
-				composer.insert_text(c, platform.pasteboard_text(context.temp_allocator))
+				composer.paste_text(c, platform.pasteboard_text(context.temp_allocator))
 			case:
 				return false
 			}
@@ -315,6 +320,10 @@ text_client :: proc(core: ^Core) -> platform.Text_Client {
 		marked = proc(data: rawptr) -> (platform.Text_Range, bool) {
 			r, has := composer.marked_range_utf16(&(^Core)(data).composer)
 			return {r.start, r.end}, has
+		},
+		clamp = proc(data: rawptr, r: platform.Text_Range) -> platform.Text_Range {
+			clamped := composer.clamp_utf16(&(^Core)(data).composer, range_of(r))
+			return {clamped.start, clamped.end}
 		},
 		substring = proc(data: rawptr, r: platform.Text_Range) -> string {
 			return composer.substring_utf16(&(^Core)(data).composer, range_of(r))

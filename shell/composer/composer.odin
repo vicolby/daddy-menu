@@ -185,6 +185,15 @@ insert_text :: proc(c: ^Composer, text: string, replace: Maybe(textfield.Range) 
 	changed(c)
 }
 
+// paste_text commits text from the pasteboard. A pasteboard with no text, empty or holding only an image, pastes
+// nothing: inserting an empty string would still delete the selection or end the composition.
+paste_text :: proc(c: ^Composer, text: string) {
+	if text == "" {
+		return
+	}
+	insert_text(c, text)
+}
+
 // set_marked_text is an input method's composition in progress. selected is the selection inside text, in bytes.
 set_marked_text :: proc(c: ^Composer, text: string, selected: textfield.Range, replace: Maybe(textfield.Range) = nil) {
 	if !editable(c) {

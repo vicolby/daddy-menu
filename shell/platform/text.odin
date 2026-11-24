@@ -27,7 +27,9 @@ Text_Client :: struct {
 	shortcut:    proc(data: rawptr, key: string) -> bool,
 	selected:    proc(data: rawptr) -> Text_Range,
 	marked:      proc(data: rawptr) -> (Text_Range, bool),
-	// substring is the text of the range, cut to what exists.
+	// clamp is the range cut to the text that exists, which is the range an answer about a range is reported for.
+	clamp:       proc(data: rawptr, r: Text_Range) -> Text_Range,
+	// substring is the text of the range, which is already cut to what exists.
 	substring:   proc(data: rawptr, r: Text_Range) -> string,
 	// first_rect is where the range is drawn, which the input method puts its candidate window beside.
 	first_rect:  proc(data: rawptr, r: Text_Range) -> (x, y, w, h: f32),
@@ -128,10 +130,14 @@ client :: proc() -> ^Text_Client {
 // to_text_range reads an NSRange, which has no location when it is NSNotFound.
 @(private = "file")
 to_text_range :: proc(r: NSF.Range) -> Maybe(Text_Range) {
-	if int(r.location) == NOT_FOUND {
+	// A location past NSNotFound cannot be a text offset either, and as an int it would be negative.
+	if r.location >= NS.UInteger(NOT_FOUND) {
 		return nil
 	}
-	return Text_Range{int(r.location), int(r.location) + int(r.length)}
+	// A length of NSNotFound or more than the range can hold saturates, so the sum cannot overflow.
+	start := int(r.location)
+	length := int(min(r.length, NS.UInteger(max(int) - start)))
+	return Text_Range{start, start + length}
 }
 
 @(private = "file")
@@ -189,7 +195,8 @@ perform_key_equivalent :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) -> N
 @(private = "file")
 text_mouse_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	context = state.ctx
-	// A click leaves the composition: the field commits it, and the input method forgets it.
+	// A click leaves the composition: the input method forgets it, and the shell's mouse handler commits the field's
+	// text whether the click lands in the field or anywhere else in the popover.
 	if has_marked_text(nil, nil) {
 		input := intrinsics.objc_send(^NS.Object, state.text_view, "inputContext")
 		intrinsics.objc_send(nil, input, "discardMarkedText")
@@ -273,9 +280,12 @@ attributed_substring :: proc "c" (_: ObjC.id, _: ObjC.SEL, proposed: NSF.Range, 
 	if !given || client().substring == nil {
 		return nil
 	}
+	if client().clamp != nil {
+		range = client().clamp(client().data, range)
+	}
 	text := client().substring(client().data, range)
 	if actual != nil {
-		actual^ = proposed
+		actual^ = to_ns_range(range)
 	}
 	value := intrinsics.objc_send(^NSF.String, intrinsics.objc_send(^NS.Object, NSF.String, "alloc"), "initWithBytes:length:encoding:", raw_data(text), NS.UInteger(len(text)), NS.UInteger(4))
 	defer intrinsics.objc_send(nil, value, "release")
@@ -297,9 +307,12 @@ first_rect :: proc "c" (_: ObjC.id, _: ObjC.SEL, range: NSF.Range, actual: ^NSF.
 		return {}
 	}
 	r, _ := to_text_range(range).?
+	if client().clamp != nil {
+		r = client().clamp(client().data, r)
+	}
 	x, y, w, h := client().first_rect(client().data, r)
 	if actual != nil {
-		actual^ = range
+		actual^ = to_ns_range(r)
 	}
 	_, height, _ := window_size()
 	in_window := NS.Rect{origin = {f64(x), height - f64(y + h)}, size = {f64(w), f64(h)}}

@@ -21,6 +21,14 @@ marked_range_utf16 :: proc(c: ^Composer) -> (textfield.Range, bool) {
 	return textfield.range_to_utf16(&c.field, textfield.marked_range(&c.field)), true
 }
 
+// clamp_utf16 is a UTF-16 range cut to the text: the range an input method is told it was answered for, so it never
+// takes a short answer for a long one. A range that ends before it starts is empty at its start.
+clamp_utf16 :: proc(c: ^Composer, r: textfield.Range) -> textfield.Range {
+	total := textfield.to_utf16(&c.field, len(textfield.display(&c.field)))
+	start := clamp(r.start, 0, total)
+	return {start, clamp(r.end, start, total)}
+}
+
 // substring_utf16 is the text in a UTF-16 range, cut to what exists. It aliases the composer.
 substring_utf16 :: proc(c: ^Composer, r: textfield.Range) -> string {
 	bytes := textfield.range_from_utf16(&c.field, r)

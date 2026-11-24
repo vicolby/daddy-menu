@@ -273,12 +273,17 @@ to_utf16 :: proc(f: ^Field, offset: int) -> int {
 // from_utf16 is the byte offset of a UTF-16 offset, clamped to the text. An offset inside a surrogate pair rounds down
 // to the start of the character.
 from_utf16 :: proc(f: ^Field, units: int) -> int {
+	return utf16_to_bytes(string(f.buf[:]), units)
+}
+
+// utf16_to_bytes is from_utf16 for any text, such as the text of a composition an input method hands over.
+utf16_to_bytes :: proc(text: string, units: int) -> int {
 	if units <= 0 {
 		return 0
 	}
 	seen := 0
-	for i := 0; i < len(f.buf); {
-		r, width := utf8.decode_rune(f.buf[i:])
+	for i := 0; i < len(text); {
+		r, width := utf8.decode_rune_in_string(text[i:])
 		step := 2 if r >= 0x10000 else 1
 		if seen + step > units {
 			return i
@@ -289,7 +294,7 @@ from_utf16 :: proc(f: ^Field, units: int) -> int {
 			return i
 		}
 	}
-	return len(f.buf)
+	return len(text)
 }
 
 // utf16_len is the length of the text in UTF-16 units.

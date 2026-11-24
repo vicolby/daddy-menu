@@ -35,6 +35,17 @@ STATUS_RADIUS :: STATUS_DOT / 2
 // Card border width.
 CARD_BORDER :: f32(1)
 
+// The composer's field: its inset from the popover edge, the padding inside it, its corner radius, its border, the gap
+// between it and the status row under it, the width of the caret, and the thickness of the line under marked text.
+FIELD_INSET :: f32(8)
+FIELD_PADDING_X :: f32(10)
+FIELD_PADDING_Y :: f32(6)
+FIELD_RADIUS :: f32(8)
+FIELD_BORDER :: f32(1)
+FIELD_STATUS_GAP :: f32(4)
+CARET_WIDTH :: f32(1)
+MARKED_UNDERLINE :: f32(1)
+
 // ELLIPSIS ends a label cut short.
 ELLIPSIS :: "…"
 
@@ -86,6 +97,11 @@ Role :: enum u8 {
 	Status_Unavailable,
 	Status_Sign_In_Required,
 	Status_Stale,
+	// Selection is the highlight behind selected text, Focus the ring of the focused field and the running turn's
+	// dot, and Failure the dot of a turn that failed.
+	Selection,
+	Focus,
+	Failure,
 }
 
 ACCENT :: Color{0.1, 0.45, 0.95, 1}
@@ -107,6 +123,9 @@ COLORS := [Appearance][Role]Color {
 		.Status_Unavailable      = {0.55, 0.55, 0.58, 1},
 		.Status_Sign_In_Required = {0.95, 0.6, 0.1, 1},
 		.Status_Stale            = {0.9, 0.75, 0.2, 1},
+		.Selection               = {0.1, 0.45, 0.95, 0.25},
+		.Focus                   = ACCENT,
+		.Failure                 = {0.85, 0.25, 0.25, 1},
 	},
 	.Dark = {
 		.Text                    = {1, 1, 1, 0.92},
@@ -122,6 +141,9 @@ COLORS := [Appearance][Role]Color {
 		.Status_Unavailable      = {0.65, 0.65, 0.68, 1},
 		.Status_Sign_In_Required = {1, 0.68, 0.2, 1},
 		.Status_Stale            = {0.95, 0.82, 0.3, 1},
+		.Selection               = {0.3, 0.55, 1, 0.4},
+		.Focus                   = ACCENT,
+		.Failure                 = {1, 0.4, 0.4, 1},
 	},
 }
 

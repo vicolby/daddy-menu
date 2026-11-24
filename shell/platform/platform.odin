@@ -24,6 +24,10 @@ Events :: struct {
 	visibility_changed: proc(data: rawptr, visible: bool),
 	display_tick:       proc(data: rawptr),
 	mouse_pressed:      proc(data: rawptr, x, y: f32),
+	// mouse_dragged, when set, is the pointer moving with the left button down, after a mouse_pressed.
+	mouse_dragged:      proc(data: rawptr, x, y: f32),
+	// text is the text field the popover's keys and input methods work on.
+	text:               Text_Client,
 }
 
 foreign import libsystem "system:System"
@@ -44,13 +48,13 @@ SCREEN_MARGIN :: 8
 CORNER_RADIUS :: 10
 TRAY_SYMBOL :: "square.grid.2x2"
 
-@(private = "file")
+@(private)
 KEY_ESCAPE :: 53
 
 @(private = "file")
 msg_send :: intrinsics.objc_send
 
-@(private = "file")
+@(private)
 State :: struct {
 	ctx:             runtime.Context,
 	events:          Events,
@@ -60,10 +64,12 @@ State :: struct {
 	monitor_handler: ^NSF.Block,
 	target:          ^NS.Object,
 	display_link:    ^NS.Object,
+	// text_view is the first responder of the popover, which takes its key presses.
+	text_view:       ^NS.View,
 	visible:         bool,
 }
 
-@(private = "file")
+@(private)
 state: State
 
 @(objc_class = "NSStatusBar")
@@ -85,7 +91,7 @@ Visual_Effect_View :: struct {
 }
 
 @(objc_class = "NSEvent")
-@(private = "file")
+@(private)
 Event :: struct {
 	using _: NS.Object,
 }
@@ -188,6 +194,9 @@ show :: proc() {
 	}
 	msg_send(nil, state.panel, "setFrame:display:", popover_frame(), NS.BOOL(false))
 	msg_send(nil, state.panel, "makeKeyAndOrderFront:", rawptr(nil))
+	if state.text_view != nil {
+		msg_send(NS.BOOL, state.panel, "makeFirstResponder:", state.text_view)
+	}
 	msg_send(nil, state.button, "highlight:", NS.BOOL(true))
 	// Clicks in other apps reach this process only while the popover is open, so a closed popover costs nothing.
 	state.monitor = msg_send(^NS.Object, Event, "addGlobalMonitorForEventsMatchingMask:handler:", MASK_MOUSE_DOWN, state.monitor_handler)
@@ -202,6 +211,10 @@ hide :: proc() {
 		return
 	}
 	state.visible = false
+	if state.text_view != nil {
+		// The input method forgets a composition the popover closes on.
+		msg_send(nil, msg_send(^NS.Object, state.text_view, "inputContext"), "discardMarkedText")
+	}
 	msg_send(nil, state.panel, "orderOut:", rawptr(nil))
 	msg_send(nil, state.button, "highlight:", NS.BOOL(false))
 	msg_send(nil, Event, "removeMonitor:", state.monitor)
@@ -239,6 +252,9 @@ attach_layer :: proc(layer: ^Object) {
 	msg_send(nil, host, "setWantsLayer:", NS.BOOL(true))
 	msg_send(nil, layer, "setContentsScale:", msg_send(NS.Float, state.panel, "backingScaleFactor"))
 	msg_send(nil, background, "addSubview:", host)
+	// The text view goes over the layer, so it takes the clicks and the keys.
+	state.text_view = make_text_view(bounds)
+	msg_send(nil, background, "addSubview:", state.text_view)
 	// The view that owns the display link must be in a window, so the link is made here, paused until asked.
 	state.display_link = msg_send(^NS.Object, host, "displayLinkWithTarget:selector:", state.target, ObjC.sel_registerName("displayLinkTick:"))
 	msg_send(nil, state.display_link, "setPaused:", NS.BOOL(true))
@@ -358,7 +374,7 @@ can_become_key_window :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> NS.BOOL {
 	return true
 }
 
-// key_down handles Escape. The popover has no other keyboard input yet.
+// key_down handles Escape for a window with no text view as its first responder.
 @(private = "file")
 key_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	context = state.ctx
@@ -369,7 +385,7 @@ key_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 
 // mouse_down reports a click in the popover. AppKit measures y up from the bottom of the window; the shell measures it
 // down from the top.
-@(private = "file")
+@(private)
 mouse_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	context = state.ctx
 	if state.events.mouse_pressed == nil {

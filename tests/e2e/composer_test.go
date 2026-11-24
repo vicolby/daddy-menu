@@ -44,7 +44,9 @@ type buildError struct {
 	out []byte
 }
 
-func (e *buildError) Error() string { return "build fakeagent: " + e.err.Error() + "\n" + string(e.out) }
+func (e *buildError) Error() string {
+	return "build fakeagent: " + e.err.Error() + "\n" + string(e.out)
+}
 
 // composerLine is the composer query's one line.
 func composerLine(d *driver) string {

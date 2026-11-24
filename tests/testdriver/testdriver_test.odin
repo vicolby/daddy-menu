@@ -119,14 +119,16 @@ a_tree_put_while_open_is_drawn_and_the_same_tree_again_is_not :: proc(t: ^testin
 	setup(&r)
 	defer teardown(&r)
 
+	// Opening paints the composer, which is a frame of its own.
 	say(&r, "open-popover")
+	testing.expect_value(t, r.d.recording.frames, 1)
 	tree := column("hi")
 	testing.expect_value(t, say(&r, strings.concatenate({"put-tree w ", tree}, context.temp_allocator)).head, "ok stored")
-	testing.expect_value(t, r.d.recording.frames, 1)
-	testing.expect_value(t, say(&r, strings.concatenate({"put-tree w ", tree}, context.temp_allocator)).head, "ok unchanged")
-	testing.expect_value(t, r.d.recording.frames, 1)
-	testing.expect_value(t, say(&r, strings.concatenate({"put-tree w ", column("ho")}, context.temp_allocator)).head, "ok stored")
 	testing.expect_value(t, r.d.recording.frames, 2)
+	testing.expect_value(t, say(&r, strings.concatenate({"put-tree w ", tree}, context.temp_allocator)).head, "ok unchanged")
+	testing.expect_value(t, r.d.recording.frames, 2)
+	testing.expect_value(t, say(&r, strings.concatenate({"put-tree w ", column("ho")}, context.temp_allocator)).head, "ok stored")
+	testing.expect_value(t, r.d.recording.frames, 3)
 	testing.expect_value(t, r.d.store.counters.subtree_layouts, 1)
 }
 
@@ -179,7 +181,7 @@ counters_report_the_store_and_the_painter :: proc(t: ^testing.T) {
 	joined := strings.join(got.body, "\n", context.temp_allocator)
 	testing.expect(t, strings.contains(joined, "puts 1\n"))
 	testing.expect(t, strings.contains(joined, "full_layouts 1\n"))
-	testing.expect(t, strings.contains(joined, "painted_frames 1\n"))
+	testing.expect(t, strings.contains(joined, "painted_frames 2\n"))
 	testing.expect(t, strings.contains(joined, "glyphs_rasterized "))
 }
 

@@ -17,7 +17,14 @@
 //	host-state <widget> <state>   show loading or stopped in the widget's place until its next tree
 //	remove <widget>               drop a widget, as the core's widget-removed message does
 //	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center, and send it to the core
-//	type <text>                   record non-empty text while the popover is visible
+//	type <text>                   type text into the composer, as an input method's final text does: "ok", or "ok ignored" while a turn runs
+//	compose <text>                set the composer's marked text, an input method's composition in progress
+//	commit-compose, cancel-compose  commit or drop the composition
+//	key <name>                    a key command: submit, delete-backward, delete-forward, delete-word-backward, delete-to-start,
+//	                              move-left, move-right, move-word-left, move-word-right, move-home, move-end, select-left,
+//	                              select-right, select-word-left, select-word-right, select-home, select-end, or select-all
+//	submit                        press Enter in the composer: "ok sent", or "ok ignored" when it sends nothing
+//	composer                      the composer's state, status, text, caret, selection and marked range, as one line
 //	core-state                    the store's displayed state: connected, restarting, or down
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, pending, painted, and host state
 //	tree-bytes <widget>           the retained tree as hex
@@ -34,6 +41,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "../atlas"
+import "../composer"
 import "../draw"
 import "../input"
 import "../layout"
@@ -41,6 +49,7 @@ import "../popover"
 import "../kit"
 import "../retained"
 import "../session"
+import "../textfield"
 
 // SCALE is the backing scale of the driver's window.
 SCALE :: 1
@@ -56,6 +65,8 @@ Driver :: struct {
 	recording:    draw.Recording_Painter,
 	measurer:     layout.Fixed_Measurer,
 	events:       [dynamic]string,
+	// composer is the popover's text field and turn status, shown in the store's top region.
+	composer:     composer.Composer,
 	// frame_wanted is the popover asking its window for a frame, which the driver paints once the command is done.
 	frame_wanted: bool,
 }
@@ -69,6 +80,25 @@ init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 	}
 	retained.init(&d.store, layout.fixed_measurer(&d.measurer), 0)
 	d.text_ready = atlas.text_init(&d.text)
+	composer.init(&d.composer, composer.Host {
+		data = d,
+		send = proc(data: rawptr, text: string) -> bool {
+			return popover.submit((^Driver)(data).popover, text)
+		},
+		changed = proc(data: rawptr) {
+			d := (^Driver)(data)
+			retained.top_changed(&d.store)
+			if popover.is_visible(d.popover) {
+				d.frame_wanted = true
+			}
+		},
+	})
+	composer.set_measurer(&d.composer, layout.fixed_measurer(&d.measurer))
+	retained.set_top(&d.store, retained.Top{data = &d.composer, height = composer_height, emit = composer.emit_region})
+}
+
+composer_height :: proc(data: rawptr) -> f32 {
+	return composer.height((^composer.Composer)(data))
 }
 
 destroy :: proc(d: ^Driver) {
@@ -76,6 +106,7 @@ destroy :: proc(d: ^Driver) {
 		atlas.text_destroy(&d.text)
 	}
 	retained.destroy(&d.store)
+	composer.destroy(&d.composer)
 	draw.destroy_recording(&d.recording)
 	for event in d.events {
 		delete(event)
@@ -92,11 +123,13 @@ window :: proc(d: ^Driver) -> popover.Window {
 			width, _, _ := d.popover.window.size(d)
 			retained.set_width(&d.store, f32(width))
 			retained.set_visible(&d.store, true)
+			composer.set_focused(&d.composer, true)
 			popover.visibility_changed(d.popover, true)
 		},
 		hide = proc(data: rawptr) {
 			d := (^Driver)(data)
 			retained.set_visible(&d.store, false)
+			composer.set_focused(&d.composer, false)
 			popover.visibility_changed(d.popover, false)
 		},
 		size = proc(_: rawptr) -> (width, height, scale: f64) {
@@ -173,7 +206,7 @@ print :: proc(reply: Reply) {
 
 // execute runs one command. The caller must call paint_wanted before printing the reply.
 execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
-	if session.drain(d.inbox, &d.store) && popover.is_visible(d.popover) {
+	if session.drain(d.inbox, &d.store, &d.composer) && popover.is_visible(d.popover) {
 		d.frame_wanted = true
 	}
 	name, rest := split_word(command)
@@ -204,6 +237,27 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		return click(d, rest, allocator)
 	case "type":
 		return type_text(d, rest, allocator)
+	case "compose":
+		return compose_text(d, rest)
+	case "commit-compose", "cancel-compose":
+		if !popover.is_visible(d.popover) {
+			return {err = "the popover is not visible"}
+		}
+		if name == "commit-compose" {
+			composer.unmark_text(&d.composer)
+		} else {
+			composer.cancel_marked_text(&d.composer)
+		}
+		return {head = "ok"}
+	case "key":
+		return press_key(d, rest, allocator)
+	case "submit":
+		if !popover.is_visible(d.popover) {
+			return {err = "the popover is not visible"}
+		}
+		return {head = "ok sent" if composer.submit(&d.composer) else "ok ignored"}
+	case "composer":
+		return composer_line(d, allocator)
 	case "tree-summary":
 		return tree_summary(d, rest, allocator)
 	case "tree-bytes":
@@ -319,8 +373,88 @@ type_text :: proc(d: ^Driver, text: string, allocator := context.allocator) -> R
 	if !popover.is_visible(d.popover) {
 		return {err = "the popover is not visible"}
 	}
+	if !composer.editable(&d.composer) {
+		return {head = "ok ignored"}
+	}
+	composer.insert_text(&d.composer, text)
 	append(&d.events, fmt.aprintf("type text=%q", text))
 	return {head = "ok"}
+}
+
+compose_text :: proc(d: ^Driver, text: string) -> Reply {
+	if text == "" {
+		return {err = "usage: compose <text>"}
+	}
+	if !popover.is_visible(d.popover) {
+		return {err = "the popover is not visible"}
+	}
+	if !composer.editable(&d.composer) {
+		return {head = "ok ignored"}
+	}
+	composer.set_marked_text(&d.composer, text, {len(text), len(text)})
+	return {head = "ok"}
+}
+
+// press_key runs the key command called name, as a platform key binding would.
+press_key :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
+	name, _ := split_word(args)
+	if name == "" {
+		return {err = "usage: key <name>"}
+	}
+	if !popover.is_visible(d.popover) {
+		return {err = "the popover is not visible"}
+	}
+	for command in composer.Command {
+		spelled, _ := strings.replace_all(strings.to_lower(fmt.tprintf("%v", command), context.temp_allocator), "_", "-", context.temp_allocator)
+		if spelled != name {
+			continue
+		}
+		if command != .Submit && !composer.editable(&d.composer) && is_edit(command) {
+			return {head = "ok ignored"}
+		}
+		composer.run_command(&d.composer, command)
+		return {head = "ok"}
+	}
+	return {err = fmt.aprintf("unknown key %q", name, allocator = allocator)}
+}
+
+// is_edit is whether command changes the text, which a turn in flight does not allow.
+is_edit :: proc(command: composer.Command) -> bool {
+	#partial switch command {
+	case .Delete_Backward, .Delete_Forward, .Delete_Word_Backward, .Delete_To_Start:
+		return true
+	}
+	return false
+}
+
+// composer_line is the composer's state as one query line.
+composer_line :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
+	c := &d.composer
+	spell :: proc(value: $T) -> string {
+		out, _ := strings.replace_all(strings.to_lower(fmt.tprintf("%v", value), context.temp_allocator), "_", "-", context.temp_allocator)
+		return out
+	}
+	status := composer.status(c)
+	selection := textfield.selection(&c.field)
+	marked := "none"
+	if range, has := c.field.marked.?; has {
+		marked = fmt.tprintf("%d,%d", range.start, range.end)
+	}
+	body := make([]string, 1, allocator)
+	body[0] = fmt.aprintf(
+		"state=%s tone=%s status=%q text=%q caret=%d selection=%d,%d marked=%s can_submit=%t",
+		spell(composer.state(c)),
+		spell(status.tone),
+		status.text,
+		textfield.display(&c.field),
+		textfield.caret(&c.field),
+		selection.start,
+		selection.end,
+		marked,
+		composer.can_submit(c),
+		allocator = allocator,
+	)
+	return {head = "ok 1", body = body}
 }
 
 tree_summary :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {

@@ -22,6 +22,9 @@ type Request struct {
 	SessionID string
 	// Prompt is the composer text.
 	Prompt string
+	// Guidance is the agent prompt the core sends with every turn, apart from the user's text. An adapter delivers it
+	// as the CLI's own system prompt where it has one, so the user's text reaches the agent unchanged.
+	Guidance string
 }
 
 // UpdateKind is what an update reports.

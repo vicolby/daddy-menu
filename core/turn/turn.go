@@ -13,6 +13,7 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/changesession"
+	"github.com/vicolby/daddy-menu/core/guidance"
 	"github.com/vicolby/daddy-menu/core/wire"
 )
 
@@ -105,7 +106,7 @@ func (r *Runner) run(ctx context.Context, text string) {
 	r.mu.Lock()
 	sessionID := r.sessionID
 	r.mu.Unlock()
-	end := r.cfg.Agent.Run(ctx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text}, func(u agent.Update) {
+	end := r.cfg.Agent.Run(ctx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
 		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
 	})
 

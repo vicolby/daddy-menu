@@ -1162,3 +1162,31 @@ func TestNoCredentialIsCopiedOrShown(t *testing.T) {
 		})
 	}
 }
+
+func TestTheGuidanceRidesTheTurnAsAnAppendedSystemPrompt(t *testing.T) {
+	const guidance = "Read AGENTS.md first.\nNever fabricate data."
+	r := newRig(t)
+	var updates []agent.Update
+	end, kind := r.adapter.Turn(context.Background(), agent.Request{
+		Workspace: r.workspace, Prompt: "fixture success\nmake a clock widget", Guidance: guidance,
+	}, func(u agent.Update) { updates = append(updates, u) })
+	if end.Reason != agent.StopCompleted || kind != "" {
+		t.Fatalf("end %+v kind %q", end, kind)
+	}
+	inv := r.invocations()
+	i := slices.Index(inv[0].Args, "--append-system-prompt")
+	if i < 0 || i+1 >= len(inv[0].Args) || inv[0].Args[i+1] != guidance {
+		t.Fatalf("the guidance must be the appended system prompt: %q", inv[0].Args)
+	}
+	if !strings.HasPrefix(inv[0].Prompt, "fixture success\nmake a clock widget") || strings.Contains(inv[0].Prompt, "AGENTS.md") {
+		t.Fatalf("the request on stdin must be the user's text alone: %q", inv[0].Prompt)
+	}
+}
+
+func TestATurnWithoutGuidanceAppendsNoSystemPrompt(t *testing.T) {
+	r := newRig(t)
+	r.run(context.Background(), "success", "")
+	if inv := r.invocations(); slices.Contains(inv[0].Args, "--append-system-prompt") {
+		t.Fatalf("unexpected system prompt: %q", inv[0].Args)
+	}
+}

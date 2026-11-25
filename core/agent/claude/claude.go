@@ -122,7 +122,7 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, bin, args(settingsFile.Name(), req.SessionID)...)
+	cmd := exec.CommandContext(runCtx, bin, args(settingsFile.Name(), req.SessionID, req.Guidance)...)
 	cmd.Dir = workspace
 	cmd.Env = append(os.Environ(), "PATH="+path)
 	cmd.Env = append(cmd.Env, a.cfg.Env...)
@@ -136,7 +136,7 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return killProcessTree(cmd.Process.Pid) }
 	cmd.WaitDelay = killDelay
-	// The prompt goes in on stdin, so it is neither parsed as a flag nor visible in the process list.
+	// The user's text goes in on stdin, so it is neither parsed as a flag nor visible in the process list.
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -255,7 +255,8 @@ func (a *Adapter) configDir() string {
 //	--strict-mcp-config          with no --mcp-config, no MCP servers at all
 //	--disable-slash-commands     no skills and no slash commands
 //	--permission-mode            no permission prompts; the change session is the safety boundary
-func args(settingsPath, sessionID string) []string {
+//	--append-system-prompt       the guidance, which is not a secret, so it is safe in argv; the user's text stays on stdin
+func args(settingsPath, sessionID, guidance string) []string {
 	a := []string{
 		"-p",
 		"--output-format", "stream-json",
@@ -265,6 +266,9 @@ func args(settingsPath, sessionID string) []string {
 		"--strict-mcp-config",
 		"--disable-slash-commands",
 		"--permission-mode", "bypassPermissions",
+	}
+	if guidance != "" {
+		a = append(a, "--append-system-prompt", guidance)
 	}
 	if sessionID != "" {
 		a = append(a, "--resume", sessionID)

@@ -1,6 +1,111 @@
 # Extension workspace
 
-These instructions are a placeholder until the workspace guidance is written.
+You are the embedded agent of daddy-menu. This directory is the extension workspace, the only place you edit.
+A request becomes a widget: a new extension directory here, built against the SDK in `sdk/`.
+The host builds each extension into WebAssembly modules and shows its widget in the menu bar popover as soon as the files land.
+The user can undo your whole turn, so make the change complete and keep it to what was asked.
 
-Each extension is a directory `<id>/` holding Go source built against the SDK in `sdk/`.
-The host restores `AGENTS.md`, `sdk/`, and `starter/` on every launch, so edits to them do not last.
+## What you may edit
+
+- Create or edit `<id>/` directories, where `<id>` is a short lowercase name for the widget, such as `clock`.
+- Never edit `AGENTS.md`, `sdk/`, or `starter/`. The host restores them on every launch, so edits to them do not last.
+- Never delete or rewrite an extension the request does not name. Add only the widget that was asked for.
+- Do not write outside this directory. An extension reaches anything else only through the SDK's server host functions.
+
+## Extension layout
+
+```
+<id>/go.mod          module file, see below
+<id>/view/main.go    the view module: describes what the widget shows (required)
+<id>/server/main.go  the server module: privileged work behind named actions (optional)
+```
+
+- `<id>/go.mod`: copy `starter/go.mod`, and change only its `module` line to `<id>`. It points the SDK import at `sdk/`.
+- Each of `<id>/view/main.go` and `<id>/server/main.go` is `package main` with an empty `func main() {}`. The host builds each as its own module.
+- Start the view from `starter/view/main.go`: keep its `render` export exactly, and change what `Render` returns.
+- Shared code goes in a package inside `<id>/` that both modules import. Keep modules small: each has 16 MiB of memory.
+- Import the SDK as `github.com/vicolby/daddy-menu/sdk/view`, `github.com/vicolby/daddy-menu/sdk/widget`, and `github.com/vicolby/daddy-menu/sdk/server`.
+- Type-check your work with `go vet ./...` inside `<id>/`. The host rebuilds a module whenever its files change and shows a build failure in the widget's place, so a widget that does not appear has a source error to fix.
+
+## The view module
+
+A view describes what to show. It never paints, and it cannot reach the network, a process, or a file.
+
+- `render` returns the encoded tree of `view.Finish(Render())`, as `starter/view/main.go` does. `render` is pure: it reads module variables and builds a tree. It runs often, so keep it cheap.
+- Build the tree with nested constructors from `view`:
+  - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
+  - Text: `view.Text`.
+  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.Progress` (a fraction from 0 to 1), and `view.Status`.
+  - `view.Node.Key` gives a node a key that stays with it when siblings move. Put one on every list item. Keys must be unique among siblings, or `view.Finish` returns `view.ErrDuplicateKey`. A zero node returns `view.ErrInvalidNode`.
+  - Text must be valid UTF-8.
+- `view.Status` takes one of `abi.StateOK`, `abi.StateUnavailable`, `abi.StateSignInRequired`, or `abi.StateStale`, from `github.com/vicolby/daddy-menu/sdk/abi`, and a label.
+- `view.Button` takes a label, a handler number you choose, and a payload of bytes. A press reaches `on_event` with that handler and payload.
+
+### Events and server data
+
+A widget that handles events or answers imports `widget`. Set both handlers from `init`:
+
+- `widget.OnEvent` sets the handler of type `func(*widget.Context, view.Event)`. The `view.Event` has a `Kind`, and for a press its `Handler` and `Payload`. `view.DecodeEvent` is the decoder the SDK already applied for you, so you never call it.
+- `view.EventShown` arrives when the widget is shown: at launch, when the popover opens, when the widget is new, and after a rebuild. Fetch fresh data here.
+- `view.EventPress` arrives when the user presses a `view.Button`.
+- `widget.Context.Invoke` asks a server action of this extension to run with input bytes and returns a `widget.Request` at once. `widget.Context.InvokeExtension` does the same for another extension's server, and an empty extension name means this one.
+- It is legal to invoke only while `OnEvent` runs. Never invoke from `render` or from `OnMessage`: that traps and the widget is cut off.
+- `widget.OnMessage` sets the handler for answers. A `widget.Message` carries the `ID` of its `widget.Request`, an `Err` that is empty on success, and the `Output` bytes. Store the result in module variables, and let `render` draw it.
+- Every `OnEvent` and `OnMessage` call is followed by a `render`.
+- Set an initial state before any answer arrives, and say it is loading. The first frame never waits for data.
+- Module variables live as long as the module does and are lost when it is rebuilt, so treat them as a cache, and never as the only copy of anything the user must keep.
+
+## The server module
+
+Only a server module reaches the network, processes, and files. Its actions are named, take bytes, and return bytes.
+
+- `server.Action` registers a handler `func(input []byte) ([]byte, error)` under a name. Call it from `init`. A name registered twice panics.
+- A returned error becomes the `Err` of the view's `widget.Message`, so it must say what went wrong in words a person can act on, and never carry a secret.
+- Return a small, normalized result, such as JSON the view parses with `encoding/json`. Only that output crosses into the view, so a token, a header, or a raw provider response stays here.
+- `server.Log` writes a line to the extension log, and `server.Now` is the host clock. Both are legal from `init` and from an action. Never log a secret.
+- `server.Get`, `server.Post`, `server.Do`, `server.Exec`, `server.ReadFile`, and `server.WriteFile` run only inside an action handler. A call from `init`, or from any other part of the module, traps, and the host cuts the module off.
+- HTTP: `server.Get` and `server.Post` are the short forms of `server.Do`, which takes a `server.Request` (method, absolute `http` or `https` URL, `server.Header`, body) and returns a `server.Response` (`StatusCode`, `Header`, `Body`).
+  - A `server.Header` has `Header.Add`, `Header.Set`, and `Header.Get`.
+  - Redirects are not followed, so a 3xx is the response. A non-2xx status is not an error: check `StatusCode`.
+  - A host failure is a `*server.HTTPError`. Test it with `errors.Is` against `server.ErrLimit`, `server.ErrTimeout`, `server.ErrNetwork`, or `server.ErrInvalid`. The `server.HTTPErrorKind` of the error is one of `server.KindLimit`, `server.KindTimeout`, `server.KindNetwork`, or `server.KindInvalid`.
+  - Without the host, such as under `go vet` or `go test`, `server.Do` returns `server.ErrNoHost`.
+- Processes: `server.Exec` runs an argument vector directly, not through `sh`, and returns a `server.ExecResult` (`ExitCode`, `Stdout`, `Stderr`). A non-zero exit code is not an error. Options go in `server.ExecOptions` (`Env`, `Stdin`). To use `sh`, pass `sh`, `-c`, and the script as the arguments.
+- Files: `server.ReadFile` and `server.WriteFile` read or replace one whole file. The path must be absolute, with no `~` and no environment variables, and `WriteFile` creates no directory.
+- Failures of `server.Exec`, `server.ReadFile`, and `server.WriteFile` are a `*server.HostError`. It matches `fs.ErrNotExist`, `fs.ErrPermission`, `server.ErrLimit`, and `server.ErrInvalid` through `errors.Is`.
+
+## Limits
+
+The host enforces these. Past a hard limit the module is cut off and the widget shows that it stopped responding.
+
+- `render`, `OnEvent`, and `OnMessage`: 50 ms each, with 2 ms reported as slow. Do no parsing or waiting in them beyond small, bounded work.
+- Module start (`init` and package initializers): 50 ms.
+- A server action: 20 s, one call at a time per server module.
+- Per action: 16 HTTP requests, at 10 s each, with a 4 MiB response body. Up to 4 processes, at 10 s each, with 1 MiB each of stdout and stderr. A file read or written is at most 1 MiB, whole.
+- An over-limit call fails with `server.ErrLimit` instead of returning part of the data. Never parse a partial response as if it were whole.
+- Each module has 16 MiB of memory.
+- Opening the popover fetches nothing on its own. Fetch on `view.EventShown` or on a press, and do not poll.
+
+## Truthful states
+
+The widget tells the truth about what it knows.
+
+- Show real data, or say why you cannot. Never fabricate, mock, or silently substitute data, and never leave a placeholder that looks like a reading.
+- Unavailable: the real source cannot be read, because it failed, timed out, or answered something unexpected. Show `abi.StateUnavailable` with a short reason that comes from the error.
+- Sign-in required: the source needs the user to authenticate first. Show `abi.StateSignInRequired` and say what to do. Do not ask for, store, or print a credential in the widget.
+- Stale: the data shown is no longer current, such as the last good reading kept after a refresh failed. Show `abi.StateStale` with when it was read. Show a kept value only when the module itself read it.
+- Show `abi.StateOK` only for data that was read and checked.
+- Parse defensively. A field that is missing or of an unexpected type is unavailable, never zero.
+
+## Build it against the real source
+
+1. Inspect the real source before you write a parser. Run the command, request the URL, or read the file yourself, with your own tools, and look at what comes back: the fields, their types, the empty and the error cases.
+2. Write the parser for what you saw, not for what the source probably returns.
+3. Verify the finished widget against that same source before you report done. Run the server's logic, or the same command or request, and compare what the widget would show with the source's own output. Reasoning about a response shape on paper is not verification.
+4. Check the failure paths too: the source missing, a non-2xx answer, empty output, and an unexpected shape each show an explicit state.
+5. If you cannot reach the source from here, say so, and do not guess its shape.
+
+## Finishing
+
+- Run `go vet ./...` inside `<id>/` and fix what it reports.
+- Leave no scratch files, logs, or build output in the workspace.
+- Report what you built and what you verified it against, and say plainly anything you could not verify.

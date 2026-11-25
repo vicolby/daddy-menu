@@ -9,6 +9,7 @@ package session
 
 import "core:strings"
 import "core:sync"
+import "../composer"
 import "../retained"
 import wire "../wire"
 
@@ -77,8 +78,15 @@ is_widget_message :: proc(msg: wire.Message) -> bool {
 	return false
 }
 
-// drain applies every pushed message to the store, on the store's thread, and reports whether any changed what it holds.
-drain :: proc(i: ^Inbox, s: ^retained.Store) -> (changed: bool) {
+// is_core_message is whether msg is one the shell takes from the core: a widget message, or a turn's status or result.
+is_core_message :: proc(msg: wire.Message) -> bool {
+	return is_widget_message(msg) || composer.is_turn_message(msg)
+}
+
+// drain applies every pushed message to the store, and a turn's messages to the composer, on the store's thread, and
+// reports whether any changed what either holds. A core that restarts or goes down ends the turn the composer was
+// waiting on, since that turn's result will not come. Without a composer, turn messages are dropped.
+drain :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer = nil) -> (changed: bool) {
 	batch: [dynamic]Item
 	defer delete(batch)
 	{
@@ -88,9 +96,19 @@ drain :: proc(i: ^Inbox, s: ^retained.Store) -> (changed: bool) {
 	for item in batch {
 		switch v in item {
 		case wire.Message:
-			changed |= apply(s, v)
+			if composer.is_turn_message(v) {
+				if c != nil {
+					changed |= composer.apply(c, v)
+				}
+			} else {
+				changed |= apply(s, v)
+			}
 		case Core_Change:
 			changed |= retained.set_core_state(s, v.state, v.reason)
+			if c != nil && v.state != .Connected && composer.state(c) != .Idle {
+				composer.core_lost(c)
+				changed = true
+			}
 		}
 		discard(item)
 	}

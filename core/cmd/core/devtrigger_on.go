@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/agent/fake"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/wire"
 )
@@ -19,6 +21,22 @@ import (
 // devTriggerEnv turns the development trigger on in a build made with the devtrigger tag.
 // The signal protocol and live-run setup are documented in tests/e2e/doc.go.
 const devTriggerEnv = "DM_DEV_TRIGGER"
+
+// fakeAgentEnv names the scripted fake agent helper that stands in for the real agent in a build made with the
+// devtrigger tag, so a test can run a turn without a model. The helper is the one the turn runner's tests use, and the
+// prompt is its script.
+const fakeAgentEnv = "DM_FAKE_AGENT"
+
+// devAgent is the agent a turn runs: the scripted fake agent when fakeAgentEnv names one, and real otherwise.
+// The release build has no such code.
+func devAgent(real agent.Agent, stderr io.Writer) agent.Agent {
+	command := os.Getenv(fakeAgentEnv)
+	if command == "" {
+		return real
+	}
+	fmt.Fprintf(stderr, "core: dev agent: running turns with the scripted fake agent %s\n", command)
+	return fake.Adapter{Command: command}
+}
 
 // devTrigger wraps the registry's output to hold trees back, and returns the hook that arms the signals once the
 // registry exists. The release build has no such code.

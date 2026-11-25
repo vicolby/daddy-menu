@@ -11,6 +11,8 @@ Fake :: struct {
 	hides:  int,
 	frames: int,
 	sent:   [dynamic]wire.Message,
+	// connected is whether the link has a wire. Setup makes it true.
+	connected: bool,
 }
 
 fake_window :: proc(f: ^Fake) -> popover.Window {
@@ -40,14 +42,20 @@ fake_window :: proc(f: ^Fake) -> popover.Window {
 fake_link :: proc(f: ^Fake) -> popover.Link {
 	return {
 		data = f,
-		send = proc(data: rawptr, msg: wire.Message) {
-			append(&(^Fake)(data).sent, msg)
+		send = proc(data: rawptr, msg: wire.Message) -> bool {
+			f := (^Fake)(data)
+			if !f.connected {
+				return false
+			}
+			append(&f.sent, msg)
+			return true
 		},
 	}
 }
 
 setup :: proc(p: ^popover.Popover, f: ^Fake) {
 	f.p = p
+	f.connected = true
 	popover.init(p, fake_window(f), fake_link(f))
 }
 
@@ -147,4 +155,29 @@ opening_requests_one_frame_and_hidden_changes_request_none :: proc(t: ^testing.T
 	testing.expect_value(t, f.frames, 1)
 	popover.open(&p)
 	testing.expect_value(t, f.frames, 2)
+}
+
+@(test)
+a_submit_goes_to_the_core_as_a_turn :: proc(t: ^testing.T) {
+	p: popover.Popover
+	f: Fake
+	defer delete(f.sent)
+	setup(&p, &f)
+	testing.expect(t, popover.submit(&p, "add a clock"))
+	if testing.expect_value(t, len(f.sent), 1) {
+		submit, ok := f.sent[0].(wire.Turn_Submit)
+		testing.expect(t, ok)
+		testing.expect_value(t, submit.text, "add a clock")
+	}
+}
+
+@(test)
+a_submit_with_no_wire_reports_that_the_core_never_heard_it :: proc(t: ^testing.T) {
+	p: popover.Popover
+	f: Fake
+	defer delete(f.sent)
+	setup(&p, &f)
+	f.connected = false
+	testing.expect(t, !popover.submit(&p, "add a clock"))
+	testing.expect_value(t, len(f.sent), 0)
 }

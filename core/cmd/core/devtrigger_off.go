@@ -6,8 +6,15 @@ import (
 	"context"
 	"io"
 
+	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/registry"
 )
+
+// devAgent is the release build's no-op: a turn always runs the real agent, whatever the environment says.
+// The scripted fake agent lives in devtrigger_on.go, behind the devtrigger build tag.
+func devAgent(real agent.Agent, _ io.Writer) agent.Agent {
+	return real
+}
 
 // devTrigger is the release build's no-op: the registry talks straight to out and nothing listens for a trigger.
 // The development trigger lives in devtrigger_on.go, behind the devtrigger build tag.

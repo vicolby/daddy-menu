@@ -40,6 +40,16 @@
 // that a later recovery tree is released. TestReleaseCoreIgnoresTheDevTrigger starts an untagged core with
 // the variable set and checks that the widget list is followed by both trees.
 //
+// # Composer turns
+//
+// The composer tests run a turn through the real shell, core, and change session without a model. The dev bundle's
+// core, built with the devtrigger tag, runs turns with the scripted fake agent that DM_FAKE_AGENT names, the helper in
+// tests/turn/testdata/fakeagent, whose script is the submitted text (script lines are separated by " ; "). They type
+// into the composer through the test driver, whose `type`, `compose`, `key`, `submit` and `composer` commands drive the
+// same editing model the platform's text input does, and read the running state, status text, and outcome back from the
+// composer and from the draw list. TestReleaseCoreIgnoresTheFakeAgent checks that a core built without the tag never
+// starts the helper.
+//
 // # Core restarts
 //
 // TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState, TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState

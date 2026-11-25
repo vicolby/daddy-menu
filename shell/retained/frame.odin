@@ -39,6 +39,9 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 	}
 	merge_damage(&list.damage)
 	if len(list.damage) > 0 {
+		if s.top.emit != nil && touches(layout.Rect{0, 0, s.width, s.top_next_h}, list.damage[:]) {
+			s.top.emit(s.top.data, s.width, list)
+		}
 		for e in s.order {
 			emit_entry(e, list.damage[:], list)
 		}
@@ -69,7 +72,13 @@ prepare :: proc(s: ^Store) {
 	s.prepared = true
 	clear(&s.damage)
 	append(&s.damage, ..s.vacated[:])
-	y: f32
+	y := top_height(s)
+	s.top_next_h = y
+	if s.top.emit != nil || s.top_drawn {
+		if s.force_full || s.top_dirty || y != s.top_painted_h {
+			append(&s.damage, layout.Rect{0, 0, s.width, max(y, s.top_painted_h)})
+		}
+	}
 	for e, i in s.order {
 		prepare_entry(s, e)
 		h := layout_of(e).nodes[0].rect.h
@@ -379,6 +388,9 @@ commit :: proc(s: ^Store) {
 		e.y = e.next_y
 		clear(&e.damage)
 	}
+	s.top_painted_h = s.top_next_h
+	s.top_drawn = s.top.emit != nil
+	s.top_dirty = false
 	s.force_full = false
 	s.prepared = false
 	clear(&s.damage)

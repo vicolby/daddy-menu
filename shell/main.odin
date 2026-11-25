@@ -7,6 +7,7 @@ import "core:path/filepath"
 import "core:thread"
 import CA "vendor:darwin/QuartzCore"
 import "atlas"
+import "composer"
 import "input"
 import "layout"
 import "metal"
@@ -15,6 +16,7 @@ import "popover"
 import "retained"
 import "session"
 import "supervisor"
+import "textfield"
 import wire "wire"
 
 Core :: struct {
@@ -27,6 +29,10 @@ Core :: struct {
 	// store holds every widget's tree. Only the main thread touches it; the supervise thread hands messages over in inbox.
 	store:      retained.Store,
 	inbox:      session.Inbox,
+	// composer is the text field and turn status at the top of the popover, shown through the store's top region.
+	composer:   composer.Composer,
+	// dragging_text is whether the left button went down in the composer, so a drag selects text.
+	dragging_text: bool,
 	fallback:   layout.Fixed_Measurer,
 	scale:      f32,
 	// notify, when set, is called from the supervise thread after a widget message or core state change is pushed to inbox.
@@ -67,8 +73,8 @@ main :: proc() {
 	supervisor.init(&core.supervisor, supervisor.real_clock(), supervisor.real_spawner(&process), supervisor.real_sockets(), socket)
 	link := popover.Link {
 		data = &core.supervisor,
-		send = proc(data: rawptr, msg: wire.Message) {
-			_ = supervisor.send((^supervisor.Supervisor)(data), msg)
+		send = proc(data: rawptr, msg: wire.Message) -> bool {
+			return supervisor.send((^supervisor.Supervisor)(data), msg).kind == .None
 		},
 	}
 
@@ -93,7 +99,7 @@ main :: proc() {
 	core.notify = proc(core: ^Core) {
 		platform.post(core, proc(data: rawptr) {
 			core := (^Core)(data)
-			if session.drain(&core.inbox, &core.store) {
+			if session.drain(&core.inbox, &core.store, &core.composer) {
 				paint(core)
 			}
 		})
@@ -116,6 +122,7 @@ main :: proc() {
 				measurer = layout.core_text_measurer(&core.text.shaper.styles)
 			}
 			retained.init(&core.store, measurer, f32(width))
+			start_composer(core, measurer)
 			if !metal.init(&core.painter, f32(width), f32(height), f32(scale), &core.text if core.text_ready else nil) {
 				fmt.eprintln("shell: no Metal device, the popover will not paint")
 				return
@@ -133,6 +140,11 @@ main :: proc() {
 		visibility_changed = proc(data: rawptr, visible: bool) {
 			core := (^Core)(data)
 			metal.set_visible(&core.painter, visible)
+			composer.set_focused(&core.composer, visible)
+			if !visible {
+				// The platform drops an input method's composition when the popover closes, so the field does too.
+				composer.cancel_marked_text(&core.composer)
+			}
 			if visible {
 				metal.set_appearance(&core.painter, .Dark if platform.dark_appearance() else .Light)
 				width, _, _ := platform.window_size()
@@ -146,10 +158,25 @@ main :: proc() {
 		},
 		mouse_pressed = proc(data: rawptr, x, y: f32) {
 			core := (^Core)(data)
-			if msg, ok := input.click(&core.store, x, y); ok {
-				popover.input(&core.popover, msg)
+			core.dragging_text = retained.in_top(&core.store, x, y)
+			if core.dragging_text {
+				composer.click(&core.composer, x)
+			} else {
+				// The input method drops its composition on any click, so the field commits it, or Enter would wait
+				// on a composition nothing will finish.
+				composer.unmark_text(&core.composer)
+				if msg, ok := input.click(&core.store, x, y); ok {
+					popover.input(&core.popover, msg)
+				}
 			}
 		},
+		mouse_dragged = proc(data: rawptr, x, y: f32) {
+			core := (^Core)(data)
+			if core.dragging_text {
+				composer.drag(&core.composer, x)
+			}
+		},
+		text = text_client(&core),
 	})
 }
 
@@ -167,7 +194,7 @@ supervise :: proc(core: ^Core) {
 	for {
 		switch e in supervisor.next(&core.supervisor) {
 		case wire.Message:
-			if session.is_widget_message(e) {
+			if session.is_core_message(e) {
 				session.push(&core.inbox, e)
 				if core.notify != nil {
 					core.notify(core)
@@ -207,5 +234,106 @@ report :: proc(state: supervisor.State) {
 		fmt.eprintfln("shell: core restarting attempt=%d delay=%v reason=%s", state.attempt, state.delay, state.reason)
 	case .Down:
 		fmt.eprintfln("shell: core down: %s", state.reason)
+	}
+}
+
+// start_composer puts the composer above the column of widgets. Its changes ask the store for a frame, and a submit goes
+// to the core through the popover.
+start_composer :: proc(core: ^Core, measurer: layout.Measurer) {
+	composer.init(&core.composer, composer.Host {
+		data = core,
+		send = proc(data: rawptr, text: string) -> bool {
+			return popover.submit(&(^Core)(data).popover, text)
+		},
+		changed = proc(data: rawptr) {
+			core := (^Core)(data)
+			retained.top_changed(&core.store)
+			if popover.is_visible(&core.popover) {
+				paint(core)
+			}
+		},
+	})
+	composer.set_measurer(&core.composer, measurer)
+	retained.set_top(&core.store, retained.Top {
+		data = &core.composer,
+		height = proc(data: rawptr) -> f32 {
+			return composer.height((^composer.Composer)(data))
+		},
+		emit = composer.emit_region,
+	})
+}
+
+// text_client is the composer as the platform's text input system sees it.
+text_client :: proc(core: ^Core) -> platform.Text_Client {
+	range_of :: proc(r: platform.Text_Range) -> textfield.Range {
+		return {r.start, r.end}
+	}
+	maybe_range :: proc(r: Maybe(platform.Text_Range)) -> Maybe(textfield.Range) {
+		if range, has := r.?; has {
+			return range_of(range)
+		}
+		return nil
+	}
+	return platform.Text_Client {
+		data = core,
+		insert = proc(data: rawptr, text: string, replace: Maybe(platform.Text_Range)) {
+			composer.insert_text_utf16(&(^Core)(data).composer, text, maybe_range(replace))
+		},
+		mark = proc(data: rawptr, text: string, selected: platform.Text_Range, replace: Maybe(platform.Text_Range)) {
+			composer.set_marked_text_utf16(&(^Core)(data).composer, text, range_of(selected), maybe_range(replace))
+		},
+		unmark = proc(data: rawptr) {
+			composer.unmark_text(&(^Core)(data).composer)
+		},
+		command = proc(data: rawptr, selector: string) -> bool {
+			command, known := composer.command_for_selector(selector)
+			if known {
+				composer.run_command(&(^Core)(data).composer, command)
+			}
+			return known
+		},
+		shortcut = proc(data: rawptr, key: string) -> bool {
+			c := &(^Core)(data).composer
+			switch key {
+			case "a":
+				composer.run_command(c, .Select_All)
+			case "c":
+				if text := composer.copy_text(c); text != "" {
+					platform.set_pasteboard_text(text)
+				}
+			case "x":
+				text := composer.cut_text(c, context.temp_allocator)
+				if text != "" {
+					platform.set_pasteboard_text(text)
+				}
+			case "v":
+				composer.paste_text(c, platform.pasteboard_text(context.temp_allocator))
+			case:
+				return false
+			}
+			return true
+		},
+		selected = proc(data: rawptr) -> platform.Text_Range {
+			r := composer.selected_range_utf16(&(^Core)(data).composer)
+			return {r.start, r.end}
+		},
+		marked = proc(data: rawptr) -> (platform.Text_Range, bool) {
+			r, has := composer.marked_range_utf16(&(^Core)(data).composer)
+			return {r.start, r.end}, has
+		},
+		clamp = proc(data: rawptr, r: platform.Text_Range) -> platform.Text_Range {
+			clamped := composer.clamp_utf16(&(^Core)(data).composer, range_of(r))
+			return {clamped.start, clamped.end}
+		},
+		substring = proc(data: rawptr, r: platform.Text_Range) -> string {
+			return composer.substring_utf16(&(^Core)(data).composer, range_of(r))
+		},
+		first_rect = proc(data: rawptr, r: platform.Text_Range) -> (x, y, w, h: f32) {
+			rect := composer.first_rect_utf16(&(^Core)(data).composer, range_of(r))
+			return rect.x, rect.y, rect.w, rect.h
+		},
+		index_at = proc(data: rawptr, x, _: f32) -> int {
+			return composer.index_at_utf16(&(^Core)(data).composer, x)
+		},
 	}
 }

@@ -1,6 +1,7 @@
 package testdriver_test
 
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "../../shell/popover"
 import "../../shell/session"
@@ -41,6 +42,8 @@ composer_teardown :: proc(r: ^Composer_Rig) {
 }
 
 say_to :: proc(r: ^Composer_Rig, command: string) -> testdriver.Reply {
+	sync.lock(&env_lock)
+	defer sync.unlock(&env_lock)
 	reply := testdriver.execute(&r.d, command, context.temp_allocator)
 	testdriver.paint_wanted(&r.d)
 	return reply

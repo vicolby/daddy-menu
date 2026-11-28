@@ -19,6 +19,7 @@ run_test_driver :: proc(core: ^Core, link: popover.Link) -> ! {
 	driver: testdriver.Driver
 	testdriver.init(&driver, &core.popover, &core.inbox)
 	popover.init(&core.popover, testdriver.window(&driver), link)
+	start_test_poll()
 	thread.create_and_start_with_poly_data(core, supervise)
 	err := testdriver.run(&driver)
 	testdriver.destroy(&driver)
@@ -41,4 +42,18 @@ set_test_backoff :: proc(s: ^supervisor.Supervisor) {
 	if separator != "" && initial_ok && cap_ok && initial_ms > 0 && cap_ms >= initial_ms {
 		supervisor.set_backoff(s, time.Duration(initial_ms) * time.Millisecond, time.Duration(cap_ms) * time.Millisecond)
 	}
+}
+
+// start_test_poll reads DM_SHELL_TEST_POLL_MS, a period in milliseconds, and runs a polling timer of that period. It
+// exists only so the idle end-to-end test can be shown to catch one, and is only in a dev build.
+start_test_poll :: proc() {
+	period_ms, ok := strconv.parse_int(os.get_env("DM_SHELL_TEST_POLL_MS", context.temp_allocator))
+	if !ok || period_ms <= 0 {
+		return
+	}
+	thread.create_and_start_with_data(rawptr(uintptr(period_ms)), proc(data: rawptr) {
+		for {
+			time.sleep(time.Duration(uintptr(data)) * time.Millisecond)
+		}
+	})
 }

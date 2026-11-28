@@ -9,6 +9,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/vicolby/daddy-menu/core/hostcounters"
 	"github.com/vicolby/daddy-menu/core/wire"
 )
 
@@ -91,6 +92,7 @@ func (s *Server) read() {
 			}
 			return
 		}
+		hostcounters.WireMessage()
 		select {
 		case s.messages <- msg:
 		case <-s.closing:
@@ -117,7 +119,11 @@ func (s *Server) Err() error { return s.err }
 func (s *Server) Send(msg any) error {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	return wire.Write(s.conn, msg)
+	err := wire.Write(s.conn, msg)
+	if err == nil {
+		hostcounters.WireMessage()
+	}
+	return err
 }
 
 // Close ends the wire.

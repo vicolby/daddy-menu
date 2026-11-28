@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:io"
 import "core:sync"
 import "core:time"
+import "../hostcounters"
 import wire "../wire"
 
 BACKOFF_INITIAL :: 250 * time.Millisecond
@@ -122,6 +123,7 @@ next :: proc(s: ^Supervisor) -> Event {
 	case .Connected:
 		msg, err := wire.read(s.conn)
 		if err.kind == .None {
+			hostcounters.wire_received()
 			return msg
 		}
 		return restart(s, "wire to the core closed" if err.kind == .Closed else "core sent a bad frame")
@@ -137,7 +139,11 @@ send :: proc(s: ^Supervisor, msg: wire.Message) -> wire.Error {
 	if s.state.kind != .Connected {
 		return wire.Error{kind = .Closed}
 	}
-	return wire.write(s.conn, msg)
+	err := wire.write(s.conn, msg)
+	if err.kind == .None {
+		hostcounters.wire_sent()
+	}
+	return err
 }
 
 @(private)

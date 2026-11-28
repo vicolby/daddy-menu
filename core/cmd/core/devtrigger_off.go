@@ -21,3 +21,7 @@ func devAgent(real agent.Agent, _ io.Writer) agent.Agent {
 func devTrigger(_ context.Context, out registry.Sender, _ io.Writer) (registry.Sender, func(*registry.Registry)) {
 	return out, func(*registry.Registry) {}
 }
+
+// devProbes is the release build's no-op: the core serves no counters and runs no polling timer, whatever the
+// environment says. The probes live in devtrigger_on.go, behind the devtrigger build tag.
+func devProbes(_ context.Context, _ io.Writer) {}

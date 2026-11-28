@@ -30,7 +30,8 @@
 //	tree-bytes <widget>           the retained tree as hex
 //	redraw                        paint every widget in full; an incremental frame omits nodes that are still showing
 //	draw-list                     the last draw list the recording painter was given
-//	counters                      the store's, the painter's, the glyph atlas's, and the inbox's counters, one "name value" line each
+//	counters                      the store's, the painter's, the glyph atlas's, the inbox's, and the shell's host counters, one "name value" line each
+//	keep                          ask the core to keep the last turn's changes, as the Keep button will
 //	events                        the clicks and typed text that were accepted, in order
 package testdriver
 
@@ -43,6 +44,7 @@ import "core:strings"
 import "../atlas"
 import "../composer"
 import "../draw"
+import "../hostcounters"
 import "../input"
 import "../layout"
 import "../popover"
@@ -89,7 +91,7 @@ init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 			d := (^Driver)(data)
 			retained.top_changed(&d.store)
 			if popover.is_visible(d.popover) {
-				d.frame_wanted = true
+				want_frame(d)
 			}
 		},
 	})
@@ -136,7 +138,7 @@ window :: proc(d: ^Driver) -> popover.Window {
 			return 360, 480, SCALE
 		},
 		request_frame = proc(data: rawptr) {
-			(^Driver)(data).frame_wanted = true
+			want_frame((^Driver)(data))
 		},
 	}
 }
@@ -154,6 +156,12 @@ run :: proc(d: ^Driver) -> bufio.Scanner_Error {
 		free_all(context.temp_allocator)
 	}
 	return bufio.scanner_error(&scanner)
+}
+
+// want_frame is the driver asking for a frame, as the window's request_frame does: the one place a request is counted.
+want_frame :: proc(d: ^Driver) {
+	hostcounters.frame_requested()
+	d.frame_wanted = true
 }
 
 // paint_wanted paints the frame the popover or a command asked for, if one is pending.
@@ -207,7 +215,7 @@ print :: proc(reply: Reply) {
 // execute runs one command. The caller must call paint_wanted before printing the reply.
 execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
 	if session.drain(d.inbox, &d.store, &d.composer) && popover.is_visible(d.popover) {
-		d.frame_wanted = true
+		want_frame(d)
 	}
 	name, rest := split_word(command)
 	switch name {
@@ -219,7 +227,7 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 			return {err = fmt.aprintf("no widget %q", widget, allocator = allocator)}
 		}
 		if popover.is_visible(d.popover) {
-			d.frame_wanted = true
+			want_frame(d)
 		}
 		return {head = "ok"}
 	case "core-state":
@@ -267,12 +275,14 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 			return {err = "the popover is not visible"}
 		}
 		retained.repaint(&d.store)
-		d.frame_wanted = true
+		want_frame(d)
 		return {head = "ok"}
 	case "draw-list":
 		return draw_list(d, allocator)
 	case "counters":
 		return counters(d, allocator)
+	case "keep":
+		return keep(d)
 	case "events":
 		return {head = fmt.aprintf("ok %d", len(d.events), allocator = allocator), body = d.events[:]}
 	}
@@ -304,7 +314,7 @@ host_state :: proc(d: ^Driver, args: string, allocator := context.allocator) -> 
 		return {err = fmt.aprintf("no widget %q", widget, allocator = allocator)}
 	}
 	if popover.is_visible(d.popover) {
-		d.frame_wanted = true
+		want_frame(d)
 	}
 	return {head = "ok"}
 }
@@ -322,7 +332,7 @@ put_tree :: proc(d: ^Driver, args: string) -> Reply {
 	switch result {
 	case .Stored:
 		if popover.is_visible(d.popover) {
-			d.frame_wanted = true
+			want_frame(d)
 		}
 		return {head = "ok stored"}
 	case .Unchanged:
@@ -517,7 +527,8 @@ draw_list :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 
 counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	c := d.store.counters
-	lines := make([]string, 14, allocator)
+	host := hostcounters.read()
+	lines := make([]string, 19, allocator)
 	lines[0] = fmt.aprintf("puts %d", c.puts, allocator = allocator)
 	lines[1] = fmt.aprintf("unchanged %d", c.unchanged, allocator = allocator)
 	lines[2] = fmt.aprintf("rejected %d", c.rejected, allocator = allocator)
@@ -532,5 +543,18 @@ counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	lines[11] = fmt.aprintf("glyph_hits %d", d.text.atlas.counters.hits, allocator = allocator)
 	lines[12] = fmt.aprintf("atlas_bytes %d", atlas.bytes(&d.text.atlas), allocator = allocator)
 	lines[13] = fmt.aprintf("core_messages %d", session.received(d.inbox), allocator = allocator)
+	lines[14] = fmt.aprintf("frames_requested %d", host.frames_requested, allocator = allocator)
+	lines[15] = fmt.aprintf("wire_sent %d", host.wire_sent, allocator = allocator)
+	lines[16] = fmt.aprintf("wire_received %d", host.wire_received, allocator = allocator)
+	lines[17] = fmt.aprintf("wakeups %d", host.wakeups, allocator = allocator)
+	lines[18] = fmt.aprintf("rss_bytes %d", host.rss, allocator = allocator)
 	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines}
+}
+
+// keep asks the core to keep the change session of the last turn. The answer to it arrives as a core message.
+keep :: proc(d: ^Driver) -> Reply {
+	if !popover.keep(d.popover) {
+		return {err = "the core is not connected"}
+	}
+	return {head = "ok"}
 }

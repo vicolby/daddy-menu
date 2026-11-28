@@ -9,11 +9,14 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/agent/fake"
+	"github.com/vicolby/daddy-menu/core/hostcounters"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/wire"
 )
@@ -26,6 +29,39 @@ const devTriggerEnv = "DM_DEV_TRIGGER"
 // devtrigger tag, so a test can run a turn without a model. The helper is the one the turn runner's tests use, and the
 // prompt is its script.
 const fakeAgentEnv = "DM_FAKE_AGENT"
+
+// countersEnv names the Unix socket a build made with the devtrigger tag serves its host counters on, and pollEnv makes
+// it run a polling timer with that period in milliseconds. The first is how the idle end-to-end test reads the core;
+// the second exists only to prove that test catches a poll. The release build has neither.
+const (
+	countersEnv = "DM_CORE_COUNTERS"
+	pollEnv     = "DM_CORE_TEST_POLL_MS"
+)
+
+// devProbes serves the host counters and starts the injected polling timer, each only when its variable asks.
+func devProbes(ctx context.Context, stderr io.Writer) {
+	if path := os.Getenv(countersEnv); path != "" {
+		if err := hostcounters.Serve(ctx, path); err != nil {
+			fmt.Fprintf(stderr, "core: dev counters: %v\n", err)
+		} else {
+			fmt.Fprintf(stderr, "core: dev counters: serving on %s\n", path)
+		}
+	}
+	if ms, err := strconv.Atoi(os.Getenv(pollEnv)); err == nil && ms > 0 {
+		fmt.Fprintf(stderr, "core: dev poll: waking every %d ms\n", ms)
+		go func() {
+			tick := time.NewTicker(time.Duration(ms) * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+	}
+}
 
 // devAgent is the agent a turn runs: the scripted fake agent when fakeAgentEnv names one, and real otherwise.
 // The release build has no such code.

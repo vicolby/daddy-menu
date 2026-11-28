@@ -50,7 +50,7 @@ test: check-toolchain
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
-	@for d in $(GO_DIRS); do (cd $$d && go test ./...) || exit 1; done
+	@for d in $(GO_DIRS); do (cd $$d && go test -timeout 30m ./...) || exit 1; done
 endif
 ifeq ($(ODIN_PKGS),)
 	@echo "odin: no sources, skip"

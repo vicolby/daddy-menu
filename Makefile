@@ -9,9 +9,8 @@ GENERATED := wire/codec.odin abi/codec.odin
 TOOLCHAIN := toolchain/toolchain.sh
 export PATH := $(shell $(TOOLCHAIN) bin):$(PATH)
 
-# DEV_TAGS are the Go build tags of the dev app bundle: the development trigger that holds widget trees back and
-# re-renders on a signal, and the scripted fake agent DM_FAKE_AGENT selects. A release build never sets them.
-# How a test uses either is documented in tests/e2e/doc.go.
+# DEV_TAGS are the Go build tags of the dev app bundle. A release build never sets them.
+# What the tag adds, and how a test uses it, is documented in tests/e2e/doc.go.
 DEV_TAGS := devtrigger
 
 # BUNDLE is the unsigned dev app bundle. It carries a dev identity and is never installed or set as a login item.

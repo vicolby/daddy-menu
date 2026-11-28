@@ -31,7 +31,7 @@ Display_Link :: struct {
 	stop:  proc(data: rawptr),
 }
 
-// Counters is what the painter did, for tests and the stats view.
+// Counters is what the painter did, for tests.
 Counters :: struct {
 	// frames is draw lists encoded. passes is scissored passes, one per damage rect, and pixels is their total area.
 	frames:       int,

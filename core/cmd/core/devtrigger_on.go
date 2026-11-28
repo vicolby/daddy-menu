@@ -31,8 +31,9 @@ const devTriggerEnv = "DM_DEV_TRIGGER"
 const fakeAgentEnv = "DM_FAKE_AGENT"
 
 // countersEnv names the Unix socket a build made with the devtrigger tag serves its host counters on, and pollEnv makes
-// it run a polling timer with that period in milliseconds. The first is how the idle end-to-end test reads the core;
-// the second exists only to prove that test catches a poll. The release build has neither.
+// it run a polling timer with that period in milliseconds. The shell's test driver reads the socket when it answers
+// counters; that read is not a wire message. The timer exists only to prove the idle test catches a poll. The release
+// build has neither.
 const (
 	countersEnv = "DM_CORE_COUNTERS"
 	pollEnv     = "DM_CORE_TEST_POLL_MS"

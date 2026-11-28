@@ -58,8 +58,10 @@
 // fixture widget that fetches from its server module, opens and closes the popover, runs one turn with the fake agent and
 // keeps it (the driver's `keep` command), and after launch, after the popover closes, and after the kept turn asserts that
 // over a fixed window nothing paints, no frame is requested, no Wasm call runs, no wire message is sent, and neither
-// process takes more than a sleeping process's wakeups. The shell's counters come from the driver's `counters` query. The
-// dev core serves its own on the socket DM_CORE_COUNTERS names, as "name value" lines, one connection per read.
+// process takes more than a sleeping process's wakeups. Both processes' counters come from the driver's `counters`
+// query. The dev core's snapshot is on that query as core_wire_messages, core_wasm_calls, core_wakeups, and
+// core_rss_bytes. The driver reads it from the socket DM_CORE_COUNTERS names, which is not the wire, so the read is
+// not a wire message. A release core serves none.
 //
 // TestTheIdleCheckCatchesAPollingTimerInEitherProcess starts the same app with a polling timer injected into the dev
 // shell (DM_SHELL_TEST_POLL_MS) and then into the dev core (DM_CORE_TEST_POLL_MS), and requires the idle check to report

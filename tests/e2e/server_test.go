@@ -46,12 +46,28 @@ func TestAServerResultIsShownAfterThePopoverOpens(t *testing.T) {
 	d.do("open-popover")
 	t.Log(waitDrawn(t, d, `"answer=hello from server to popover #2"`))
 	d.do("close-popover")
-	before := strings.Join(d.query("counters"), "\n")
+	before := workCounters(d.query("counters"))
 	time.Sleep(300 * time.Millisecond)
-	if after := strings.Join(d.query("counters"), "\n"); before != after {
+	if after := workCounters(d.query("counters")); before != after {
 		t.Fatalf("closed server widget did work:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 	t.Logf("closed popover counters unchanged:\n%s", before)
 	d.do("open-popover")
 	t.Log(waitDrawn(t, d, `"answer=hello from server to popover #3"`))
+}
+
+// workCounters is the counters reply without either process's kernel accounting. A counters query wakes the shell
+// before it samples wakeups, and reading the core's snapshot wakes the core, so wakeups and the resident size move
+// when the widget did nothing.
+func workCounters(lines []string) string {
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		name, _, _ := strings.Cut(line, " ")
+		switch name {
+		case "wakeups", "rss_bytes", "core_wakeups", "core_rss_bytes":
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
 }

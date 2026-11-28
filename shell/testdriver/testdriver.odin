@@ -12,6 +12,11 @@
 // Failures return "error: <why>". A query is answered "ok <n>" followed by n lines.
 // Pending frames are recorded before the reply is printed. A click is sent to the core as the app sends it, and also recorded locally.
 //
+// The dev core's snapshot is part of the counters reply. DM_CORE_COUNTERS names the socket the core serves it on, and the
+// driver reads that socket directly. The socket is not the wire, so the read is not a wire message and is not counted as one.
+// With the variable unset there is no core to ask and those counters are zero. A core that was asked and does not answer is
+// an error: a zero would look like a core that did no work.
+//
 //	open-popover, close-popover   open or close the popover, as a tray click would
 //	put-tree <widget> <hex>       hand the retained store a widget's view tree, in place of the wire
 //	host-state <widget> <state>   show loading or stopped in the widget's place until its next tree
@@ -30,17 +35,21 @@
 //	tree-bytes <widget>           the retained tree as hex
 //	redraw                        paint every widget in full; an incremental frame omits nodes that are still showing
 //	draw-list                     the last draw list the recording painter was given
-//	counters                      the store's, the painter's, the glyph atlas's, the inbox's, and the shell's host counters, one "name value" line each
+//	counters                      the store's, the painter's, the glyph atlas's, the inbox's, and the shell's host counters,
+//	                              plus the dev core's snapshot prefixed core_, one "name value" line each
 //	keep                          ask the core to keep the last turn's changes, as the Keep button will
 //	events                        the clicks and typed text that were accepted, in order
 package testdriver
 
 import "core:bufio"
+import "core:c"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:sys/posix"
+import "core:time"
 import "../atlas"
 import "../composer"
 import "../draw"
@@ -525,10 +534,29 @@ draw_list :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines[:]}
 }
 
+// CORE_COUNTERS_ENV is the socket a dev core serves its snapshot on. The core reads the same variable.
+CORE_COUNTERS_ENV :: "DM_CORE_COUNTERS"
+
+// CORE_COUNTERS_TIMEOUT bounds a core that accepts that socket and never answers. A live core writes the snapshot
+// and closes at once.
+@(private = "file")
+CORE_COUNTERS_TIMEOUT :: 2 * time.Second
+
+// CORE_COUNTER_NAMES are the dev core's counters, in the order its snapshot writes them.
+@(private = "file")
+CORE_COUNTER_NAMES :: [4]string{"wire_messages", "wasm_calls", "wakeups", "rss_bytes"}
+
+@(private = "file")
+SO_NOSIGPIPE :: posix.Sock_Option(0x1022)
+
 counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
+	core, core_ok := core_counters(allocator)
+	if !core_ok {
+		return {err = "the core is not serving counters"}
+	}
 	c := d.store.counters
 	host := hostcounters.read()
-	lines := make([]string, 19, allocator)
+	lines := make([]string, 19 + len(core), allocator)
 	lines[0] = fmt.aprintf("puts %d", c.puts, allocator = allocator)
 	lines[1] = fmt.aprintf("unchanged %d", c.unchanged, allocator = allocator)
 	lines[2] = fmt.aprintf("rejected %d", c.rejected, allocator = allocator)
@@ -548,7 +576,112 @@ counters :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	lines[16] = fmt.aprintf("wire_received %d", host.wire_received, allocator = allocator)
 	lines[17] = fmt.aprintf("wakeups %d", host.wakeups, allocator = allocator)
 	lines[18] = fmt.aprintf("rss_bytes %d", host.rss, allocator = allocator)
+	for line, i in core {
+		lines[19 + i] = line
+	}
 	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines}
+}
+
+// core_counters is the dev core's snapshot, each name prefixed with core_ so it does not collide with the shell's.
+// The read goes to the counters socket, not the wire.
+core_counters :: proc(allocator := context.allocator) -> (lines: [len(CORE_COUNTER_NAMES)]string, ok: bool) {
+	values: [len(CORE_COUNTER_NAMES)]u64
+	if path := os.get_env(CORE_COUNTERS_ENV, context.temp_allocator); path != "" {
+		read, read_ok := read_core_values(path)
+		if !read_ok {
+			return
+		}
+		values = read
+	}
+	for name, i in CORE_COUNTER_NAMES {
+		lines[i] = fmt.aprintf("core_%s %d", name, values[i], allocator = allocator)
+	}
+	return lines, true
+}
+
+// read_core_values dials path and parses the snapshot the dev core writes there.
+read_core_values :: proc(path: string) -> (values: [len(CORE_COUNTER_NAMES)]u64, ok: bool) {
+	addr: posix.sockaddr_un
+	if len(path) >= len(addr.sun_path) {
+		return
+	}
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	addr.sun_len = size_of(addr)
+
+	fd := posix.socket(.UNIX, .STREAM)
+	if fd == -1 {
+		return
+	}
+	defer posix.close(fd)
+	// A restarted core must not inherit this fd, and a dead peer must not raise SIGPIPE.
+	posix.fcntl(fd, .SETFD, posix.FD_CLOEXEC)
+	enabled: c.int = 1
+	posix.setsockopt(fd, posix.SOL_SOCKET, SO_NOSIGPIPE, &enabled, size_of(enabled))
+	tv := posix.timeval {
+		tv_sec  = posix.time_t(CORE_COUNTERS_TIMEOUT / time.Second),
+		tv_usec = posix.suseconds_t((CORE_COUNTERS_TIMEOUT % time.Second) / time.Microsecond),
+	}
+	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &tv, size_of(tv))
+	if posix.connect(fd, (^posix.sockaddr)(&addr), size_of(addr)) != .OK {
+		return
+	}
+
+	buf: [512]byte
+	total := 0
+	for total < len(buf) {
+		got := posix.recv(fd, raw_data(buf[total:]), c.size_t(len(buf) - total), {})
+		if got == -1 && posix.errno() == .EINTR {
+			continue
+		}
+		if got < 0 {
+			return
+		}
+		if got == 0 {
+			return parse_core_counters(string(buf[:total]))
+		}
+		total += int(got)
+	}
+	return
+}
+
+// parse_core_counters requires exactly the core's counters, each once. Anything else is not that snapshot.
+@(private = "file")
+parse_core_counters :: proc(text: string) -> (values: [len(CORE_COUNTER_NAMES)]u64, ok: bool) {
+	seen: [len(CORE_COUNTER_NAMES)]bool
+	remaining := text
+	for line in strings.split_lines_iterator(&remaining) {
+		if line == "" {
+			continue
+		}
+		name, rest := split_word(line)
+		value, value_ok := strconv.parse_u64(rest)
+		if !value_ok {
+			return
+		}
+		found := false
+		for expected, i in CORE_COUNTER_NAMES {
+			if name != expected {
+				continue
+			}
+			if seen[i] {
+				return
+			}
+			seen[i] = true
+			values[i] = value
+			found = true
+			break
+		}
+		if !found {
+			return
+		}
+	}
+	for was_seen in seen {
+		if !was_seen {
+			return
+		}
+	}
+	return values, true
 }
 
 // keep asks the core to keep the change session of the last turn. The answer to it arrives as a core message.

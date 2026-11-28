@@ -1,9 +1,7 @@
 package e2e_test
 
 import (
-	"bufio"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,8 +13,9 @@ import (
 )
 
 // The idle tests hold the "idle means idle" rule against the real shell, core and Wasm host through the host counters
-// each process reports: the shell's through the test driver's counters query, the core's through the socket a dev core
-// serves them on (DM_CORE_COUNTERS). They launch the dev app with the starter widget and a fixture widget that fetches
+// the test driver's counters query reports for both processes. The dev core serves its snapshot on the socket
+// DM_CORE_COUNTERS names, and the driver reads that socket while answering counters. The socket is not the wire, so the
+// read is not a wire message. They launch the dev app with the starter widget and a fixture widget that fetches
 // from its server module, so there is real work to be idle after.
 //
 // The window is a fixed length, but nothing here races it: a counter that moves during it is a violation however
@@ -25,8 +24,9 @@ const (
 	// idleWindow is how long each idle check watches an app that has nothing to do.
 	idleWindow = 2 * time.Second
 	// idleWakeups is how many wakeups a process may take over a window with nothing to do. The reads that bracket the
-	// window each wake the process they ask (the driver's stdin, the counters socket), and the Go runtime keeps a
-	// background thread that wakes about once a minute, so a sleeping process takes a handful, and up to about ten has been seen.
+	// window each wake both processes: the driver's stdin wakes the shell, and the shell reading the core's counters
+	// socket wakes the core. The Go runtime also keeps a background thread that wakes about once a minute, so a
+	// sleeping process takes a handful, and up to about ten has been seen.
 	// A polling timer with a period under 100 ms takes more than the limit over the window.
 	idleWakeups = 20
 	// settleBound is how long an app gets to finish what it was doing before its idle window starts anyway.
@@ -38,22 +38,20 @@ const (
 	// They only exist to prove the idle tests catch one, and a release build ignores them.
 	shellPollEnv = "DM_SHELL_TEST_POLL_MS"
 	corePollEnv  = "DM_CORE_TEST_POLL_MS"
-	// coreCountersEnv names the socket a dev core serves its counters on.
+	// coreCountersEnv names the socket a dev core serves its counters on. The shell's test driver reads the same variable.
 	coreCountersEnv = "DM_CORE_COUNTERS"
 )
 
-// hostSnapshot is every host counter of both processes at one moment.
+// hostSnapshot is every counter the driver's counters query reported at one moment, shell and core together.
 type hostSnapshot struct {
-	shell map[string]int
-	core  map[string]int
+	counters map[string]int
 }
 
-// idleApp is the dev app under an idle test: the driver for the shell, and the socket the core reports on.
+// idleApp is the dev app under an idle test.
 type idleApp struct {
-	t        *testing.T
-	d        *driver
-	l        *logs
-	counters string
+	t *testing.T
+	d *driver
+	l *logs
 }
 
 // startIdleApp launches the dev app with the starter widget and the fixture widget, in a fresh home, and returns once
@@ -81,7 +79,7 @@ func startIdleApp(t *testing.T, extra ...string) *idleApp {
 		}
 	})
 	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
-	app := &idleApp{t: t, d: d, l: l, counters: counters}
+	app := &idleApp{t: t, d: d, l: l}
 	app.waitTrees("starter", idleFixture)
 	app.waitFixtureAnswer()
 	return app
@@ -132,62 +130,46 @@ func hasRealTree(summary, widget string) bool {
 	return false
 }
 
-// snapshot reads both processes' counters.
+// snapshot reads both processes' counters from the driver's counters query.
 func (a *idleApp) snapshot() hostSnapshot {
 	a.t.Helper()
-	shell := map[string]int{}
-	for _, line := range a.d.query("counters") {
+	lines := a.d.query("counters")
+	counters := map[string]int{}
+	for _, line := range lines {
 		name, value, ok := strings.Cut(line, " ")
 		n, err := strconv.Atoi(value)
 		if !ok || err != nil {
 			a.t.Fatalf("counters line %q is not \"name value\"", line)
 		}
-		shell[name] = n
-	}
-	return hostSnapshot{shell: shell, core: a.coreCounters()}
-}
-
-// coreCounters reads the core's counters from its socket, which answers one "name value" line each and closes.
-func (a *idleApp) coreCounters() map[string]int {
-	a.t.Helper()
-	conn, err := net.DialTimeout("unix", a.counters, hangGuard)
-	if err != nil {
-		a.t.Fatalf("the core does not serve counters on %s: %v", a.counters, err)
-	}
-	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(hangGuard))
-	counters := map[string]int{}
-	scanner := bufio.NewScanner(conn)
-	for scanner.Scan() {
-		name, value, ok := strings.Cut(scanner.Text(), " ")
-		n, err := strconv.Atoi(value)
-		if !ok || err != nil {
-			a.t.Fatalf("the core's counters line %q is not \"name value\"", scanner.Text())
-		}
 		counters[name] = n
 	}
-	if err := scanner.Err(); err != nil {
-		a.t.Fatalf("read the core's counters: %v", err)
+	for _, name := range []string{
+		"painted_frames", "frames_requested", "wire_sent", "wire_received", "wakeups", "rss_bytes",
+		"core_wire_messages", "core_wasm_calls", "core_wakeups", "core_rss_bytes",
+	} {
+		if _, ok := counters[name]; !ok {
+			a.t.Fatalf("counters query has no %s:\n%s", name, strings.Join(lines, "\n"))
+		}
 	}
-	return counters
+	return hostSnapshot{counters: counters}
 }
 
 // idleViolations lists what moved between two snapshots of an app that has nothing to do.
 func idleViolations(before, after hostSnapshot) []string {
 	var out []string
-	still := func(process string, before, after map[string]int, names ...string) {
-		for _, name := range names {
-			if before[name] != after[name] {
-				out = append(out, fmt.Sprintf("%s %s moved from %d to %d", process, name, before[name], after[name]))
-			}
+	still := func(name string) {
+		if before.counters[name] != after.counters[name] {
+			out = append(out, fmt.Sprintf("%s moved from %d to %d", name, before.counters[name], after.counters[name]))
 		}
 	}
-	still("shell", before.shell, after.shell, "painted_frames", "frames_requested", "wire_sent", "wire_received")
-	still("core", before.core, after.core, "wire_messages", "wasm_calls")
-	for process, counters := range map[string][2]map[string]int{"shell": {before.shell, after.shell}, "core": {before.core, after.core}} {
-		if woke := counters[1]["wakeups"] - counters[0]["wakeups"]; woke > idleWakeups {
-			out = append(out, fmt.Sprintf("%s took %d wakeups in the window, at most %d are a sleeping process", process, woke, idleWakeups))
-		}
+	for _, name := range []string{"painted_frames", "frames_requested", "wire_sent", "wire_received", "core_wire_messages", "core_wasm_calls"} {
+		still(name)
+	}
+	if woke := after.counters["wakeups"] - before.counters["wakeups"]; woke > idleWakeups {
+		out = append(out, fmt.Sprintf("shell took %d wakeups in the window, at most %d are a sleeping process", woke, idleWakeups))
+	}
+	if woke := after.counters["core_wakeups"] - before.counters["core_wakeups"]; woke > idleWakeups {
+		out = append(out, fmt.Sprintf("core took %d wakeups in the window, at most %d are a sleeping process", woke, idleWakeups))
 	}
 	return out
 }
@@ -250,24 +232,14 @@ func TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses(t *testing.T)
 	d.do("open-popover")
 	waitDrawn(t, d, `"answer=hello from server to popover #`)
 	worked := app.snapshot()
-	for _, c := range []struct {
-		process, name string
-		before, after map[string]int
-	}{
-		{"shell", "painted_frames", opened.shell, worked.shell},
-		{"shell", "frames_requested", opened.shell, worked.shell},
-		{"shell", "wire_sent", opened.shell, worked.shell},
-		{"shell", "wire_received", opened.shell, worked.shell},
-		{"core", "wire_messages", opened.core, worked.core},
-		{"core", "wasm_calls", opened.core, worked.core},
-	} {
-		if c.after[c.name] <= c.before[c.name] {
-			t.Fatalf("opening the popover left %s %s at %d: the counter does not move with the work", c.process, c.name, c.after[c.name])
+	for _, name := range []string{"painted_frames", "frames_requested", "wire_sent", "wire_received", "core_wire_messages", "core_wasm_calls"} {
+		if worked.counters[name] <= opened.counters[name] {
+			t.Fatalf("opening the popover left %s at %d: the counter does not move with the work", name, worked.counters[name])
 		}
 	}
-	for _, process := range []map[string]int{worked.shell, worked.core} {
-		if process["rss_bytes"] <= 0 {
-			t.Fatalf("a process reports a resident size of %d", process["rss_bytes"])
+	for _, name := range []string{"rss_bytes", "core_rss_bytes"} {
+		if worked.counters[name] <= 0 {
+			t.Fatalf("%s is %d", name, worked.counters[name])
 		}
 	}
 	d.do("close-popover")
@@ -280,7 +252,7 @@ func TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses(t *testing.T)
 		t.Fatalf("submit: %q", reply)
 	}
 	waitComposer(t, d, `tone=changed`)
-	kept := app.snapshot().shell["wire_received"]
+	kept := app.snapshot().counters["wire_received"]
 	if reply := d.do("keep"); reply != "ok" {
 		t.Fatalf("keep: %q", reply)
 	}
@@ -295,7 +267,7 @@ func waitShellCounter(t *testing.T, app *idleApp, name string, want int) {
 	deadline := time.Now().Add(hangGuard)
 	got := 0
 	for time.Now().Before(deadline) {
-		if got = app.snapshot().shell[name]; got >= want {
+		if got = app.snapshot().counters[name]; got >= want {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

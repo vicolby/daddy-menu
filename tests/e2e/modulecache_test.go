@@ -148,6 +148,8 @@ func homeOf(env []string) string {
 // prepareHome readies a disposable HOME for a launch: it shares the compiler cache and seeds the module cache.
 func prepareHome(t *testing.T, env []string) {
 	t.Helper()
+	// The compiler cache lives in the run's build directory, which the bundle build creates.
+	binaries(t)
 	shareCompilerCache(t, env)
 	seedModuleCache(t, homeOf(env))
 }

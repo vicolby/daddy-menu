@@ -401,3 +401,21 @@ func cacheEntries(t *testing.T, dir string) int {
 	}
 	return n
 }
+
+// A launch path that runs before any other test has built the bundle must still share the run's compiler cache, not a
+// directory relative to the working tree. Run alone with -run to cover the case where nothing built the bundle first.
+func TestPrepareHomeSharesTheRunsCompilerCacheWhenItRunsFirst(t *testing.T) {
+	home := shortTemp(t)
+	prepareHome(t, []string{"HOME=" + home})
+	target, err := os.Readlink(filepath.Join(home, "Library", "Caches"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(buildDir, "compiler-cache")
+	if !filepath.IsAbs(target) || target != want {
+		t.Fatalf("Library/Caches points at %q, want the run's compiler cache %q", target, want)
+	}
+	if _, err := os.Stat("compiler-cache"); err == nil {
+		t.Fatal("a compiler-cache directory was created in the working tree")
+	}
+}

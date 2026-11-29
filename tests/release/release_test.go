@@ -53,6 +53,16 @@ func TestReleaseDMGBuildsSignsAndVerifies(t *testing.T) {
 	if !strings.Contains(out, "launched and connected to its core") {
 		t.Fatalf("verification did not launch the packaged app:\n%s", out)
 	}
+	if !strings.Contains(out, "the bundled toolchain runs from the DMG and builds a module") {
+		t.Fatalf("verification did not run the bundled toolchain:\n%s", out)
+	}
+	// Every tool the app declares as bundled is in the bundle, as the executable the builder looks for.
+	for _, tool := range runtimedeps.BundledTools() {
+		path := filepath.Join(dir, "Daddy Menu.app", "Contents", "Resources", "toolchain", filepath.FromSlash(tool.Bundle))
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("bundled %s is not an executable at %s: %v", tool.Name, path, err)
+		}
+	}
 	// The same DMG is not the release of another version.
 	if out, err := run(t, "make", "verify-release", "VERSION=0.0.2", "RELEASE_DMG="+dmg); err == nil {
 		t.Fatalf("a 0.0.1 DMG verified as 0.0.2:\n%s", out)
@@ -142,8 +152,9 @@ func assertCask(t *testing.T, cask, releaseVersion, sha string) {
 			Command: "/usr/bin/xattr", Args: []string{"-cr", "/Applications/Daddy Menu.app"}, MustSucceed: &mustSucceed,
 		}},
 	}
-	// The app's required programs come from the code that runs them, so a new one cannot ship without a cask dependency.
-	for _, tool := range runtimedeps.Required {
+	// The app's required programs come from the code that runs them, so a new one cannot ship without a cask dependency
+	// unless the bundle carries it (TinyGo, Go, and wasm-opt, which TestReleaseDMGBuildsSignsAndVerifies finds in the bundle).
+	for _, tool := range runtimedeps.CaskDependencies() {
 		dep := caskDependency{Formula: tool.Package}
 		if tool.Kind == runtimedeps.Cask {
 			dep = caskDependency{Cask: tool.Package}
@@ -156,6 +167,15 @@ func assertCask(t *testing.T, cask, releaseVersion, sha string) {
 	}
 	if !strings.Contains(got.Caveats, "claude") || !strings.Contains(got.Caveats, "sign in") {
 		t.Errorf("caveats = %q, want the Claude Code sign-in note", got.Caveats)
+	}
+	// Independent of the list above: the Claude Code CLI is the one Homebrew dependency, and the bundled toolchain is not one.
+	if !slices.Contains(got.Dependencies, caskDependency{Cask: "claude-code"}) {
+		t.Errorf("cask dependencies %+v lack the claude-code cask", got.Dependencies)
+	}
+	for _, dep := range got.Dependencies {
+		if slices.Contains([]string{"tinygo", "tinygo-org/tools/tinygo", "go", "binaryen"}, dep.Formula) {
+			t.Errorf("cask depends on %q, which ships inside the app", dep.Formula)
+		}
 	}
 	want.Caveats = got.Caveats
 	if !reflect.DeepEqual(got, want) {

@@ -52,9 +52,10 @@ func (e *Error) Error() string { return e.Message }
 // Builder builds modules into a cache under the runtime state directory.
 // It is safe for concurrent use.
 type Builder struct {
-	cacheDir string
-	initErr  error
-	toolDirs []string
+	cacheDir  string
+	initErr   error
+	toolDirs  []string
+	bundleDir string
 
 	mu        sync.Mutex
 	toolchain *toolchain
@@ -64,7 +65,7 @@ type Builder struct {
 // stateDir is the runtime state directory: ~/.daddy-menu packaged, a dev-local equivalent in source mode.
 func New(stateDir string, opts ...Option) *Builder {
 	stateDir, err := filepath.Abs(stateDir)
-	b := &Builder{cacheDir: filepath.Join(stateDir, "cache", "modules"), initErr: err, toolDirs: defaultToolDirs}
+	b := &Builder{cacheDir: filepath.Join(stateDir, "cache", "modules"), initErr: err, toolDirs: defaultToolDirs, bundleDir: bundledToolchainDir()}
 	for _, opt := range opts {
 		opt(b)
 	}
@@ -73,6 +74,12 @@ func New(stateDir string, opts ...Option) *Builder {
 
 // Option configures a Builder.
 type Option func(*Builder)
+
+// WithBundledToolchain sets the directory of the toolchain shipped in the app bundle, in place of the one beside the running
+// executable. An empty dir means no bundled toolchain.
+func WithBundledToolchain(dir string) Option {
+	return func(b *Builder) { b.bundleDir = dir }
+}
 
 // WithToolDirs sets the directories searched for TinyGo, Go, and wasm-opt after PATH, in place of the standard
 // Homebrew and Go install locations.
@@ -153,7 +160,7 @@ func (b *Builder) build(ctx context.Context, dir string) (Module, error) {
 
 // resolveToolchain reuses the last verified toolchain until one of its binaries changes on disk.
 func (b *Builder) resolveToolchain(ctx context.Context) (*toolchain, error) {
-	paths, err := locateToolchain(b.toolDirs)
+	paths, err := locateToolchain(b.bundleDir, b.toolDirs)
 	if err != nil {
 		return nil, err
 	}

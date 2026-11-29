@@ -272,7 +272,7 @@ The process and filesystem host functions' calling rules, cancellation behavior,
 - View modules have no privileged imports; their only route outward is `invoke`, answered with server-action results.
 - Server modules hold secrets in their own linear memory and the core; failure text crossing to the shell is sanitized by the core first.
 - Packaged runtime state lives under `~/.daddy-menu`: extensions, the SQLite store, module and compilation caches, preferences, logs, snapshots, and agent sessions.
-  None of it is written into the app bundle, which holds only the shell and the core; build toolchain provisioning follows [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
+  None of it is written into the app bundle, which holds the shell, the core, and the read-only build toolchain in `Contents/Resources/toolchain`; toolchain provisioning follows [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
 
 ## Repository layout
 
@@ -296,7 +296,7 @@ The process and filesystem host functions' calling rules, cancellation behavior,
 - **TinyGo is a subset of Go.**
   Some reflection-heavy and OS-dependent standard library packages do not work.
   TinyGo is not self-contained: it ships its own LLVM-based compiler and wasi-libc, and it also needs a full Go toolchain, because it loads packages through `go list` and compiles against GOROOT's standard library sources.
-  TinyGo with its LLVM and wasi-libc is on the order of a hundred megabytes on disk, and a bundled Go toolchain adds roughly as much again; it costs disk, not memory, because it runs only during a build.
+  The release bundle carries TinyGo (trimmed to its wasip1 needs, about 190 MB), Go (about 210 MB), and wasm-opt (about 16 MB), roughly 420 MB uncompressed; it costs disk and download size, not memory, because it runs only during a build.
   It is chosen over standard Go's `wasip1` output because standard Go modules are megabytes each with a much larger minimum heap, which breaks the memory budget at ten widgets.
 - **Starting the agent per turn costs latency.**
   A cold agent CLI adds startup time to every turn in exchange for zero idle cost between turns.
@@ -305,10 +305,6 @@ The process and filesystem host functions' calling rules, cancellation behavior,
 
 ## Open questions
 
-- **Bundling build toolchains after v1.**
-  The current provisioning policy is in [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
-  Bundling a pinned Go makes the app self-contained and builds reproducible, at the cost of roughly doubling the toolchain's share of the bundle size.
-  Requiring the user's Go keeps the bundle smaller, at the cost of an install requirement and of builds that depend on whichever Go version the user has installed.
 - **TinyGo coverage for real recipes.**
   The bundled quota recipes need JSON, HTTP through `dm_server`, and token handling; a spike porting them decides whether any gap needs an SDK helper.
 - **Odin as a second extension language.**

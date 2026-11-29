@@ -37,8 +37,9 @@ test -d "$APP" || fail "the DMG holds no Daddy Menu.app"
 test -x "$SHELL_BIN" || fail "no shell executable"
 test -x "$CORE_BIN" || fail "no core executable"
 
-# Only the shell and the core are in the bundle (ARCHITECTURE.md, Security boundaries).
-EXTRA=$(cd "$APP/Contents" && find . -type f ! -path './_CodeSignature/*' ! -path './MacOS/shell' ! -path './MacOS/core' ! -path './Info.plist' | sort)
+# Only the shell, the core, and the build toolchain are in the bundle (ARCHITECTURE.md, Security boundaries).
+TOOLS="$APP/Contents/Resources/toolchain"
+EXTRA=$(cd "$APP/Contents" && find . -type f ! -path './_CodeSignature/*' ! -path './MacOS/shell' ! -path './MacOS/core' ! -path './Info.plist' ! -path './Resources/toolchain/*' | sort)
 test -z "$EXTRA" || fail "unexpected files in the bundle: $EXTRA"
 
 # Identity and version.
@@ -68,6 +69,37 @@ codesign --verify --strict --verbose=2 "$CORE_BIN"
 CORE_SIG=$(codesign -d --verbose=4 "$CORE_BIN" 2>&1)
 grep -Fq "Signature=adhoc" <<<"$CORE_SIG" || fail "the core is not ad-hoc signed"
 grep -Fq "Identifier=$BUNDLE_ID.core" <<<"$CORE_SIG" || fail "the core signature does not carry Identifier=$BUNDLE_ID.core"
+
+# The bundled toolchain: every executable and library in it is arm64 and signed, and the tools run from the mounted DMG,
+# under a minimal environment with only the bundle on PATH, and report the pinned versions.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+pinned() { awk -v n="$1" '$1 == n {print $3}' "$ROOT/toolchain/pins.txt"; }
+while IFS= read -r exe; do
+  test "$(lipo -archs "$exe")" = "arm64" || fail "$exe is $(lipo -archs "$exe"), want arm64"
+  codesign --verify --strict "$exe" 2>/dev/null || fail "$exe is not validly signed"
+done < <(find "$TOOLS" -type f -exec file {} + | sed -n 's/^\(.*\): Mach-O .*\(executable\|dynamically linked shared library\).*/\1/p')
+if find "$TOOLS" -type f -exec file {} + | grep -q "Mach-O.*x86_64"; then fail "the bundled toolchain holds an x86_64 binary"; fi
+TOOL_PATH="$TOOLS/tinygo/bin:$TOOLS/go/bin:$TOOLS/binaryen/bin:/usr/bin:/bin"
+TOOL_HOME="$WORK/toolhome"
+mkdir -p "$TOOL_HOME"
+tool_env() { env -i HOME="$TOOL_HOME" PATH="$TOOL_PATH" GOROOT="$TOOLS/go" TINYGOROOT="$TOOLS/tinygo" WASMOPT="$TOOLS/binaryen/bin/wasm-opt" GOTOOLCHAIN=local GOENV=off "$@"; }
+check_tool() { # name executable argument
+  local want got
+  want=$(pinned "$1")
+  got=$(tool_env "$2" "$3" 2>&1 | head -n 1)
+  case "$got" in *"$want"*) ;; *) fail "the bundled $1 reports '$got', want it to contain '$want'" ;; esac
+}
+check_tool go "$TOOLS/go/bin/go" version
+check_tool tinygo "$TOOLS/tinygo/bin/tinygo" version
+check_tool binaryen "$TOOLS/binaryen/bin/wasm-opt" --version
+# A build from the read-only mount proves TinyGo needs nothing but the bundle and never writes into it.
+MOD="$WORK/mod"
+mkdir -p "$MOD"
+printf 'module example.com/probe\n\ngo 1.25\n' >"$MOD/go.mod"
+printf 'package main\n\nfunc main() {}\n\n//go:wasmexport answer\nfunc answer() uint32 { return 42 }\n' >"$MOD/main.go"
+(cd "$MOD" && tool_env "$TOOLS/tinygo/bin/tinygo" build -target=wasip1 -buildmode=c-shared -no-debug -o "$WORK/probe.wasm" .) >"$WORK/probe.log" 2>&1 || { cat "$WORK/probe.log" >&2; fail "the bundled toolchain could not build a module"; }
+test "$(head -c 4 "$WORK/probe.wasm" | od -An -tx1 | tr -d ' ')" = "0061736d" || fail "the bundled toolchain built something that is not Wasm"
+echo "verify-release: the bundled toolchain runs from the DMG and builds a module"
 
 # No dev build: the dev trigger is compiled out of the core, and the test driver out of the shell (tests/e2e/doc.go).
 if grep -aq "DM_DEV_TRIGGER" "$CORE_BIN"; then fail "the core was built with the devtrigger tag"; fi

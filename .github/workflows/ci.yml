@@ -8,9 +8,9 @@
 # - actions/checkout v7.0.1 (3d3c42e5aac5ba805825da76410c181273ba90b1)
 # - actions/cache v6.1.0 (55cc8345863c7cc4c66a329aec7e433d2d1c52a9), https://github.com/actions/cache/releases/tag/v6.1.0
 #
-# Every key starts with the hash of toolchain/pins.txt, so a changed pin misses every cache.
-# The toolchain cache has no fallback key and `make setup` still checks each tool's recorded sha256, so a restored tool is the pinned one.
-# The Go and TinyGo build caches are content-addressed compiler output, so a fallback restore from the same pins is safe. The Go cache also stores test results; before `make test` the job runs `go clean -testcache`, which expires those results and leaves the compiled objects in place.
+# Every key starts with the hash of toolchain/pins.txt, so a changed pin misses every cache. Neither cache has a fallback key.
+# The toolchain key is only that pin hash, and `make setup` still checks each tool's recorded sha256, so a restored tool is the pinned one.
+# The Go and TinyGo build cache key also includes every go.sum, so a dependency change misses. The Go cache also stores test results; before `make test` the job runs `go clean -testcache`, which expires those results and leaves the compiled objects in place.
 
 name: CI
 
@@ -47,8 +47,6 @@ jobs:
             ~/Library/Caches/go-build
             ~/Library/Caches/tinygo
           key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}-
 
       - name: Install pinned toolchain
         run: |

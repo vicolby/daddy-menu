@@ -62,7 +62,8 @@
 // takes back, and the two git guards. The guards need the tracked-source change session, which a core built with the
 // devtrigger tag runs when DM_DEV_CHANGE_SESSION is "git", over a workspace that is a clean git work tree: a dirty tree
 // refuses the turn before the agent runs, and Undo is refused once HEAD has moved and goes through when HEAD is back.
-// TestReleaseCoreHasNoTrackedSourceSwitch checks that a core built without the tag does not carry the switch.
+// TestReleaseCoreHasNoTrackedSourceSwitch checks that a core built without the tag stays on the snapshot session when
+// DM_DEV_CHANGE_SESSION is set: it logs no tracked-source session, and a dirty git work tree does not refuse the turn.
 //
 // # Idle
 //

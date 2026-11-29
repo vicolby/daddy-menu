@@ -10,6 +10,7 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
+	"github.com/vicolby/daddy-menu/core/wire"
 )
 
 // These tests are the core loop of the product, end to end: the person asks in the composer, the fake agent writes a new
@@ -385,15 +386,55 @@ func TestTheTrackedSourcePathRefusesATurnOnADirtyTreeAndRunsNoAgent(t *testing.T
 	waitComposer(t, d, `tone=nothing`)
 }
 
-// TestReleaseCoreIgnoresTheTrackedSourceSwitch is covered with the fake agent's: a core built without the devtrigger tag
-// never reads DM_DEV_CHANGE_SESSION, because the switch is code only the tagged build has.
+// TestReleaseCoreHasNoTrackedSourceSwitch checks that a core built without the devtrigger tag ignores
+// DM_DEV_CHANGE_SESSION and stays on the snapshot change session.
+// A tracked-source session logs "dev change session" and gitsession.Begin refuses a dirty git work tree before the
+// agent starts. This core must accept the turn and must not log that switch.
 func TestReleaseCoreHasNoTrackedSourceSwitch(t *testing.T) {
 	bin := buildCore(t, "")
-	out, err := exec.Command("strings", bin).Output()
-	if err != nil {
-		t.Skipf("strings: %v", err)
+	home := shortTemp(t)
+	cmd, l, client, _ := startStartupCore(t, bin, home, "DM_DEV_CHANGE_SESSION=git", "PATH="+shortTemp(t))
+	for {
+		if _, ok := startupReceive(t, client).(wire.WidgetList); ok {
+			break
+		}
 	}
-	if strings.Contains(string(out), "DM_DEV_CHANGE_SESSION") {
-		t.Fatal("the release core knows the tracked-source switch")
+	workspace := workspaceOf(home)
+	git(t, workspace, "init", "-q")
+	git(t, workspace, "add", "-A")
+	git(t, workspace, "commit", "-q", "-m", "workspace")
+	if err := os.WriteFile(filepath.Join(workspace, "uncommitted.txt"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if status := git(t, workspace, "status", "--porcelain"); !strings.Contains(status, "uncommitted.txt") {
+		t.Fatalf("the work tree is not dirty: %q", status)
+	}
+
+	if err := client.Send(wire.TurnSubmit{Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	var status wire.TurnStatus
+	for {
+		msg, ok := startupReceive(t, client).(wire.TurnStatus)
+		if !ok {
+			continue
+		}
+		status = msg
+		break
+	}
+	if status.State == wire.TurnRefused {
+		t.Fatalf("the release core refused the turn on a dirty git work tree the way a tracked-source session does: %s", status.Detail)
+	}
+	if status.State != wire.TurnAccepted {
+		t.Fatalf("the release core's turn status is %+v, want accepted", status)
+	}
+
+	client.Close()
+	cmd.Process.Kill()
+	l.waitEnd(hangGuard)
+	for _, line := range l.seen {
+		if strings.Contains(line, "dev change session") {
+			t.Fatalf("the release core switched to the tracked-source session: %s", line)
+		}
 	}
 }

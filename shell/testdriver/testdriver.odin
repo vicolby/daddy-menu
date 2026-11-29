@@ -37,7 +37,7 @@
 //	draw-list                     the last draw list the recording painter was given
 //	counters                      the store's, the painter's, the glyph atlas's, the inbox's, and the shell's host counters,
 //	                              plus the dev core's snapshot prefixed core_, one "name value" line each
-//	keep, undo                    ask the core to keep or undo the last turn's changes, with no button pressed
+//	keep                          ask the core to keep the last turn's changes, with no button pressed
 //	changebar                     the Keep/Undo bar's phase, buttons (hidden, enabled, or disabled) and rows, as one line
 //	press <keep|undo>             press that button of the bar at its center, as a click does: "ok sent", "ok ignored" when
 //	                              the button is shown but off, and an error when the bar does not show it
@@ -313,9 +313,7 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 	case "counters":
 		return counters(d, allocator)
 	case "keep":
-		return send_action(d, wire.ACTION_KEEP)
-	case "undo":
-		return send_action(d, wire.ACTION_UNDO)
+		return send_keep(d)
 	case "changebar":
 		return changebar_line(d, allocator)
 	case "press":
@@ -712,11 +710,10 @@ parse_core_counters :: proc(text: string) -> (values: [len(CORE_COUNTER_NAMES)]u
 	return values, true
 }
 
-// send_action asks the core to keep or undo the change session of the last turn, with no button pressed. The answer to it
+// send_keep asks the core to keep the change session of the last turn, with no button pressed. The answer to it
 // arrives as a core message.
-send_action :: proc(d: ^Driver, action: u8) -> Reply {
-	sent := popover.keep(d.popover) if action == wire.ACTION_KEEP else popover.undo(d.popover)
-	if !sent {
+send_keep :: proc(d: ^Driver) -> Reply {
+	if !popover.keep(d.popover) {
 		return {err = "the core is not connected"}
 	}
 	return {head = "ok"}

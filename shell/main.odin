@@ -164,14 +164,17 @@ main :: proc() {
 		},
 		mouse_pressed = proc(data: rawptr, x, y: f32) {
 			core := (^Core)(data)
-			core.dragging_text = retained.in_top(&core.store, x, y)
+			in_top := retained.in_top(&core.store, x, y)
+			core.dragging_text = in_top && header.in_composer(&core.header, y)
 			if core.dragging_text {
 				composer.click(&core.composer, x)
 			} else {
 				// The input method drops its composition on any click, so the field commits it, or Enter would wait
 				// on a composition nothing will finish.
 				composer.unmark_text(&core.composer)
-				if msg, ok := input.click(&core.store, x, y); ok {
+				if in_top {
+					_ = header.press_bar(&core.header, x, y)
+				} else if msg, ok := input.click(&core.store, x, y); ok {
 					popover.input(&core.popover, msg)
 				}
 			}

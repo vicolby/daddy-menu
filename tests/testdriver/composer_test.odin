@@ -365,13 +365,11 @@ a_turn_the_core_accepts_clears_the_bar :: proc(t: ^testing.T) {
 }
 
 @(test)
-keep_and_undo_commands_send_the_action_without_a_button :: proc(t: ^testing.T) {
+the_keep_command_sends_keep_without_a_button :: proc(t: ^testing.T) {
 	r: Composer_Rig
 	composer_setup(&r)
 	defer composer_teardown(&r)
 	testing.expect_value(t, say_to(&r, "keep").head, "ok")
-	testing.expect_value(t, say_to(&r, "undo").head, "ok")
-	testing.expect_value(t, len(r.actions), 2)
+	testing.expect_value(t, len(r.actions), 1)
 	testing.expect_value(t, r.actions[0], wire.ACTION_KEEP)
-	testing.expect_value(t, r.actions[1], wire.ACTION_UNDO)
 }

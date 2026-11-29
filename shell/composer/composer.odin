@@ -103,6 +103,9 @@ Composer :: struct {
 	state:       State,
 	status_text: string,
 	tone:        Tone,
+	// failure is the reason the last failed turn gave, kept so the status can still say the turn failed after an Undo
+	// took its partial changes back.
+	failure:     string,
 	focused:     bool,
 	// scroll is how far the text is shifted left to keep the caret in view, and width the popover width last drawn.
 	scroll:      f32,
@@ -119,6 +122,7 @@ init :: proc(c: ^Composer, host: Host) {
 destroy :: proc(c: ^Composer) {
 	textfield.destroy(&c.field)
 	delete(c.status_text)
+	delete(c.failure)
 	c^ = {}
 }
 
@@ -283,7 +287,9 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 		return apply_status(c, m)
 	case wire.Turn_Result:
 		return apply_result(c, m)
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Change_Action_Result, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
+	case wire.Change_Action_Result:
+		return apply_action(c, m)
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
 	}
 	return false
 }
@@ -291,7 +297,7 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 // is_turn_message is whether apply handles msg.
 is_turn_message :: proc(msg: wire.Message) -> bool {
 	#partial switch _ in msg {
-	case wire.Turn_Status, wire.Turn_Result:
+	case wire.Turn_Status, wire.Turn_Result, wire.Change_Action_Result:
 		return true
 	}
 	return false
@@ -335,6 +341,26 @@ apply_status :: proc(c: ^Composer, m: wire.Turn_Status) -> bool {
 	return true
 }
 
+// apply_action takes the answer to an Undo. The line that says what the last turn did stops being true once Undo has put
+// the workspace back, so it goes, and the Keep/Undo bar says what happened instead. Nothing else about an answer to Keep
+// or Undo is the composer's: a Keep does not change what the turn did, a refused action leaves it on disk, and a turn
+// that is running has no outcome to take back.
+@(private)
+apply_action :: proc(c: ^Composer, m: wire.Change_Action_Result) -> bool {
+	if c.state != .Idle || m.action != wire.ACTION_UNDO || !m.ok || c.tone == .None {
+		return false
+	}
+	if c.tone == .Failed {
+		reason := strings.concatenate({": ", c.failure}) if c.failure != "" else ""
+		defer delete(reason)
+		set_status(c, .Failed, "Failed", reason)
+	} else {
+		set_status(c, .None)
+	}
+	changed(c)
+	return true
+}
+
 @(private)
 apply_result :: proc(c: ^Composer, m: wire.Turn_Result) -> bool {
 	if c.state == .Idle {
@@ -356,6 +382,8 @@ apply_result :: proc(c: ^Composer, m: wire.Turn_Result) -> bool {
 	case wire.OUTCOME_CHANGED_NOTHING:
 		set_status(c, .Nothing, "Changed nothing")
 	case:
+		delete(c.failure)
+		c.failure = one_line(m.detail)
 		reason := strings.concatenate({": ", m.detail}) if m.detail != "" else ""
 		defer delete(reason)
 		partial := strings.concatenate({" - partial changes: ", names}) if names != "" else ""
@@ -417,7 +445,6 @@ set_status :: proc(c: ^Composer, tone: Tone, parts: ..string) {
 // one_line is text made safe to show on one line: a line break or tab becomes a space, other control characters are
 // dropped, invalid UTF-8 becomes U+FFFD, the ends are trimmed, and a cut at MAX_STATUS_BYTES lands between characters.
 // The caller owns it.
-@(private)
 one_line :: proc(text: string) -> string {
 	out := make([dynamic]u8, 0, min(len(text), MAX_STATUS_BYTES))
 	defer delete(out)

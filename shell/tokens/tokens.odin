@@ -46,6 +46,9 @@ FIELD_STATUS_GAP :: f32(4)
 CARET_WIDTH :: f32(1)
 MARKED_UNDERLINE :: f32(1)
 
+// The Keep/Undo bar under the composer: the gap between its rows.
+BAR_ROW_GAP :: f32(2)
+
 // ELLIPSIS ends a label cut short.
 ELLIPSIS :: "…"
 

@@ -88,6 +88,7 @@ Undo :: struct {
 Change_Action_Result :: struct {
 	action: u8,
 	ok: bool,
+	open: bool,
 	detail: string,
 }
 Widget_Tree :: struct {
@@ -564,6 +565,11 @@ decode_change_action_result :: proc(payload: []byte) -> (msg: Message, err: Erro
 		err.kind = .Protocol
 		return
 	}
+	m.open, ok = read_bool(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
 	m.detail, ok = read_string(payload, &off)
 	if !ok {
 		err.kind = .Protocol
@@ -583,6 +589,7 @@ write_change_action_result :: proc(w: io.Writer, m: Change_Action_Result) -> (er
 	defer delete(payload)
 	append_u8(&payload, m.action)
 	append_bool(&payload, m.ok)
+	append_bool(&payload, m.open)
 	append_string(&payload, m.detail)
 	return write_frame(w, KIND_CHANGE_ACTION_RESULT, payload[:])
 }

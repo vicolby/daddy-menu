@@ -9,6 +9,7 @@ package session
 
 import "core:strings"
 import "core:sync"
+import "../changebar"
 import "../composer"
 import "../retained"
 import wire "../wire"
@@ -78,15 +79,18 @@ is_widget_message :: proc(msg: wire.Message) -> bool {
 	return false
 }
 
-// is_core_message is whether msg is one the shell takes from the core: a widget message, or a turn's status or result.
+// is_core_message is whether msg is one the shell takes from the core: a widget message, a turn's status or result, or
+// the answer to a Keep or an Undo.
 is_core_message :: proc(msg: wire.Message) -> bool {
-	return is_widget_message(msg) || composer.is_turn_message(msg)
+	return is_widget_message(msg) || composer.is_turn_message(msg) || changebar.is_message(msg)
 }
 
-// drain applies every pushed message to the store, and a turn's messages to the composer, on the store's thread, and
-// reports whether any changed what either holds. A core that restarts or goes down ends the turn the composer was
-// waiting on, since that turn's result will not come. Without a composer, turn messages are dropped.
-drain :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer = nil) -> (changed: bool) {
+// drain applies every pushed message to the store, a turn's messages to the composer, and a turn's result and the
+// answers to Keep and Undo to the Keep/Undo bar, on the store's thread, and reports whether any changed what any holds.
+// A core that restarts or goes down ends the turn the composer was waiting on, since that turn's result will not come,
+// and ends the bar's decision, since the core's change session went with it. Without a composer or a bar, their messages
+// are dropped.
+drain :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer = nil, b: ^changebar.Bar = nil) -> (changed: bool) {
 	batch: [dynamic]Item
 	defer delete(batch)
 	{
@@ -96,11 +100,14 @@ drain :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer = nil) -> (ch
 	for item in batch {
 		switch v in item {
 		case wire.Message:
-			if composer.is_turn_message(v) {
-				if c != nil {
-					changed |= composer.apply(c, v)
-				}
-			} else {
+			bar_message, turn_message := changebar.is_message(v), composer.is_turn_message(v)
+			if turn_message && c != nil {
+				changed |= composer.apply(c, v)
+			}
+			if bar_message && b != nil {
+				changed |= changebar.apply(b, v)
+			}
+			if !bar_message && !turn_message {
 				changed |= apply(s, v)
 			}
 		case Core_Change:
@@ -108,6 +115,9 @@ drain :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer = nil) -> (ch
 			if c != nil && v.state != .Connected && composer.state(c) != .Idle {
 				composer.core_lost(c)
 				changed = true
+			}
+			if b != nil && v.state != .Connected {
+				changed |= changebar.core_lost(b)
 			}
 		}
 		discard(item)

@@ -37,7 +37,10 @@
 //	draw-list                     the last draw list the recording painter was given
 //	counters                      the store's, the painter's, the glyph atlas's, the inbox's, and the shell's host counters,
 //	                              plus the dev core's snapshot prefixed core_, one "name value" line each
-//	keep                          ask the core to keep the last turn's changes, as the Keep button will
+//	keep, undo                    ask the core to keep or undo the last turn's changes, with no button pressed
+//	changebar                     the Keep/Undo bar's phase, buttons (hidden, enabled, or disabled) and rows, as one line
+//	press <keep|undo>             press that button of the bar at its center, as a click does: "ok sent", "ok ignored" when
+//	                              the button is shown but off, and an error when the bar does not show it
 //	events                        the clicks and typed text that were accepted, in order
 package testdriver
 
@@ -51,8 +54,10 @@ import "core:strings"
 import "core:sys/posix"
 import "core:time"
 import "../atlas"
+import "../changebar"
 import "../composer"
 import "../draw"
+import "../header"
 import "../hostcounters"
 import "../input"
 import "../layout"
@@ -61,6 +66,7 @@ import "../kit"
 import "../retained"
 import "../session"
 import "../textfield"
+import wire "../wire"
 
 // SCALE is the backing scale of the driver's window.
 SCALE :: 1
@@ -78,6 +84,9 @@ Driver :: struct {
 	events:       [dynamic]string,
 	// composer is the popover's text field and turn status, shown in the store's top region.
 	composer:     composer.Composer,
+	// bar is the Keep/Undo bar under the composer, and header the two as the store's top region.
+	bar:          changebar.Bar,
+	header:       header.Header,
 	// frame_wanted is the popover asking its window for a frame, which the driver paints once the command is done.
 	frame_wanted: bool,
 }
@@ -105,11 +114,23 @@ init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 		},
 	})
 	composer.set_measurer(&d.composer, layout.fixed_measurer(&d.measurer))
-	retained.set_top(&d.store, retained.Top{data = &d.composer, height = composer_height, emit = composer.emit_region})
-}
-
-composer_height :: proc(data: rawptr) -> f32 {
-	return composer.height((^composer.Composer)(data))
+	changebar.init(&d.bar, changebar.Host {
+		data = d,
+		send = proc(data: rawptr, action: u8) -> bool {
+			d := (^Driver)(data)
+			return popover.keep(d.popover) if action == wire.ACTION_KEEP else popover.undo(d.popover)
+		},
+		changed = proc(data: rawptr) {
+			d := (^Driver)(data)
+			retained.top_changed(&d.store)
+			if popover.is_visible(d.popover) {
+				want_frame(d)
+			}
+		},
+	})
+	changebar.set_measurer(&d.bar, layout.fixed_measurer(&d.measurer))
+	d.header = header.Header{&d.composer, &d.bar}
+	retained.set_top(&d.store, header.top(&d.header))
 }
 
 destroy :: proc(d: ^Driver) {
@@ -118,6 +139,7 @@ destroy :: proc(d: ^Driver) {
 	}
 	retained.destroy(&d.store)
 	composer.destroy(&d.composer)
+	changebar.destroy(&d.bar)
 	draw.destroy_recording(&d.recording)
 	for event in d.events {
 		delete(event)
@@ -223,7 +245,7 @@ print :: proc(reply: Reply) {
 
 // execute runs one command. The caller must call paint_wanted before printing the reply.
 execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
-	if session.drain(d.inbox, &d.store, &d.composer) && popover.is_visible(d.popover) {
+	if session.drain(d.inbox, &d.store, &d.composer, &d.bar) && popover.is_visible(d.popover) {
 		want_frame(d)
 	}
 	name, rest := split_word(command)
@@ -291,7 +313,13 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 	case "counters":
 		return counters(d, allocator)
 	case "keep":
-		return keep(d)
+		return send_action(d, wire.ACTION_KEEP)
+	case "undo":
+		return send_action(d, wire.ACTION_UNDO)
+	case "changebar":
+		return changebar_line(d, allocator)
+	case "press":
+		return press_button(d, rest, allocator)
 	case "events":
 		return {head = fmt.aprintf("ok %d", len(d.events), allocator = allocator), body = d.events[:]}
 	}
@@ -684,10 +712,88 @@ parse_core_counters :: proc(text: string) -> (values: [len(CORE_COUNTER_NAMES)]u
 	return values, true
 }
 
-// keep asks the core to keep the change session of the last turn. The answer to it arrives as a core message.
-keep :: proc(d: ^Driver) -> Reply {
-	if !popover.keep(d.popover) {
+// send_action asks the core to keep or undo the change session of the last turn, with no button pressed. The answer to it
+// arrives as a core message.
+send_action :: proc(d: ^Driver, action: u8) -> Reply {
+	sent := popover.keep(d.popover) if action == wire.ACTION_KEEP else popover.undo(d.popover)
+	if !sent {
 		return {err = "the core is not connected"}
 	}
 	return {head = "ok"}
+}
+
+// press_button presses a button of the Keep/Undo bar at its center, as a click on it does.
+press_button :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
+	name, _ := split_word(args)
+	button: changebar.Button
+	switch name {
+	case "keep":
+		button = .Keep
+	case "undo":
+		button = .Undo
+	case:
+		return {err = "usage: press <keep|undo>"}
+	}
+	if !popover.is_visible(d.popover) {
+		return {err = "the popover is not visible"}
+	}
+	if !changebar.shown(&d.bar, button) {
+		return {err = fmt.aprintf("the bar does not show %s", name, allocator = allocator)}
+	}
+	rect := changebar.button_rect(&d.bar, header.bar_top(&d.header), button)
+	x, y := rect.x + rect.w / 2, rect.y + rect.h / 2
+	if !retained.in_top(&d.store, x, y) {
+		return {err = fmt.aprintf("the %s button is not painted in the popover", name, allocator = allocator)}
+	}
+	if header.in_composer(&d.header, y) {
+		return {err = fmt.aprintf("the %s button is under the composer", name, allocator = allocator)}
+	}
+	if !changebar.enabled(&d.bar, button) {
+		_ = header.press_bar(&d.header, x, y)
+		return {head = "ok ignored"}
+	}
+	if !header.press_bar(&d.header, x, y) {
+		return {err = fmt.aprintf("no button under the %s button's center", name, allocator = allocator)}
+	}
+	if changebar.phase(&d.bar) != .Acting {
+		return {err = "the core is not connected"}
+	}
+	append(&d.events, fmt.aprintf("press button=%s", name))
+	return {head = "ok sent"}
+}
+
+// changebar_line is the Keep/Undo bar's state as one query line.
+changebar_line :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
+	b := &d.bar
+	spell :: proc(value: $T) -> string {
+		out, _ := strings.replace_all(strings.to_lower(fmt.tprintf("%v", value), context.temp_allocator), "_", "-", context.temp_allocator)
+		return out
+	}
+	state :: proc(b: ^changebar.Bar, button: changebar.Button) -> string {
+		if !changebar.shown(b, button) {
+			return "hidden"
+		}
+		return "enabled" if changebar.enabled(b, button) else "disabled"
+	}
+	rows := changebar.lines(b)
+	texts := make([]string, len(rows), context.temp_allocator)
+	for row, i in rows {
+		texts[i] = row.text
+	}
+	tone := "none"
+	if len(rows) > 0 {
+		tone = spell(rows[0].tone)
+	}
+	body := make([]string, 1, allocator)
+	body[0] = fmt.aprintf(
+		"phase=%s tone=%s keep=%s undo=%s height=%v rows=%q",
+		spell(changebar.phase(b)),
+		tone,
+		state(b, .Keep),
+		state(b, .Undo),
+		changebar.height(b),
+		strings.join(texts, " | ", context.temp_allocator),
+		allocator = allocator,
+	)
+	return {head = "ok 1", body = body}
 }

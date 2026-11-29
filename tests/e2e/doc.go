@@ -52,6 +52,18 @@
 // composer and from the draw list. TestReleaseCoreIgnoresTheFakeAgent checks that a core built without the tag never
 // starts the helper.
 //
+// # Keep and Undo
+//
+// The Keep/Undo tests (keep_undo_test.go) ask for a widget through the composer: the fake agent's `copy` verb copies a
+// staged extension (a go.mod and a view module) into the workspace, the watcher builds it, and the widget appears in the
+// shell's retained trees. They read the bar through the driver's `changebar` command, press its buttons with `press keep`
+// and `press undo`, and check the disk and a full repaint (`redraw`) for what the bar and the popover draw. They cover
+// Undo (files and widget go), Keep (both stay), a turn that changed nothing, a failed turn with a partial change that Undo
+// takes back, and the two git guards. The guards need the tracked-source change session, which a core built with the
+// devtrigger tag runs when DM_DEV_CHANGE_SESSION is "git", over a workspace that is a clean git work tree: a dirty tree
+// refuses the turn before the agent runs, and Undo is refused once HEAD has moved and goes through when HEAD is back.
+// TestReleaseCoreHasNoTrackedSourceSwitch checks that a core built without the tag does not carry the switch.
+//
 // # Idle
 //
 // TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses launches the dev app with the starter widget and a

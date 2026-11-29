@@ -177,7 +177,8 @@ func (r *Runner) change(action uint8) {
 		if err != nil {
 			result.Detail = r.clean.clean(err.Error())
 		}
-		if !sessionOpenAfter(session, err) {
+		result.Open = sessionOpenAfter(session, err)
+		if !result.Open {
 			r.mu.Lock()
 			r.pending = nil
 			r.mu.Unlock()

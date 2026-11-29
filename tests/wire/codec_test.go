@@ -545,6 +545,7 @@ func TestVariableLengthRoundTrip(t *testing.T) {
 			Detail:  "agent failed",
 		},
 		wire.ChangeActionResult{Action: wire.ActionUndo, Ok: false, Detail: "nothing to undo"},
+		wire.ChangeActionResult{Action: wire.ActionKeep, Ok: false, Open: true, Detail: "HEAD moved"},
 	} {
 		var buf bytes.Buffer
 		if err := wire.Write(&buf, msg); err != nil {

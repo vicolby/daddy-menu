@@ -9,7 +9,7 @@
 #
 # Tools live under ~/.local/share/daddy-menu/toolchain in one directory per name and version.
 # bin/ holds a wrapper per executable, so a version bump never leaves a stale binary on PATH, and the installed tools need no network.
-# Nothing outside that directory is written and the caller's PATH is never changed.
+# install writes only there; bundle also writes to its destination directory. The caller's PATH is never changed.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

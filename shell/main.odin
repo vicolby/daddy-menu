@@ -8,6 +8,7 @@ import "core:thread"
 import CA "vendor:darwin/QuartzCore"
 import "atlas"
 import "composer"
+import "hostcounters"
 import "input"
 import "layout"
 import "metal"
@@ -182,6 +183,7 @@ main :: proc() {
 
 // paint draws the next frame of the retained store into the popover, if it is open.
 paint :: proc(core: ^Core) {
+	hostcounters.frame_requested()
 	if core.painter.attached {
 		_ = retained.paint(&core.store, metal.painter(&core.painter), core.scale)
 	}

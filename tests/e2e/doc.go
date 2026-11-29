@@ -52,6 +52,21 @@
 // composer and from the draw list. TestReleaseCoreIgnoresTheFakeAgent checks that a core built without the tag never
 // starts the helper.
 //
+// # Idle
+//
+// TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses launches the dev app with the starter widget and a
+// fixture widget that fetches from its server module, opens and closes the popover, runs one turn with the fake agent and
+// keeps it (the driver's `keep` command), and holds the idle rows under Budgets in ARCHITECTURE.md: after launch, after
+// the popover closes, and after the kept turn.
+//
+// TestTheIdleCheckCatchesAPollingTimerInEitherProcess starts the same app with a polling timer injected into the dev
+// shell (DM_SHELL_TEST_POLL_MS) and then into the dev core (DM_CORE_TEST_POLL_MS), and requires the idle check to report
+// the wakeups. To see the idle test fail, run it with either variable set to a period in milliseconds:
+//
+//	DM_CORE_TEST_POLL_MS=10 go test ./e2e -run TestTheAppIsIdle -v
+//
+// TestReleaseCoreIgnoresTheCountersAndPollHooks checks that a core built without the devtrigger tag serves no counters.
+//
 // # Core restarts
 //
 // TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState, TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState

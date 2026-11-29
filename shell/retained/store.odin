@@ -21,7 +21,7 @@ import "../draw"
 import "../kit"
 import "../layout"
 
-// Counters are what the store has done, for tests and the development-only stats view. They only grow.
+// Counters are what the store has done, for tests. They only grow.
 Counters :: struct {
 	puts:            int,
 	// unchanged puts decoded successfully with the root hash the widget already had; they schedule no frame.

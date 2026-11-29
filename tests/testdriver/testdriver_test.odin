@@ -1,9 +1,15 @@
 package testdriver_test
 
+import "core:c"
 import "core:encoding/hex"
+import "core:fmt"
+import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
+import "core:sys/posix"
 import "core:testing"
+import "core:thread"
 import "../../shell/popover"
 import "../../shell/retained"
 import "../../shell/session"
@@ -27,8 +33,19 @@ teardown :: proc(r: ^Rig) {
 	session.destroy(&r.inbox)
 }
 
+// env_lock keeps a test that points DM_CORE_COUNTERS at its own socket from overlapping a counters query in another
+// test. The variable is process-wide, and the tests run in parallel.
+env_lock: sync.Mutex
+
 // say runs one command and paints the frame it asked for, as the driver's loop does.
 say :: proc(r: ^Rig, command: string) -> testdriver.Reply {
+	sync.lock(&env_lock)
+	defer sync.unlock(&env_lock)
+	return run_command(r, command)
+}
+
+// run_command runs one command without taking env_lock. The caller holds it when the counters socket is its own.
+run_command :: proc(r: ^Rig, command: string) -> testdriver.Reply {
 	reply := testdriver.execute(&r.d, command, context.temp_allocator)
 	testdriver.paint_wanted(&r.d)
 	return reply
@@ -177,12 +194,121 @@ counters_report_the_store_and_the_painter :: proc(t: ^testing.T) {
 	say(&r, "open-popover")
 	say(&r, strings.concatenate({"put-tree w ", column("hi")}, context.temp_allocator))
 	got := say(&r, "counters")
-	testing.expect_value(t, got.head, "ok 14")
+	testing.expect_value(t, got.head, "ok 23")
+	testing.expect_value(t, len(got.body), 23)
 	joined := strings.join(got.body, "\n", context.temp_allocator)
 	testing.expect(t, strings.contains(joined, "puts 1\n"))
 	testing.expect(t, strings.contains(joined, "full_layouts 1\n"))
 	testing.expect(t, strings.contains(joined, "painted_frames 2\n"))
 	testing.expect(t, strings.contains(joined, "glyphs_rasterized "))
+	testing.expect_value(t, counter(&r, "core_wire_messages"), 0)
+	testing.expect_value(t, counter(&r, "core_wasm_calls"), 0)
+	testing.expect_value(t, counter(&r, "core_wakeups"), 0)
+	testing.expect_value(t, counter(&r, "core_rss_bytes"), 0)
+}
+
+@(test)
+counters_read_the_core_snapshot_from_its_socket :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	path := fmt.aprintf("/tmp/dmcc-%d.sock", posix.getpid())
+	defer delete(path)
+	_ = os.remove(path)
+	defer os.remove(path)
+
+	fd, listened := listen_core_counters(path)
+	testing.expect(t, listened, "the counters socket did not listen")
+	if !listened {
+		return
+	}
+	worker := thread.create_and_start_with_data(rawptr(uintptr(fd)), answer_core_counters)
+	defer thread.destroy(worker)
+	defer posix.close(fd)
+
+	sync.lock(&env_lock)
+	defer sync.unlock(&env_lock)
+	defer os.unset_env(testdriver.CORE_COUNTERS_ENV)
+	testing.expect(t, os.set_env(testdriver.CORE_COUNTERS_ENV, path) == nil)
+
+	got := run_command(&r, "counters")
+	testing.expect_value(t, got.err, "")
+	joined := strings.concatenate({strings.join(got.body, "\n", context.temp_allocator), "\n"}, context.temp_allocator)
+	testing.expect(t, strings.contains(joined, "core_wire_messages 7\n"))
+	testing.expect(t, strings.contains(joined, "core_wasm_calls 3\n"))
+	testing.expect(t, strings.contains(joined, "core_wakeups 11\n"))
+	testing.expect(t, strings.contains(joined, "core_rss_bytes 4096\n"))
+	testing.expect(t, strings.contains(joined, "wire_sent 0\n"))
+	testing.expect(t, strings.contains(joined, "wire_received 0\n"))
+}
+
+@(test)
+counters_fail_when_the_core_socket_does_not_answer :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	path := fmt.aprintf("/tmp/dmcc-missing-%d.sock", posix.getpid())
+	defer delete(path)
+	_ = os.remove(path)
+
+	sync.lock(&env_lock)
+	defer sync.unlock(&env_lock)
+	defer os.unset_env(testdriver.CORE_COUNTERS_ENV)
+	testing.expect(t, os.set_env(testdriver.CORE_COUNTERS_ENV, path) == nil)
+
+	got := run_command(&r, "counters")
+	testing.expect(t, got.err != "", "a missing core snapshot was reported as counters")
+}
+
+// listen_core_counters binds a Unix socket the counters query can dial.
+listen_core_counters :: proc(path: string) -> (fd: posix.FD, ok: bool) {
+	addr: posix.sockaddr_un
+	if len(path) >= len(addr.sun_path) {
+		return
+	}
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	addr.sun_len = size_of(addr)
+	fd = posix.socket(.UNIX, .STREAM)
+	if fd == -1 {
+		return
+	}
+	if posix.bind(fd, (^posix.sockaddr)(&addr), size_of(addr)) != .OK {
+		posix.close(fd)
+		return -1, false
+	}
+	if posix.listen(fd, 1) != .OK {
+		posix.close(fd)
+		return -1, false
+	}
+	return fd, true
+}
+
+// answer_core_counters writes one fixed snapshot per connection, as the dev core's counters socket does.
+answer_core_counters :: proc(data: rawptr) {
+	fd := posix.FD(uintptr(data))
+	reply := transmute([]byte)string("wire_messages 7\nwasm_calls 3\nwakeups 11\nrss_bytes 4096\n")
+	for {
+		client := posix.accept(fd, nil, nil)
+		if client == -1 {
+			return
+		}
+		sent: int
+		for sent < len(reply) {
+			rest := len(reply) - sent
+			n := posix.send(client, raw_data(reply[sent:]), c.size_t(rest), {})
+			if n < 0 && posix.errno() == .EINTR {
+				continue
+			}
+			if n <= 0 {
+				break
+			}
+			sent += int(n)
+		}
+		posix.close(client)
+	}
 }
 
 @(test)

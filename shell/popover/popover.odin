@@ -100,3 +100,9 @@ submit :: proc(p: ^Popover, text: string) -> bool {
 	sync.guard(&p.lock)
 	return p.link.send(p.link.data, wire.Turn_Submit{text = text})
 }
+
+// keep asks the core to keep the changes of the last turn, and reports whether a wire carried it.
+keep :: proc(p: ^Popover) -> bool {
+	sync.guard(&p.lock)
+	return p.link.send(p.link.data, wire.Keep{})
+}

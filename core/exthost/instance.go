@@ -10,6 +10,7 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/sys"
+	"github.com/vicolby/daddy-menu/core/hostcounters"
 )
 
 // Result is what a call that was not cut off returns.
@@ -170,6 +171,7 @@ func (in *Instance) run(ctx context.Context, export string, dl Deadline, input [
 		}
 		inPtr, inLen = res[0], uint64(len(input))
 	}
+	hostcounters.WasmCall()
 	res, err := fn.Call(callCtx, inPtr, inLen)
 	if err != nil {
 		return Result{}, in.classify(ctx, err, export, dl)

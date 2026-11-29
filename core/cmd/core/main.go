@@ -118,6 +118,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	// The path stays bound after the first accept so that a second shell is refused instead of finding nothing.
 	ln.SetUnlinkOnClose(false)
 	defer os.Remove(socket)
+	devProbes(ctx, stderr)
 	fmt.Fprintf(stderr, "core: listening pid=%d\n", os.Getpid())
 
 	handshakeCtx, cancel := context.WithTimeout(ctx, shellDeadline)

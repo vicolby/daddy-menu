@@ -96,7 +96,7 @@ Change :: struct {
 	x, y, w, h: int,
 }
 
-// Counters is what the atlas did, for tests and the stats view.
+// Counters is what the atlas did, for tests.
 Counters :: struct {
 	// rasterized is bitmaps made; hits is slot calls answered from the atlas.
 	rasterized:     int,

@@ -121,6 +121,22 @@ func (l *logs) waitFor(pattern string) []string {
 	}
 }
 
+// drain moves every line already captured into seen without waiting for more.
+// waitFor reads only up to its match, so a line logged after it is not in seen until something reads it.
+func (l *logs) drain() {
+	for {
+		select {
+		case line, open := <-l.lines:
+			if !open {
+				return
+			}
+			l.seen = append(l.seen, line)
+		default:
+			return
+		}
+	}
+}
+
 func (l *logs) waitForAll(patterns ...string) {
 	l.t.Helper()
 	for _, pattern := range patterns {
@@ -480,13 +496,22 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 	}
 	cmd, l := startShell(t, dir)
 	l.waitFor(`shell: core down: protocol mismatch: shell speaks 1\.0, core speaks 9\.3`)
+	refusedAt := len(l.seen)
 	// The shell stays up, so the popover can say how to recover.
 	time.Sleep(200 * time.Millisecond)
 	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("the shell ended with the core down: %v", err)
 	}
-	if containsLine(l.seen, `restarting`) {
+	l.drain()
+	// The core was refused, so nothing after the refusal may restart it.
+	if containsLine(l.seen[refusedAt:], `restarting`) {
 		t.Fatalf("a mismatch was retried, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+	// A restart before the refusal is the shell retrying a core the OS failed to start. A freshly built binary can exit before it runs a line under load, and the shell is right to retry that. Any other reason is the handshake being retried.
+	for _, line := range l.seen[:refusedAt] {
+		if strings.Contains(line, `core restarting`) && !strings.Contains(line, `reason=core exited before listening`) {
+			t.Fatalf("a mismatch was retried, saw:\n%s", strings.Join(l.seen, "\n"))
+		}
 	}
 }
 

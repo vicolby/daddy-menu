@@ -419,3 +419,72 @@ func TestPrepareHomeSharesTheRunsCompilerCacheWhenItRunsFirst(t *testing.T) {
 		t.Fatal("a compiler-cache directory was created in the working tree")
 	}
 }
+
+// The live agent test passes the real user home. prepareHome must not seed that home or replace its compiler cache.
+// The stand-in sits in the checkout's build directory, outside the process temp directory. The oracle is that tree:
+// afterwards it still holds only the marker file. A wrong prepareHome adds .daddy-menu/cache/modules or Library/Caches.
+func TestPrepareHomeLeavesANonTempHomeUntouched(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "build"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.MkdirTemp(root, "kept-home-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	rel, err := filepath.Rel(filepath.Clean(os.TempDir()), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		t.Fatalf("stand-in home %s is inside %s; it cannot stand in for a real user home", home, os.TempDir())
+	}
+	if err := os.WriteFile(filepath.Join(home, "keep.txt"), []byte("leave me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := homeTree(t, home)
+	prepareHome(t, []string{"HOME=" + home})
+	after := homeTree(t, home)
+	if before != after {
+		t.Fatalf("prepareHome changed a home outside the temp directory:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+func homeTree(t *testing.T, root string) string {
+	t.Helper()
+	var lines []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case entry.Type()&os.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			lines = append(lines, "symlink "+rel+" -> "+target)
+		case entry.IsDir():
+			lines = append(lines, "dir "+rel)
+		default:
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			lines = append(lines, "file "+rel+" "+string(data))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(lines, "\n")
+}

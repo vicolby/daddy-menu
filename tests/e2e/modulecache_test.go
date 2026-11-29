@@ -146,10 +146,42 @@ func homeOf(env []string) string {
 }
 
 // prepareHome readies a disposable HOME for a launch: it shares the compiler cache and seeds the module cache.
+// A HOME outside the process temp directory, such as the real user home, is left unchanged.
 func prepareHome(t *testing.T, env []string) {
 	t.Helper()
+	home := homeOf(env)
+	if !disposableHome(home) {
+		return
+	}
 	// The compiler cache lives in the run's build directory, which the bundle build creates.
 	binaries(t)
 	shareCompilerCache(t, env)
-	seedModuleCache(t, homeOf(env))
+	seedModuleCache(t, home)
+}
+
+// disposableHome reports whether home is a directory created under the process temp directory.
+// The temp directory itself is not disposable: seeding it would write the shared temp root.
+func disposableHome(home string) bool {
+	if home == "" {
+		return false
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return false
+	}
+	temp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return false
+	}
+	// Resolve both or neither. On macOS the temp directory is reached through /var and /private/var.
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		if resolvedTemp, err := filepath.EvalSymlinks(temp); err == nil {
+			abs, temp = resolved, resolvedTemp
+		}
+	}
+	rel, err := filepath.Rel(temp, abs)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }

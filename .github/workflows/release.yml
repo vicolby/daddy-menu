@@ -3,9 +3,9 @@
 #
 # It runs only for a manual dispatch with a version, for example 0.0.1. It never runs on a pull request,
 # and the packaging path a pull request exercises is the `make test` suite in tests/release, which publishes nothing.
-# A dispatch must run from main and builds that commit.
+# A dispatch must run from main.
 #
-# The macOS build is ad-hoc signed and not notarized (VISION.md, "Only what was proven ships"), so the cask strips the quarantine attribute.
+# For signing and installation behavior, see docs/development.md, Releasing.
 #
 # Toolchain, runner, and action pins are the same as ci.yml; see its header for where each comes from.
 #

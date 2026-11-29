@@ -18,7 +18,7 @@ BUNDLE ?= build/DaddyMenuDev.app
 
 # The release app bundle is what a user installs: no DEV_TAGS, no test driver, the release identity, and an ad-hoc signature.
 # MACOS_MIN is the oldest macOS the release supports. It is the version CI builds and tests on, because nothing older is proven.
-# It sets the Mach-O deployment target of the shell and the core, LSMinimumSystemVersion, and the cask's macOS requirement (release/cask.sh checks it).
+# It sets the Mach-O deployment target of the shell and the core, LSMinimumSystemVersion, and the cask's macOS requirement (release/cask.sh reads it).
 # VERSION (x.y.z, no leading v) has no default: a release is always asked for by number.
 RELEASE_ID := com.github.vicolby.daddy-menu
 MACOS_MIN := 26.0
@@ -102,7 +102,7 @@ release-bundle: check-toolchain
 	@codesign --force --sign - --identifier $(RELEASE_ID).core "$(RELEASE_BUNDLE)/Contents/MacOS/core"
 	@codesign --force --sign - --identifier $(RELEASE_ID) "$(RELEASE_BUNDLE)"
 
-# release-dmg packages the signed release bundle. release/verify.sh checks the DMG, so a DMG is never published unverified.
+# Packaging alone is not verification; run verify-release on the resulting DMG.
 release-dmg: release-bundle
 	@case "$(RELEASE_DMG)" in *.dmg) ;; *) echo "RELEASE_DMG must name a .dmg file" >&2; exit 1;; esac
 	@rm -f "$(RELEASE_DMG)" && hdiutil create -volname "Daddy Menu" -srcfolder "$(RELEASE_BUNDLE)" -ov -format UDZO "$(RELEASE_DMG)" >/dev/null

@@ -282,7 +282,7 @@ The process and filesystem host functions' calling rules, cancellation behavior,
 | `core/` | Go core: workspace seeder, agent runtime and adapters, change sessions, builder, wazero host, store, scheduler, socket server |
 | `sdk/` | Go SDK shipped into each workspace |
 | `extensions/` | Shipped managed defaults (starter widget), recipes, and the workspace `AGENTS.md` |
-| `release/` | Release packaging scripts: DMG verification, the Homebrew cask, and the tap update; `make release-dmg` and `make verify-release` drive them, and `.github/workflows/release.yml` publishes |
+| `release/` | Release packaging and Homebrew tap scripts; see [Releasing](docs/development.md#releasing) |
 | `tests/` | Unit, end-to-end, and packaged-app budget tests |
 
 ## Tradeoffs

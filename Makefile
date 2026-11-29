@@ -16,7 +16,16 @@ DEV_TAGS := devtrigger
 # BUNDLE is the unsigned dev app bundle. It carries a dev identity and is never installed or set as a login item.
 BUNDLE ?= build/DaddyMenuDev.app
 
-.PHONY: setup check-toolchain build bundle test lint generate check-codegen
+# The release app bundle is what a user installs: no DEV_TAGS, no test driver, the release identity, and an ad-hoc signature.
+# MACOS_MIN is the oldest macOS the release supports. It is the version CI builds and tests on, because nothing older is proven.
+# It sets the Mach-O deployment target of the shell and the core, LSMinimumSystemVersion, and the cask's macOS requirement (release/cask.sh reads it).
+# VERSION (x.y.z, no leading v) has no default: a release is always asked for by number.
+RELEASE_ID := com.github.vicolby.daddy-menu
+MACOS_MIN := 26.0
+RELEASE_BUNDLE ?= build/Daddy Menu.app
+RELEASE_DMG ?= build/Daddy-Menu-$(VERSION)-arm64.dmg
+
+.PHONY: setup check-toolchain build bundle release-bundle release-dmg verify-release test lint generate check-codegen
 
 # Bare make lints. setup must be asked for by name.
 .DEFAULT_GOAL := lint
@@ -77,6 +86,30 @@ bundle: check-toolchain
 	@cp shell/bundle/Info.plist "$(BUNDLE)/Contents/Info.plist"
 	@bundle=$$(cd "$(BUNDLE)" && pwd) && cd core && go build -tags $(DEV_TAGS) -o "$$bundle/Contents/MacOS/core" ./cmd/core
 	@odin build shell $(ODIN_VET) -define:DM_TEST_DRIVER=true -out:"$(BUNDLE)/Contents/MacOS/shell"
+
+# release-bundle builds the release app bundle and ad-hoc signs it. The shell is built without DM_TEST_DRIVER and the core without DEV_TAGS.
+# The bundle is signed inside out: the core first, then the bundle, which seals the core's signature and Info.plist.
+release-bundle: check-toolchain
+	@printf '%s' "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "VERSION must be x.y.z, got '$(VERSION)'" >&2; exit 1; }
+	@case "$(RELEASE_BUNDLE)" in *.app) ;; *) echo "RELEASE_BUNDLE must name a .app directory" >&2; exit 1;; esac
+	@rm -rf "$(RELEASE_BUNDLE)" && mkdir -p "$(RELEASE_BUNDLE)/Contents/MacOS"
+	@cp shell/bundle/Info.release.plist "$(RELEASE_BUNDLE)/Contents/Info.plist"
+	@plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(RELEASE_BUNDLE)/Contents/Info.plist"
+	@plutil -replace CFBundleVersion -string "$(VERSION)" "$(RELEASE_BUNDLE)/Contents/Info.plist"
+	@plutil -replace LSMinimumSystemVersion -string "$(MACOS_MIN)" "$(RELEASE_BUNDLE)/Contents/Info.plist"
+	@bundle=$$(cd "$(RELEASE_BUNDLE)" && pwd) && cd core && MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) go build -trimpath -o "$$bundle/Contents/MacOS/core" ./cmd/core
+	@odin build shell $(ODIN_VET) -minimum-os-version:$(MACOS_MIN) -out:"$(RELEASE_BUNDLE)/Contents/MacOS/shell"
+	@codesign --force --sign - --identifier $(RELEASE_ID).core "$(RELEASE_BUNDLE)/Contents/MacOS/core"
+	@codesign --force --sign - --identifier $(RELEASE_ID) "$(RELEASE_BUNDLE)"
+
+# Packaging alone is not verification; run verify-release on the resulting DMG.
+release-dmg: release-bundle
+	@case "$(RELEASE_DMG)" in *.dmg) ;; *) echo "RELEASE_DMG must name a .dmg file" >&2; exit 1;; esac
+	@rm -f "$(RELEASE_DMG)" && hdiutil create -volname "Daddy Menu" -srcfolder "$(RELEASE_BUNDLE)" -ov -format UDZO "$(RELEASE_DMG)" >/dev/null
+
+# verify-release mounts the DMG and checks the app inside it. It publishes nothing.
+verify-release: check-toolchain
+	@release/verify.sh "$(RELEASE_DMG)" "$(VERSION)" "$(RELEASE_ID)" "$(MACOS_MIN)"
 
 generate: check-toolchain
 	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && ( cd core && go run ./cmd/dmgen -o "$$tmp" ) || exit 1; \

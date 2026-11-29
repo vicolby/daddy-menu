@@ -1,0 +1,91 @@
+#!/bin/bash
+# Verifies a release DMG without publishing it: mounts it and checks the app inside.
+# Usage: release/verify.sh <dmg> <version> <bundle-id> <macos-min>
+# The checks are the ones baby-menu's release runs on its DMG (ad-hoc signature, bundle id, version, architectures)
+# plus the ones that keep a dev build out of a release: no dev identity, no DEV_TAGS core, no test-driver shell.
+# It ends by launching the packaged shell from the mounted DMG with a private HOME and waiting for it to connect to its core.
+set -euo pipefail
+
+if [ "$#" -ne 4 ]; then
+  echo "usage: $0 <dmg> <version> <bundle-id> <macos-min>" >&2
+  exit 2
+fi
+DMG=$1 VERSION=$2 BUNDLE_ID=$3 MACOS_MIN=$4
+
+fail() { echo "verify-release: $*" >&2; exit 1; }
+
+test -f "$DMG" || fail "no DMG at $DMG"
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/dm-verify.XXXXXX")
+MOUNT="$WORK/mnt"
+SHELL_PID=
+mkdir -p "$MOUNT"
+cleanup() {
+  if [ -n "$SHELL_PID" ]; then kill "$SHELL_PID" 2>/dev/null || true; wait "$SHELL_PID" 2>/dev/null || true; fi
+  pkill -f "$MOUNT/" 2>/dev/null || true
+  hdiutil detach "$MOUNT" -quiet 2>/dev/null || hdiutil detach "$MOUNT" -force -quiet 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$MOUNT" >/dev/null
+APP="$MOUNT/Daddy Menu.app"
+PLIST="$APP/Contents/Info.plist"
+SHELL_BIN="$APP/Contents/MacOS/shell"
+CORE_BIN="$APP/Contents/MacOS/core"
+test -d "$APP" || fail "the DMG holds no Daddy Menu.app"
+test -x "$SHELL_BIN" || fail "no shell executable"
+test -x "$CORE_BIN" || fail "no core executable"
+
+# Only the shell and the core are in the bundle (ARCHITECTURE.md, Security boundaries).
+EXTRA=$(cd "$APP/Contents" && find . -type f ! -path './_CodeSignature/*' ! -path './MacOS/shell' ! -path './MacOS/core' ! -path './Info.plist' | sort)
+test -z "$EXTRA" || fail "unexpected files in the bundle: $EXTRA"
+
+# Identity and version.
+plist() { plutil -extract "$1" raw -o - "$PLIST"; }
+test "$(plist CFBundleIdentifier)" = "$BUNDLE_ID" || fail "bundle id is $(plist CFBundleIdentifier), want $BUNDLE_ID"
+case "$(plist CFBundleIdentifier)$(plist CFBundleName)$(plist CFBundleDisplayName)" in
+  *[Dd]ev*) fail "the Info.plist carries a dev identity" ;;
+esac
+test "$(plist CFBundleShortVersionString)" = "$VERSION" || fail "app version is $(plist CFBundleShortVersionString), want $VERSION"
+test "$(plist CFBundleVersion)" = "$VERSION" || fail "build version is $(plist CFBundleVersion), want $VERSION"
+test "$(plist LSMinimumSystemVersion)" = "$MACOS_MIN" || fail "LSMinimumSystemVersion is $(plist LSMinimumSystemVersion), want $MACOS_MIN"
+
+# Architecture and deployment target: arm64 only, and each executable targets exactly the declared macOS floor.
+for bin in "$SHELL_BIN" "$CORE_BIN"; do
+  test "$(lipo -archs "$bin")" = "arm64" || fail "$bin is $(lipo -archs "$bin"), want arm64"
+  MINOS=$(otool -l "$bin" | awk '/LC_BUILD_VERSION/ {f=1} f && $1=="minos" {print $2; exit}')
+  test "$MINOS" = "$MACOS_MIN" || fail "$bin targets macOS $MINOS, want $MACOS_MIN"
+done
+
+# Signature: ad-hoc, sealed over the whole bundle, with the release identity on the bundle and the core.
+codesign --verify --deep --strict --verbose=2 "$APP"
+SIG=$(codesign -d --verbose=4 "$APP" 2>&1)
+grep -Fq "Identifier=$BUNDLE_ID" <<<"$SIG" || fail "the bundle signature does not carry Identifier=$BUNDLE_ID"
+grep -Fq "Signature=adhoc" <<<"$SIG" || fail "the bundle is not ad-hoc signed"
+grep -Fq "Info.plist entries=" <<<"$SIG" || fail "the signature does not bind Info.plist"
+codesign --verify --strict --verbose=2 "$CORE_BIN"
+CORE_SIG=$(codesign -d --verbose=4 "$CORE_BIN" 2>&1)
+grep -Fq "Signature=adhoc" <<<"$CORE_SIG" || fail "the core is not ad-hoc signed"
+grep -Fq "Identifier=$BUNDLE_ID.core" <<<"$CORE_SIG" || fail "the core signature does not carry Identifier=$BUNDLE_ID.core"
+
+# No dev build: the dev trigger is compiled out of the core, and the test driver out of the shell (tests/e2e/doc.go).
+if grep -aq "DM_DEV_TRIGGER" "$CORE_BIN"; then fail "the core was built with the devtrigger tag"; fi
+if grep -aq "open-popover" "$SHELL_BIN"; then fail "the shell was built with DM_TEST_DRIVER"; fi
+
+# Launch the packaged app. A private HOME keeps its state, and any login item or preference, off this machine.
+HOME_DIR="$WORK/home"
+mkdir -p "$HOME_DIR"
+LOG="$WORK/shell.log"
+HOME="$HOME_DIR" TMPDIR="${TMPDIR:-/tmp}" "$SHELL_BIN" >"$LOG" 2>&1 &
+SHELL_PID=$!
+for _ in $(seq 1 120); do
+  if grep -q "shell: connected to core" "$LOG"; then
+    echo "verify-release: ok, $DMG launched and connected to its core"
+    exit 0
+  fi
+  kill -0 "$SHELL_PID" 2>/dev/null || { cat "$LOG" >&2; fail "the packaged shell exited before connecting to its core"; }
+  sleep 0.5
+done
+cat "$LOG" >&2
+fail "the packaged shell did not connect to its core within 60 seconds"

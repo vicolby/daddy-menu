@@ -64,7 +64,7 @@ button_width :: proc(b: ^Bar, label: string) -> f32 {
 	return b.m.width(b.m.data, label, .Label) + 2 * tokens.BUTTON_PADDING_X
 }
 
-// height is how tall the bar is, which the column of widgets starts below.
+// height is how tall the bar is.
 height :: proc(b: ^Bar) -> f32 {
 	return geometry(b, 0, b.width).height
 }

@@ -85,11 +85,9 @@ func states(t *testing.T, msgs []any, id string) []string {
 	return out
 }
 
-func (r *rig) counter(id string) { r.extension(id, counterSource) }
-
 func TestLaunchDeliversShownOnceAfterTheFirstRender(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
+	r.install(modCounter)
 	r.start()
 
 	got := states(t, r.drain(), "counter")
@@ -101,7 +99,7 @@ func TestLaunchDeliversShownOnceAfterTheFirstRender(t *testing.T) {
 
 func TestPressReachesOnEventAndTheNewTreeIsSent(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
+	r.install(modCounter)
 	reg := r.start()
 	r.drain()
 
@@ -119,7 +117,7 @@ func TestPressReachesOnEventAndTheNewTreeIsSent(t *testing.T) {
 
 func TestEventThatChangesNothingSendsNothing(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
+	r.install(modCounter)
 	reg := r.start()
 	r.drain()
 
@@ -133,7 +131,7 @@ func TestEventThatChangesNothingSendsNothing(t *testing.T) {
 
 func TestInputForAnUnknownOrTextOnlyWidgetIsIgnored(t *testing.T) {
 	r := newRig(t)
-	r.widget("plain", "no handlers")
+	r.install(modPlain)
 	reg := r.start()
 	r.drain()
 
@@ -149,8 +147,8 @@ func TestInputForAnUnknownOrTextOnlyWidgetIsIgnored(t *testing.T) {
 
 func TestShownIsDeliveredOnEveryPopoverOpen(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
-	r.widget("plain", "no handlers")
+	r.install(modCounter)
+	r.install(modPlain)
 	reg := r.start()
 	r.drain()
 
@@ -170,11 +168,11 @@ func TestShownIsDeliveredOnEveryPopoverOpen(t *testing.T) {
 
 func TestNewWidgetGetsShownAfterItsFirstRender(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
+	r.install(modCounter)
 	reg := r.start()
 	r.drain()
 
-	r.extension("later", counterSource)
+	r.install(modLaterCounter)
 	if err := reg.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +190,7 @@ func TestNewWidgetGetsShownAfterItsFirstRender(t *testing.T) {
 
 func TestCutOffViewIgnoresInputUntilShownThenGetsAFreshInstance(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
+	r.install(modCounter)
 	reg := r.start()
 	r.drain()
 	ctx := context.Background()
@@ -226,7 +224,7 @@ func TestCutOffViewIgnoresInputUntilShownThenGetsAFreshInstance(t *testing.T) {
 
 func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
+	r.install(modCounter)
 	reg := r.start()
 	r.drain()
 	ctx := context.Background()
@@ -236,7 +234,7 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 	}
 	r.drain()
 
-	r.extension("later", counterSource)
+	r.install(modLaterCounter)
 	if err := reg.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -268,8 +266,8 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 
 func TestLaunchSettlementsProgressIndependently(t *testing.T) {
 	r := newRig(t)
-	r.counter("alpha")
-	r.counter("beta")
+	r.install(modAlphaCounter)
+	r.install(modBetaCounter)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	alpha, beta := make(chan struct{}), make(chan struct{})
@@ -312,8 +310,8 @@ func TestLaunchSettlementsProgressIndependently(t *testing.T) {
 }
 
 func TestSyncBuildDoesNotBlockHealthyWidgetInput(t *testing.T) {
-	r := newRig(t)
-	r.counter("counter")
+	r := newBuildRig(t)
+	r.install(modCounter)
 	reg := r.start()
 	r.drain()
 	r.widget("later", "new")
@@ -385,11 +383,11 @@ exec %q "$@"
 // An overlapping Sync must not succeed while a new widget's first tree is still unsent. If the sync that is
 // building it is canceled, the overlapping sync sends that tree itself.
 func TestOverlappingSyncDoesNotReportSuccessBeforeANewWidgetsFirstTree(t *testing.T) {
-	r := newRig(t)
-	r.counter("running")
+	r := newBuildRig(t)
+	r.install(modRunning)
 	reg := r.start()
 	r.drain()
-	r.widget("fresh", "fresh")
+	r.install(modFreshWidget)
 	tinygo, err := exec.LookPath("tinygo")
 	if err != nil {
 		t.Fatal(err)
@@ -478,8 +476,8 @@ exec %q "$@"
 }
 
 func TestSaturatedSyncBuildsDoNotBlockHealthyWidgetEvents(t *testing.T) {
-	r := newRig(t)
-	r.counter("counter")
+	r := newBuildRig(t)
+	r.install(modCounter)
 	reg := r.start()
 	r.drain()
 	for i := range 4 {
@@ -594,7 +592,7 @@ exec %q "$@"
 
 func TestSyncRacingWithCutOffDoesNotRestartTheWidget(t *testing.T) {
 	r := newRig(t)
-	r.counter("counter")
+	r.install(modCounter)
 	var mu sync.Mutex
 	var messages []any
 	out := senderFunc(func(msg any) error { mu.Lock(); defer mu.Unlock(); messages = append(messages, msg); return nil })
@@ -654,7 +652,7 @@ func TestPendingDeliveriesCannotResurrectARemovedWidget(t *testing.T) {
 	for _, kind := range []abi.EventKind{abi.EventPress, abi.EventShown} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
 			r := newRig(t)
-			r.counter("counter")
+			r.install(modCounter)
 			var mu sync.Mutex
 			var messages []any
 			out := senderFunc(func(msg any) error { mu.Lock(); defer mu.Unlock(); messages = append(messages, msg); return nil })
@@ -712,7 +710,7 @@ func TestPendingDeliveriesCannotResurrectARemovedWidget(t *testing.T) {
 				if !removed {
 					t.Fatal("widget was not removed")
 				}
-				r.counter("counter")
+				r.install(modCounter)
 				if err := reg.Sync(ctx); err != nil {
 					t.Fatal(err)
 				}

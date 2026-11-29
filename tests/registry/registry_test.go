@@ -8,12 +8,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -51,6 +54,12 @@ func render(ptr, n uint32) uint64 {
 
 const brokenSource = "package main\n\nfunc main() { undefinedName() }\n"
 
+// emptyMainSource builds and instantiates, and has no render export.
+const emptyMainSource = "package main\n\nfunc main() {}\n"
+
+// viewUndefinedSource is a view that does not compile.
+const viewUndefinedSource = "package main\nfunc main() { viewUndefined() }\n"
+
 type rig struct {
 	t         *testing.T
 	scratch   string
@@ -61,8 +70,192 @@ type rig struct {
 	received  chan any
 }
 
-// newRig seeds a temp workspace and connects a wire test client to a server.
-func newRig(t *testing.T) *rig {
+// prebuiltModules is the module cache TestMain builds once, before any test runs.
+// newRig copies it into the test state directory. Nothing a test builds is written back.
+var prebuiltModules string
+
+func TestMain(m *testing.M) { os.Exit(runTests(m)) }
+
+func runTests(m *testing.M) int {
+	scratch, err := os.MkdirTemp("", "dm-prebuilt")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(scratch)
+	if err := prebuildSeeded(scratch); err != nil {
+		fmt.Fprintln(os.Stderr, "prebuild seeded extensions:", err)
+		return 1
+	}
+	prebuiltModules = filepath.Join(scratch, "state", "cache", "modules")
+	return m.Run()
+}
+
+// prebuildSeeded builds the seeded extensions and every fixed fixture, so each test's cache can start from the result.
+func prebuildSeeded(scratch string) error {
+	set, err := seed.Defaults()
+	if err != nil {
+		return err
+	}
+	workspace := filepath.Join(scratch, "extensions")
+	if _, err := seed.Seed(workspace, set); err != nil {
+		return err
+	}
+	b := builder.New(filepath.Join(scratch, "state"))
+	for _, id := range set.Extensions {
+		if _, err := b.Build(context.Background(), filepath.Join(workspace, id, "view")); err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+	}
+	return prebuildFixtures(set, b)
+}
+
+// prebuildFixtures builds moduleFixtures into b. Each worker has its own workspace, so fixture trees cannot leak into each other.
+func prebuildFixtures(set seed.Set, b *builder.Builder) error {
+	if len(moduleFixtures) == 0 {
+		return nil
+	}
+	n := min(4, runtime.GOMAXPROCS(0), len(moduleFixtures))
+	root, err := os.MkdirTemp("", "dm-fixture")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(root)
+	spaces := make([]string, n)
+	for i := range spaces {
+		spaces[i] = filepath.Join(root, strconv.Itoa(i))
+		if _, err := seed.Seed(spaces[i], set); err != nil {
+			return err
+		}
+	}
+	jobs := make(chan moduleFixture)
+	errs := make(chan error, len(moduleFixtures))
+	var wg sync.WaitGroup
+	for i := range spaces {
+		wg.Add(1)
+		go func(ws string) {
+			defer wg.Done()
+			for m := range jobs {
+				if err := prebuildFixture(ws, set, b, m); err != nil {
+					errs <- err
+				}
+			}
+		}(spaces[i])
+	}
+	for _, m := range moduleFixtures {
+		jobs <- m
+	}
+	close(jobs)
+	wg.Wait()
+	close(errs)
+	var joined []error
+	for err := range errs {
+		joined = append(joined, err)
+	}
+	return errors.Join(joined...)
+}
+
+// prebuildFixture writes m into workspace and builds each side that compiles.
+// A broken side is still written when its sibling compiles, because the sibling's hash covers it.
+func prebuildFixture(workspace string, set seed.Set, b *builder.Builder, m moduleFixture) error {
+	dir := filepath.Join(workspace, m.id)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := placeModule(workspace, set, m.id, m.view, m.server); err != nil {
+		return err
+	}
+	built := false
+	if compilable(m.view) {
+		if _, err := b.Build(context.Background(), filepath.Join(dir, "view")); err != nil {
+			return fmt.Errorf("%s view: %w", m.id, err)
+		}
+		built = true
+	}
+	if compilable(m.server) {
+		if _, err := b.Build(context.Background(), filepath.Join(dir, "server")); err != nil {
+			return fmt.Errorf("%s server: %w", m.id, err)
+		}
+		built = true
+	}
+	if !built {
+		return fmt.Errorf("%s: fixture has no compilable module", m.id)
+	}
+	return nil
+}
+
+// compilable reports whether source is a module TestMain should build.
+// Empty and the broken sources tests use for failure cases are not.
+func compilable(source string) bool {
+	switch source {
+	case "", brokenSource, viewUndefinedSource:
+		return false
+	default:
+		return true
+	}
+}
+
+// seedModuleCache copies the package's prebuilt modules into dir, a state directory's module cache.
+func seedModuleCache(t *testing.T, dir string) {
+	t.Helper()
+	if err := copyModules(prebuiltModules, dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// copyModules copies every module in src that dst does not hold.
+func copyModules(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".wasm") {
+			continue
+		}
+		to := filepath.Join(dst, e.Name())
+		if _, err := os.Stat(to); err == nil {
+			continue
+		}
+		wasm, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(dst, ".tmp-")
+		if err != nil {
+			return err
+		}
+		_, werr := tmp.Write(wasm)
+		if cerr := tmp.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr == nil {
+			werr = os.Rename(tmp.Name(), to)
+		}
+		if werr != nil {
+			os.Remove(tmp.Name())
+			return werr
+		}
+	}
+	return nil
+}
+
+// newRig is newRigWith a state directory whose module cache starts from the package's prebuilt modules.
+// A test that watches, blocks, or cancels the compiler uses newBuildRig, so every module it starts is compiled for real.
+// A broken source is never cached, so a build failure test compiles its broken module for real either way.
+func newRig(t *testing.T) *rig { return newRigWith(t, true) }
+
+// newBuildRig is newRigWith an empty module cache.
+func newBuildRig(t *testing.T) *rig { return newRigWith(t, false) }
+
+// newRigWith seeds a temp workspace and connects a wire test client to a server.
+func newRigWith(t *testing.T, prebuilt bool) *rig {
 	t.Helper()
 	scratch, err := os.MkdirTemp("", "dm")
 	if err != nil {
@@ -76,6 +269,9 @@ func newRig(t *testing.T) *rig {
 	}
 	if _, err := seed.Seed(r.workspace, set); err != nil {
 		t.Fatal(err)
+	}
+	if prebuilt {
+		seedModuleCache(t, filepath.Join(r.stateDir, "cache", "modules"))
 	}
 	r.connect()
 	return r
@@ -134,12 +330,55 @@ func (r *rig) extension(id, source string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
-	write(r.t, filepath.Join(r.workspace, id, "go.mod"), gomod)
-	write(r.t, filepath.Join(r.workspace, id, "view", "main.go"), source)
+	if err := placeModule(r.workspace, set, id, source, ""); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
-func (r *rig) widget(id, text string) { r.extension(id, fmt.Sprintf(widgetSource, text)) }
+// install writes the view and server files of one shared fixture.
+func (r *rig) install(m moduleFixture) {
+	r.t.Helper()
+	set, err := seed.Defaults()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := placeModule(r.workspace, set, m.id, m.view, m.server); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// placeModule writes the extension files tests and the prebuild both hash.
+// An empty view or server is left unwritten. A non-empty view also writes the extension go.mod.
+func placeModule(workspace string, set seed.Set, id, view, server string) error {
+	if view != "" {
+		if err := os.MkdirAll(filepath.Join(workspace, id, "view"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(workspace, id, "go.mod"), []byte(extensionGoMod(set, id)), 0o644); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(workspace, id, "view", "main.go"), []byte(view), 0o644); err != nil {
+			return err
+		}
+	}
+	if server != "" {
+		if err := os.MkdirAll(filepath.Join(workspace, id, "server"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(workspace, id, "server", "main.go"), []byte(server), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func extensionGoMod(set seed.Set, id string) string {
+	return strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
+}
+
+func widgetText(text string) string { return fmt.Sprintf(widgetSource, text) }
+
+func (r *rig) widget(id, text string) { r.extension(id, widgetText(text)) }
 
 func write(t *testing.T, path, content string) {
 	t.Helper()
@@ -245,10 +484,142 @@ func texts(t *testing.T, raw []byte) []string {
 	return out
 }
 
+// moduleFixture is one extension tree a newRig test installs.
+// view and server are the main.go contents; an empty string means that file is absent.
+type moduleFixture struct {
+	id     string
+	view   string
+	server string
+}
+
+// The named fixtures are the rows of moduleFixtures. Tests install these values, and TestMain builds them.
+var (
+	modCounter              = moduleFixture{id: "counter", view: counterSource}
+	modLaterCounter         = moduleFixture{id: "later", view: counterSource}
+	modAlphaCounter         = moduleFixture{id: "alpha", view: counterSource}
+	modBetaCounter          = moduleFixture{id: "beta", view: counterSource}
+	modSibling              = moduleFixture{id: "sibling", view: counterSource}
+	modRunning              = moduleFixture{id: "running", view: counterSource}
+	modCounterV1            = moduleFixture{id: "counter", view: counterV2("v1")}
+	modCounterV2            = moduleFixture{id: "counter", view: counterV2("v2")}
+	modCounterV3            = moduleFixture{id: "counter", view: counterV2("v3")}
+	modOneV1                = moduleFixture{id: "one", view: counterV2("v1")}
+	modOneV2                = moduleFixture{id: "one", view: counterV2("v2")}
+	modTwoV1                = moduleFixture{id: "two", view: counterV2("v1")}
+	modLateV1               = moduleFixture{id: "late", view: counterV2("v1")}
+	modFreshCounter         = moduleFixture{id: "fresh", view: counterV2("new")}
+	modCounterEmpty         = moduleFixture{id: "counter", view: emptyMainSource}
+	modMute                 = moduleFixture{id: "mute", view: emptyMainSource}
+	modZuluLast             = moduleFixture{id: "zulu", view: widgetText("last")}
+	modAlphaFirst           = moduleFixture{id: "alpha", view: widgetText("first")}
+	modAlphaOne             = moduleFixture{id: "alpha", view: widgetText("one")}
+	modGood                 = moduleFixture{id: "good", view: widgetText("fine")}
+	modPlain                = moduleFixture{id: "plain", view: widgetText("no handlers")}
+	modBetaSecond           = moduleFixture{id: "beta", view: widgetText("second")}
+	modBetaTwo              = moduleFixture{id: "beta", view: widgetText("two")}
+	modFreshWidget          = moduleFixture{id: "fresh", view: widgetText("fresh")}
+	modLaterWidget          = moduleFixture{id: "later", view: widgetText("later")}
+	modFeedValue            = moduleFixture{id: "feed", view: widgetText("value")}
+	modFeedNewValue         = moduleFixture{id: "feed", view: widgetText("new value")}
+	modSpinner              = moduleFixture{id: "spinner", view: cutOffSource}
+	modTrap                 = moduleFixture{id: "trap", view: panicSource}
+	modHung                 = moduleFixture{id: "hung", view: hungShownSource}
+	modLonely               = moduleFixture{id: "lonely", view: fetcherSource}
+	modFetcher              = moduleFixture{id: "fetcher", view: fetcherSource, server: fetcherServer}
+	modRaw                  = moduleFixture{id: "raw", view: rawViewSource, server: fetcherServer}
+	modFailing              = moduleFixture{id: "failing", view: fetcherFailShown(), server: fetcherServer}
+	modCaller               = moduleFixture{id: "caller", view: fetcherCaller()}
+	modFirst                = moduleFixture{id: "first", view: fetcherCaller()}
+	modBatch                = moduleFixture{id: "batch", view: batchCallerSource()}
+	modBackendHang          = moduleFixture{id: "backend", view: widgetText("server owner"), server: fetcherServerHang()}
+	modBackendBusy          = moduleFixture{id: "backend", view: widgetText("server owner"), server: fetcherServerBusy()}
+	modFeed                 = moduleFixture{id: "feed", view: fetcherSource, server: fetcherServer}
+	modFeedV2               = moduleFixture{id: "feed", view: fetcherSource, server: fetcherServerV2()}
+	modFeedNoShown          = moduleFixture{id: "feed", view: fetcherNoShown(), server: fetcherServer}
+	modFeedNoShownV2        = moduleFixture{id: "feed", view: fetcherNoShown(), server: fetcherServerV2()}
+	modFeedNoShownBroken    = moduleFixture{id: "feed", view: fetcherNoShown(), server: brokenSource}
+	modFeedCountShownBroken = moduleFixture{id: "feed", view: fetcherCountShown(), server: brokenSource}
+	modFeedCountShownPanic  = moduleFixture{id: "feed", view: fetcherCountShown(), server: fetcherServerInitPanic()}
+	modFeedCountShownV2     = moduleFixture{id: "feed", view: fetcherCountShown(), server: fetcherServerV2()}
+	modFeedRenderPanic      = moduleFixture{id: "feed", view: fetcherRenderPanic(), server: fetcherServer}
+	modFeedRenderPanicV2    = moduleFixture{id: "feed", view: fetcherRenderPanic(), server: fetcherServerV2()}
+	modFeedMessagePanic     = moduleFixture{id: "feed", view: fetcherMessagePanic(), server: fetcherServer}
+	modFeedMessagePanicV2   = moduleFixture{id: "feed", view: fetcherMessagePanic(), server: fetcherServerV2()}
+	modFeedRenderZero       = moduleFixture{id: "feed", view: fetcherRenderZero(), server: fetcherServer}
+	modFeedRenderZeroV2     = moduleFixture{id: "feed", view: fetcherRenderZero(), server: fetcherServerV2()}
+	modFeedViewUndefinedV2  = moduleFixture{id: "feed", view: viewUndefinedSource, server: fetcherServerV2()}
+	modFeedBrokenServer     = moduleFixture{id: "feed", view: fetcherSource, server: brokenSource}
+	modBrokenServer         = moduleFixture{id: "broken", view: fetcherSource, server: brokenSource}
+	modFeedCountQueuedV2    = moduleFixture{id: "feed", view: fetcherCountQueued(), server: fetcherServerV2()}
+)
+
+// moduleFixtures is the fixed extension trees newRig tests install, built once by TestMain.
+// The extension id is part of the cache hash, so one source under two ids is two rows.
+// A broken source is not built; it is listed only when a sibling module that does compile must hash it.
+var moduleFixtures = []moduleFixture{
+	modCounter,
+	modLaterCounter,
+	modAlphaCounter,
+	modBetaCounter,
+	modSibling,
+	modRunning,
+	modCounterV1,
+	modCounterV2,
+	modCounterV3,
+	modOneV1,
+	modOneV2,
+	modTwoV1,
+	modLateV1,
+	modFreshCounter,
+	modCounterEmpty,
+	modMute,
+	modZuluLast,
+	modAlphaFirst,
+	modAlphaOne,
+	modGood,
+	modPlain,
+	modBetaSecond,
+	modBetaTwo,
+	modFreshWidget,
+	modLaterWidget,
+	modFeedValue,
+	modFeedNewValue,
+	modSpinner,
+	modTrap,
+	modHung,
+	modLonely,
+	modFetcher,
+	modRaw,
+	modFailing,
+	modCaller,
+	modFirst,
+	modBatch,
+	modBackendHang,
+	modBackendBusy,
+	modFeed,
+	modFeedV2,
+	modFeedNoShown,
+	modFeedNoShownV2,
+	modFeedNoShownBroken,
+	modFeedCountShownBroken,
+	modFeedCountShownPanic,
+	modFeedCountShownV2,
+	modFeedRenderPanic,
+	modFeedRenderPanicV2,
+	modFeedMessagePanic,
+	modFeedMessagePanicV2,
+	modFeedRenderZero,
+	modFeedRenderZeroV2,
+	modFeedViewUndefinedV2,
+	modFeedBrokenServer,
+	modBrokenServer,
+	modFeedCountQueuedV2,
+}
+
 func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
 	r := newRig(t)
-	r.widget("zulu", "last")
-	r.widget("alpha", "first")
+	r.install(modZuluLast)
+	r.install(modAlphaFirst)
 	r.start()
 
 	got := r.drain()
@@ -272,7 +643,7 @@ func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
 
 func TestBuildFailureIsAnErrorCardWithSanitizedReason(t *testing.T) {
 	r := newRig(t)
-	r.widget("good", "fine")
+	r.install(modGood)
 	r.extension("broken", brokenSource)
 	r.start()
 
@@ -296,7 +667,7 @@ func TestBuildFailureIsAnErrorCardWithSanitizedReason(t *testing.T) {
 func TestInstantiateFailureIsAnErrorCard(t *testing.T) {
 	r := newRig(t)
 	// A module that builds but has no render export cannot render.
-	r.extension("mute", "package main\n\nfunc main() {}\n")
+	r.install(modMute)
 	r.start()
 
 	byID := trees(t, r.drain())
@@ -308,8 +679,8 @@ func TestInstantiateFailureIsAnErrorCard(t *testing.T) {
 
 func TestRestartResendsEveryTree(t *testing.T) {
 	r := newRig(t)
-	r.widget("alpha", "first")
-	r.widget("beta", "second")
+	r.install(modAlphaFirst)
+	r.install(modBetaSecond)
 	reg := r.start()
 	first := trees(t, r.drain())
 	reg.Close()
@@ -331,8 +702,8 @@ func TestRestartResendsEveryTree(t *testing.T) {
 
 func TestUnchangedTreeIsNotResent(t *testing.T) {
 	r := newRig(t)
-	r.widget("alpha", "one")
-	r.widget("beta", "two")
+	r.install(modAlphaOne)
+	r.install(modBetaTwo)
 	reg := r.start()
 	first := trees(t, r.drain())
 	for _, id := range []string{"alpha", "beta", "starter"} {
@@ -389,8 +760,8 @@ func TestMissingAndEmptyWorkspaceSendOnlyOneEmptyList(t *testing.T) {
 
 func TestRemovalIsReported(t *testing.T) {
 	r := newRig(t)
-	r.widget("alpha", "one")
-	r.widget("beta", "two")
+	r.install(modAlphaOne)
+	r.install(modBetaTwo)
 	reg := r.start()
 	r.drain()
 
@@ -418,7 +789,7 @@ type senderFunc func(any) error
 func (f senderFunc) Send(msg any) error { return f(msg) }
 
 func TestReadyTreeBypassesBlockedBuildsAndSendFailureCancelsThem(t *testing.T) {
-	r := newRig(t)
+	r := newBuildRig(t)
 	r.widget("zulu", "ready")
 	for i := range 5 {
 		r.extension(fmt.Sprintf("alpha%d", i), brokenSource)
@@ -586,7 +957,7 @@ func render(ptr, n uint32) uint64 { panic("no") }
 
 func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextShown(t *testing.T) {
 	r := newRig(t)
-	r.extension("spinner", cutOffSource)
+	r.install(modSpinner)
 	reg := r.start()
 	first := trees(t, r.drain())
 	if _, ok := first["spinner"]; !ok {
@@ -618,7 +989,7 @@ func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextShown(t *testing.T) 
 
 func TestWidgetThatTrapsAtLaunchIsReportedStopped(t *testing.T) {
 	r := newRig(t)
-	r.extension("trap", panicSource)
+	r.install(modTrap)
 	r.start()
 	var stopped []any
 	for _, m := range r.drain() {

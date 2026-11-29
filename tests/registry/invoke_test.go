@@ -2,12 +2,12 @@ package registry_test
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/registry"
+	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -117,12 +117,72 @@ func init() {
 // server writes a server module for extension id, next to its view.
 func (r *rig) server(id, source string) {
 	r.t.Helper()
-	write(r.t, filepath.Join(r.workspace, id, "server", "main.go"), source)
+	if err := placeModule(r.workspace, seed.Set{}, id, "", source); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
-func (r *rig) fetcher(id string) {
-	r.extension(id, fetcherSource)
-	r.server(id, fetcherServer)
+func fetcherNoShown() string {
+	return strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1)
+}
+
+func fetcherCountShown() string {
+	return strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "clicks++", 1)
+}
+
+func fetcherFailShown() string {
+	return strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, `ctx.Invoke("fail", nil)`, 1)
+}
+
+func fetcherCaller() string {
+	return strings.ReplaceAll(fetcherSource, "ctx.Invoke(", `ctx.InvokeExtension("backend", `)
+}
+
+func fetcherRenderPanic() string {
+	return strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { panic(\"render failed\") }", 1)
+}
+
+func fetcherMessagePanic() string {
+	return strings.Replace(fetcherSource, "func onMessage(m widget.Message) {", "func onMessage(m widget.Message) { if clicks > 0 { panic(\"message failed\") }", 1)
+}
+
+func fetcherRenderZero() string {
+	return strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { return 0 }", 1)
+}
+
+func fetcherCountQueued() string {
+	return strings.NewReplacer(
+		`ctx.Invoke("echo", []byte("queued1"))`, `ctx.Invoke("count", nil)`,
+		`ctx.Invoke("echo", []byte("queued2"))`, `ctx.Invoke("count", nil)`,
+	).Replace(fetcherSource)
+}
+
+func fetcherServerHang() string {
+	return strings.Replace(fetcherServer, `time.Sleep(300 * time.Millisecond); panic("action panic")`, `server.Log("action started"); for {}`, 1)
+}
+
+func fetcherServerBusy() string {
+	return strings.Replace(fetcherServer, "time.Sleep(500 * time.Millisecond)", `server.Log("busy"); time.Sleep(time.Millisecond)`, 1)
+}
+
+func fetcherServerInitPanic() string {
+	return strings.Replace(fetcherServer, "func init() {", "func init() { panic(\"server init failed\")", 1)
+}
+
+func batchCallerSource() string {
+	batch := strings.Replace(fetcherCaller(), `ctx.InvokeExtension("backend", "echo", []byte("shown"))`, "", 1)
+	batch = strings.Replace(batch, `ctx.InvokeExtension("backend", "panic", nil)`, `
+		defer fmt.Println("batch ready")
+		ctx.InvokeExtension("backend", "panic", nil)
+		for i := 0; i < 4096; i++ {
+			ctx.InvokeExtension("absent", "echo", nil)
+		}`, 1)
+	batch = strings.Replace(batch, "func onMessage(m widget.Message) {", `func onMessage(m widget.Message) {
+	if strings.Contains(m.Err, "is not installed") {
+		return
+	}`, 1)
+	batch = strings.Replace(batch, "kept=%s", "kept=%s replies=%d", 1)
+	return strings.Replace(batch, `strings.Join(msgs, "|"), kept)`, `strings.Join(msgs, "|"), kept, len(msgs))`, 1)
 }
 
 // waitText receives messages until a tree for id has a status line containing want, and returns every message received.
@@ -175,7 +235,7 @@ func press(handler uint32) abi.Event { return abi.Event{Kind: abi.EventPress, Ha
 
 func TestShownInvokeResultArrivesThroughOnMessageThenRender(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("fetcher")
+	r.install(modFetcher)
 	r.start()
 
 	// The first render has no data; shown invokes; the answer reaches on_message and the render after it carries it.
@@ -184,7 +244,7 @@ func TestShownInvokeResultArrivesThroughOnMessageThenRender(t *testing.T) {
 
 func TestPressInvokesAndTheAnswerIsRenderedInPlace(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("fetcher")
+	r.install(modFetcher)
 	reg := r.start()
 	r.waitText("fetcher", "msgs=ok:echo:shown")
 
@@ -196,7 +256,7 @@ func TestPressInvokesAndTheAnswerIsRenderedInPlace(t *testing.T) {
 
 func TestServerRunsOnItsOwnInstanceSoItsViewStillRenders(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("fetcher")
+	r.install(modFetcher)
 	reg := r.start()
 	r.waitText("fetcher", "msgs=ok:echo:shown")
 
@@ -222,7 +282,7 @@ func TestServerRunsOnItsOwnInstanceSoItsViewStillRenders(t *testing.T) {
 
 func TestCutOffServerFailsQueuedInvokesAndTheNextInvokeReinstantiates(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("fetcher")
+	r.install(modFetcher)
 	reg := r.start()
 	r.waitText("fetcher", "msgs=ok:echo:shown")
 	ctx := context.Background()
@@ -257,7 +317,7 @@ func TestCutOffServerFailsQueuedInvokesAndTheNextInvokeReinstantiates(t *testing
 // the batch: the invokes behind it must already be queued to fail with it.
 func TestFastCutOffFailsTheRestOfItsBatchAndTheNextInvokeReinstantiates(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("fetcher")
+	r.install(modFetcher)
 	reg := r.start()
 	r.waitText("fetcher", "msgs=ok:echo:shown")
 	ctx := context.Background()
@@ -276,24 +336,9 @@ func TestFastCutOffFailsTheRestOfItsBatchAndTheNextInvokeReinstantiates(t *testi
 
 func TestBusySharedServerFailsTheWholeBatchOnCutOff(t *testing.T) {
 	r := newRig(t)
-	caller := strings.ReplaceAll(fetcherSource, "ctx.Invoke(", `ctx.InvokeExtension("backend", `)
-	r.extension("first", caller)
-	batch := strings.Replace(caller, `ctx.InvokeExtension("backend", "echo", []byte("shown"))`, "", 1)
-	batch = strings.Replace(batch, `ctx.InvokeExtension("backend", "panic", nil)`, `
-		defer fmt.Println("batch ready")
-		ctx.InvokeExtension("backend", "panic", nil)
-		for i := 0; i < 4096; i++ {
-			ctx.InvokeExtension("absent", "echo", nil)
-		}`, 1)
-	batch = strings.Replace(batch, "func onMessage(m widget.Message) {", `func onMessage(m widget.Message) {
-	if strings.Contains(m.Err, "is not installed") {
-		return
-	}`, 1)
-	batch = strings.Replace(batch, "kept=%s", "kept=%s replies=%d", 1)
-	batch = strings.Replace(batch, `strings.Join(msgs, "|"), kept)`, `strings.Join(msgs, "|"), kept, len(msgs))`, 1)
-	r.extension("batch", batch)
-	r.widget("backend", "server owner")
-	r.server("backend", strings.Replace(fetcherServer, "time.Sleep(500 * time.Millisecond)", `server.Log("busy"); time.Sleep(time.Millisecond)`, 1))
+	r.install(modFirst)
+	r.install(modBatch)
+	r.install(modBackendBusy)
 	busy, release := make(chan struct{}), make(chan struct{})
 	ctx := context.Background()
 	reg, err := registry.Start(ctx, registry.Config{
@@ -350,7 +395,7 @@ func TestBusySharedServerFailsTheWholeBatchOnCutOff(t *testing.T) {
 // on_event returns and reuses it for the next call.
 func TestAViewKeepsAPressPayloadAcrossLaterEvents(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("fetcher")
+	r.install(modFetcher)
 	reg := r.start()
 	r.waitText("fetcher", "msgs=ok:echo:shown")
 	ctx := context.Background()

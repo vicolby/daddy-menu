@@ -71,8 +71,7 @@ func onMessage(ptr, n uint32) uint64 {
 
 func TestInvokeFromRenderIsACutOff(t *testing.T) {
 	r := newRig(t)
-	r.extension("raw", rawViewSource)
-	r.server("raw", fetcherServer)
+	r.install(modRaw)
 	reg := r.start()
 
 	if err := reg.Deliver(context.Background(), "raw", press(1)); err != nil {
@@ -83,8 +82,7 @@ func TestInvokeFromRenderIsACutOff(t *testing.T) {
 
 func TestInvokeFromOnMessageIsACutOff(t *testing.T) {
 	r := newRig(t)
-	r.extension("raw", rawViewSource)
-	r.server("raw", fetcherServer)
+	r.install(modRaw)
 	reg := r.start()
 
 	if err := reg.Deliver(context.Background(), "raw", press(2)); err != nil {
@@ -99,9 +97,8 @@ func (f logWriter) Write(p []byte) (int, error) { return f(p) }
 
 func TestRemovingAnExtensionStopsItsRunningAndQueuedServerActions(t *testing.T) {
 	r := newRig(t)
-	r.extension("caller", strings.ReplaceAll(fetcherSource, "ctx.Invoke(", `ctx.InvokeExtension("backend", `))
-	r.widget("backend", "server owner")
-	r.server("backend", strings.Replace(fetcherServer, `time.Sleep(300 * time.Millisecond); panic("action panic")`, `server.Log("action started"); for {}`, 1))
+	r.install(modCaller)
+	r.install(modBackendHang)
 	started := make(chan struct{}, 1)
 	ctx := context.Background()
 	reg, err := registry.Start(ctx, registry.Config{
@@ -146,8 +143,7 @@ func TestRemovingAnExtensionStopsItsRunningAndQueuedServerActions(t *testing.T) 
 
 func TestBuildFailureOfTheServerAnswersThePendingInvokeWithTheSanitizedError(t *testing.T) {
 	r := newRig(t)
-	r.extension("broken", fetcherSource)
-	r.server("broken", brokenSource)
+	r.install(modBrokenServer)
 	r.start()
 
 	seen := r.waitText("broken", "err:Build failed")
@@ -163,7 +159,7 @@ func TestBuildFailureOfTheServerAnswersThePendingInvokeWithTheSanitizedError(t *
 
 func TestInvokeWithoutAServerModuleIsAnsweredWithAnError(t *testing.T) {
 	r := newRig(t)
-	r.extension("lonely", fetcherSource)
+	r.install(modLonely)
 	r.start()
 
 	r.waitText("lonely", `err:extension "lonely" has no server module`)
@@ -171,8 +167,7 @@ func TestInvokeWithoutAServerModuleIsAnsweredWithAnError(t *testing.T) {
 
 func TestInvokeAnswersAnActionErrorAsAnErrorMessage(t *testing.T) {
 	r := newRig(t)
-	r.extension("failing", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, `ctx.Invoke("fail", nil)`, 1))
-	r.server("failing", fetcherServer)
+	r.install(modFailing)
 	r.start()
 
 	r.waitText("failing", "msgs=err:no luck")
@@ -180,7 +175,7 @@ func TestInvokeAnswersAnActionErrorAsAnErrorMessage(t *testing.T) {
 
 func TestResultForAClosedViewInstanceIsDiscarded(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("fetcher")
+	r.install(modFetcher)
 	reg := r.start()
 	r.waitText("fetcher", "msgs=ok:echo:shown")
 	ctx := context.Background()

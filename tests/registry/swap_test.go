@@ -42,7 +42,7 @@ func counterV2(version string) string {
 
 func TestSavingAWidgetSourceSwapsRendersAndDeliversShownOnAFreshInstance(t *testing.T) {
 	r := newRig(t)
-	r.extension("counter", counterV2("v1"))
+	r.install(modCounterV1)
 	reg := r.start()
 	r.drain()
 	ctx := context.Background()
@@ -53,7 +53,7 @@ func TestSavingAWidgetSourceSwapsRendersAndDeliversShownOnAFreshInstance(t *test
 		t.Fatalf("setup trees %q", got)
 	}
 
-	r.extension("counter", counterV2("v2"))
+	r.install(modCounterV2)
 	got := states(t, r.swap(reg, viewOf("counter")), "counter")
 	if want := []string{"v2 count=0 shown=0 last=", "v2 count=0 shown=1 last="}; !slices.Equal(got, want) {
 		t.Fatalf("swap sent %q, want the new code's render and then its render after shown %q", got, want)
@@ -62,12 +62,12 @@ func TestSavingAWidgetSourceSwapsRendersAndDeliversShownOnAFreshInstance(t *test
 
 func TestASwapOfOneWidgetLeavesTheOthersAlone(t *testing.T) {
 	r := newRig(t)
-	r.extension("one", counterV2("v1"))
-	r.extension("two", counterV2("v1"))
+	r.install(modOneV1)
+	r.install(modTwoV1)
 	reg := r.start()
 	r.drain()
 
-	r.extension("one", counterV2("v2"))
+	r.install(modOneV2)
 	got := r.swap(reg, viewOf("one"))
 	if s := states(t, got, "two"); len(s) != 0 {
 		t.Fatalf("an unnamed widget was touched: %q", s)
@@ -76,7 +76,7 @@ func TestASwapOfOneWidgetLeavesTheOthersAlone(t *testing.T) {
 
 func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *testing.T) {
 	r := newRig(t)
-	r.extension("counter", counterV2("v1"))
+	r.install(modCounterV1)
 	reg := r.start()
 	r.drain()
 	ctx := context.Background()
@@ -114,7 +114,7 @@ func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *
 	}
 
 	// Fixing the source clears the notice and swaps in the new code.
-	r.extension("counter", counterV2("v3"))
+	r.install(modCounterV3)
 	fixed := states(t, r.swap(reg, viewOf("counter")), "counter")
 	if want := []string{"v3 count=0 shown=0 last=", "v3 count=0 shown=1 last="}; !slices.Equal(fixed, want) {
 		t.Fatalf("the fix sent %q, want %q", fixed, want)
@@ -123,7 +123,7 @@ func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *
 
 func TestAFailedEditThenAnotherFailureReplacesTheNoticeAndOneFixClearsIt(t *testing.T) {
 	r := newRig(t)
-	r.extension("counter", counterV2("v1"))
+	r.install(modCounterV1)
 	reg := r.start()
 	r.drain()
 
@@ -134,7 +134,7 @@ func TestAFailedEditThenAnotherFailureReplacesTheNoticeAndOneFixClearsIt(t *test
 	if !strings.Contains(card, "alsoUndefined") || strings.Contains(card, "undefinedName()") {
 		t.Fatalf("the card does not show only the latest failure:\n%s", card)
 	}
-	r.extension("counter", counterV2("v2"))
+	r.install(modCounterV2)
 	r.swap(reg, viewOf("counter"))
 	if err := reg.Deliver(context.Background(), "counter", abi.Event{Kind: abi.EventPress, Handler: 1}); err != nil {
 		t.Fatal(err)
@@ -146,12 +146,12 @@ func TestAFailedEditThenAnotherFailureReplacesTheNoticeAndOneFixClearsIt(t *test
 
 func TestAnEditThatBuildsButCannotRenderKeepsTheOldInstanceServing(t *testing.T) {
 	r := newRig(t)
-	r.extension("counter", counterV2("v1"))
+	r.install(modCounterV1)
 	reg := r.start()
 	r.drain()
 
 	// A module without a render export instantiates but cannot render.
-	r.extension("counter", "package main\n\nfunc main() {}\n")
+	r.install(modCounterEmpty)
 	card := texts(t, trees(t, r.swap(reg, viewOf("counter")))["counter"].Tree)
 	if !slices.Contains(card, "v1 count=0 shown=1 last=") || len(card) < 3 {
 		t.Fatalf("the old tree and a notice were expected: %q", card)
@@ -166,7 +166,7 @@ func TestAWidgetWhoseFirstBuildFailedGetsItsTreeOnceTheSourceIsFixed(t *testing.
 		t.Fatalf("setup card:\n%s", card)
 	}
 
-	r.extension("late", counterV2("v1"))
+	r.install(modLateV1)
 	got := states(t, r.swap(reg, viewOf("late")), "late")
 	if want := []string{"v1 count=0 shown=0 last=", "v1 count=0 shown=1 last="}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
@@ -188,11 +188,11 @@ func TestAWidgetWithNoOldInstanceGetsTheErrorCardWhenItsEditFails(t *testing.T) 
 
 func TestANewExtensionDirectoryBecomesAWidgetThatIsShown(t *testing.T) {
 	r := newRig(t)
-	r.extension("counter", counterV2("v1"))
+	r.install(modCounterV1)
 	reg := r.start()
 	r.drain()
 
-	r.extension("fresh", counterV2("new"))
+	r.install(modFreshCounter)
 	got := r.swap(reg, viewOf("fresh"), serverOf("fresh"))
 	if ids := list(t, got); !slices.Equal(ids, []string{"counter", "fresh", "starter"}) {
 		t.Fatalf("widget list %v", ids)
@@ -207,7 +207,7 @@ func TestANewExtensionDirectoryBecomesAWidgetThatIsShown(t *testing.T) {
 
 func TestADeletedExtensionDirectoryRemovesItsWidget(t *testing.T) {
 	r := newRig(t)
-	r.extension("counter", counterV2("v1"))
+	r.install(modCounterV1)
 	reg := r.start()
 	r.drain()
 
@@ -259,12 +259,12 @@ func (r *rig) swapQuiet(reg *registry.Registry, mods ...watcher.Module) {
 
 func TestSwappingTheServerModuleDeliversShownSoTheViewFetchesThroughTheNewCode(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("feed")
+	r.install(modFeed)
 	reg := r.start()
 	r.waitText("feed", "ok:echo:shown")
 	r.drain()
 
-	r.server("feed", fetcherServerV2())
+	r.install(modFeedV2)
 	r.swapQuiet(reg, serverOf("feed"))
 	// Shown made the view invoke echo again, and the new server answered it.
 	r.waitText("feed", "ok:echo2:shown")
@@ -272,7 +272,7 @@ func TestSwappingTheServerModuleDeliversShownSoTheViewFetchesThroughTheNewCode(t
 
 func TestABrokenServerEditKeepsTheOldServerServingAndTheErrorOnTheWidgetsCard(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("feed")
+	r.install(modFeed)
 	reg := r.start()
 	r.waitText("feed", "ok:echo:shown")
 	r.drain()
@@ -296,7 +296,7 @@ func TestABrokenServerEditKeepsTheOldServerServingAndTheErrorOnTheWidgetsCard(t 
 		t.Fatal("the notice was lost when the old server answered")
 	}
 
-	r.server("feed", fetcherServerV2())
+	r.install(modFeedV2)
 	r.swapQuiet(reg, serverOf("feed"))
 	seen = r.waitText("feed", "ok:echo2:shown")
 	last = seen[len(seen)-1].(wire.WidgetTree)
@@ -308,11 +308,10 @@ func TestABrokenServerEditKeepsTheOldServerServingAndTheErrorOnTheWidgetsCard(t 
 func TestSwappingAServerThatNeverRanBuildsBeforeTheNextInvoke(t *testing.T) {
 	r := newRig(t)
 	// The view has no shown fetch here, so the server is only instantiated by a press.
-	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
-	r.server("feed", fetcherServer)
+	r.install(modFeedNoShown)
 	reg := r.start()
 	r.drain()
-	r.server("feed", fetcherServerV2())
+	r.install(modFeedNoShownV2)
 	r.swapQuiet(reg, serverOf("feed"))
 	r.server("feed", brokenSource)
 	if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
@@ -323,8 +322,7 @@ func TestSwappingAServerThatNeverRanBuildsBeforeTheNextInvoke(t *testing.T) {
 
 func TestABrokenEditToANeverRunServerShowsTheSanitizedErrorOnSave(t *testing.T) {
 	r := newRig(t)
-	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
-	r.server("feed", fetcherServer)
+	r.install(modFeedNoShown)
 	reg := r.start()
 	r.drain()
 	r.server("feed", brokenSource)
@@ -391,9 +389,9 @@ exec "$DM_TEST_TINYGO" "$@"
 func TestAnObsoleteLazyBuildCannotReplaceOrFailTheSwappedServer(t *testing.T) {
 	for _, source := range []string{fetcherServer, brokenSource} {
 		t.Run(fmt.Sprintf("broken=%t", source == brokenSource), func(t *testing.T) {
-			r := newRig(t)
+			r := newBuildRig(t)
 			wait, release, _ := blockFirstServerBuild(t)
-			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+			r.extension("feed", fetcherNoShown())
 			r.server("feed", source)
 			reg := r.start()
 			r.drain()
@@ -421,10 +419,10 @@ func TestAnObsoleteLazyBuildCannotReplaceOrFailTheSwappedServer(t *testing.T) {
 }
 
 func TestCancelingAServerSwapStopsCompilationAndKeepsTheOldView(t *testing.T) {
-	r := newRig(t)
+	r := newBuildRig(t)
 	wait, release, _ := blockFirstServerBuild(t)
 	defer release()
-	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+	r.extension("feed", fetcherNoShown())
 	r.server("feed", fetcherServer)
 	reg := r.start()
 	r.drain()
@@ -464,9 +462,7 @@ func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
 	}))
 	defer srv.Close()
 	defer releaseOld()
-	r.fetcher("feed")
-	r.extension("feed", strings.NewReplacer(`ctx.Invoke("echo", []byte("queued1"))`, `ctx.Invoke("count", nil)`, `ctx.Invoke("echo", []byte("queued2"))`, `ctx.Invoke("count", nil)`).Replace(fetcherSource))
-	r.server("feed", fetcherServerV2())
+	r.install(modFeedCountQueuedV2)
 	if _, err := builder.New(r.stateDir).Build(context.Background(), filepath.Join(r.workspace, "feed", "server")); err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +477,7 @@ func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
 	case <-time.After(hangGuard):
 		t.Fatal("old action never reached HTTP")
 	}
-	r.server("feed", fetcherServerV2())
+	r.install(modFeedCountQueuedV2)
 	r.swapQuiet(reg, serverOf("feed"))
 	releaseOld()
 	r.waitText("feed", "ok:echo:shown"+strings.Repeat(`|err:The server for "feed" stopped responding`, 3)+"|ok:echo2:shown")
@@ -494,10 +490,10 @@ func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
 func TestASwapAndFirstInvokeShareTheServerCompilation(t *testing.T) {
 	for _, source := range []string{fetcherServerV2(), brokenSource} {
 		t.Run(fmt.Sprintf("broken=%t", source == brokenSource), func(t *testing.T) {
-			r := newRig(t)
+			r := newBuildRig(t)
 			wait, release, log := blockFirstServerBuild(t)
 			defer release()
-			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
+			r.extension("feed", fetcherNoShown())
 			r.server("feed", source)
 			reg := r.start()
 			r.drain()
@@ -530,10 +526,10 @@ func TestASwapAndFirstInvokeShareTheServerCompilation(t *testing.T) {
 
 func TestASharedEditDoesNotInventAServerForAViewOnlyWidget(t *testing.T) {
 	r := newRig(t)
-	r.widget("feed", "value")
+	r.install(modFeedValue)
 	reg := r.start()
 	r.drain()
-	r.widget("feed", "new value")
+	r.install(modFeedNewValue)
 	card := texts(t, trees(t, r.swap(reg, viewOf("feed"), serverOf("feed")))["feed"].Tree)
 	if !slices.Equal(card, []string{"new value"}) {
 		t.Fatalf("view-only edit added a server error: %q", card)
@@ -542,18 +538,18 @@ func TestASharedEditDoesNotInventAServerForAViewOnlyWidget(t *testing.T) {
 
 func TestNewWidgetsValidateTheirServersBeforeShown(t *testing.T) {
 	for _, tc := range []struct {
-		name, server, reason string
+		name, reason string
+		module       moduleFixture
 	}{
-		{"build failure", brokenSource, "undefinedName"},
-		{"instantiate failure", strings.Replace(fetcherServer, "func init() {", "func init() { panic(\"server init failed\")", 1), "Could not start"},
-		{"success", fetcherServerV2(), ""},
+		{"build failure", "undefinedName", modFeedCountShownBroken},
+		{"instantiate failure", "Could not start", modFeedCountShownPanic},
+		{"success", "", modFeedCountShownV2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			reg := r.start()
 			r.drain()
-			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "clicks++", 1))
-			r.server("feed", tc.server)
+			r.install(tc.module)
 			msgs := r.swap(reg, viewOf("feed"))
 			if got, want := states(t, msgs, "feed"), []string{"clicks=0 msgs= kept=", "clicks=1 msgs= kept="}; !slices.Equal(got, want) {
 				t.Fatalf("new widget render and shown: %q, want %q", got, want)
@@ -567,7 +563,7 @@ func TestNewWidgetsValidateTheirServersBeforeShown(t *testing.T) {
 				}
 			}
 			if tc.reason != "" {
-				r.server("feed", fetcherServerV2())
+				r.install(modFeedCountShownV2)
 				r.swapQuiet(reg, serverOf("feed"))
 			} else {
 				r.server("feed", brokenSource)
@@ -588,8 +584,7 @@ func TestAnUnlistedNewWidgetValidatesItsServerDuringReconciliation(t *testing.T)
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
-	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
-	r.server("feed", brokenSource)
+	r.install(modFeedNoShownBroken)
 	msgs := r.swap(reg)
 	for _, msg := range msgs {
 		if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "feed" {
@@ -605,22 +600,23 @@ func TestAnUnlistedNewWidgetValidatesItsServerDuringReconciliation(t *testing.T)
 
 func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name, source string
-		handler      uint32
-		message      bool
-		errorCard    bool
-		brokenView   bool
+		name       string
+		start      moduleFixture
+		fixed      moduleFixture
+		handler    uint32
+		message    bool
+		errorCard  bool
+		brokenView bool
 	}{
-		{name: "event", source: fetcherSource, handler: 2},
-		{name: "render", source: strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { panic(\"render failed\") }", 1), handler: 7},
-		{name: "message", source: strings.Replace(fetcherSource, "func onMessage(m widget.Message) {", "func onMessage(m widget.Message) { if clicks > 0 { panic(\"message failed\") }", 1), handler: 7, message: true},
-		{name: "error card", source: strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { return 0 }", 1), handler: 7, errorCard: true},
-		{name: "failed view installation", source: fetcherSource, handler: 2, brokenView: true},
+		{name: "event", start: modFeed, fixed: modFeedV2, handler: 2},
+		{name: "render", start: modFeedRenderPanic, fixed: modFeedRenderPanicV2, handler: 7},
+		{name: "message", start: modFeedMessagePanic, fixed: modFeedMessagePanicV2, handler: 7, message: true},
+		{name: "error card", start: modFeedRenderZero, fixed: modFeedRenderZeroV2, handler: 7, errorCard: true},
+		{name: "failed view installation", start: modFeed, fixed: modFeedV2, handler: 2, brokenView: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
-			r.extension("feed", tc.source)
-			r.server("feed", fetcherServer)
+			r.install(tc.start)
 			reg := r.start()
 			r.waitText("feed", "ok:echo:shown")
 			r.drain()
@@ -646,12 +642,12 @@ func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
 				r.waitStopped("feed")
 			}
 			if tc.brokenView {
-				r.extension("feed", "package main\nfunc main() { viewUndefined() }\n")
+				r.extension("feed", viewUndefinedSource)
 				card := strings.Join(texts(t, trees(t, r.swap(reg, viewOf("feed")))["feed"].Tree), "\n")
 				if !strings.Contains(card, "viewUndefined") || !strings.Contains(card, "undefinedName") {
 					t.Fatalf("failed view installation lost a failure: %q", card)
 				}
-				r.extension("feed", tc.source)
+				r.extension("feed", tc.start.view)
 				r.swapQuiet(reg, viewOf("feed"))
 			} else if err := reg.Deliver(context.Background(), "feed", abi.Event{Kind: abi.EventShown}); err != nil {
 				t.Fatal(err)
@@ -665,7 +661,7 @@ func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.waitText("feed", "ok:echo:press")
-			r.server("feed", fetcherServerV2())
+			r.install(tc.fixed)
 			r.swapQuiet(reg, serverOf("feed"))
 			seen = r.waitText("feed", "ok:echo2:shown")
 			last = seen[len(seen)-1].(wire.WidgetTree)
@@ -678,7 +674,7 @@ func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
 
 func TestServerNoticesUpdateWhileTheViewShowsAnErrorCard(t *testing.T) {
 	r := newRig(t)
-	r.fetcher("feed")
+	r.install(modFeed)
 	reg := r.start()
 	r.waitText("feed", "ok:echo:shown")
 	r.drain()
@@ -688,9 +684,9 @@ func TestServerNoticesUpdateWhileTheViewShowsAnErrorCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitStopped("feed")
-	r.extension("feed", "package main\nfunc main() { viewUndefined() }\n")
+	r.extension("feed", viewUndefinedSource)
 	r.swap(reg, viewOf("feed"))
-	r.server("feed", fetcherServerV2())
+	r.install(modFeedViewUndefinedV2)
 	card := strings.Join(texts(t, trees(t, r.swap(reg, serverOf("feed")))["feed"].Tree), "\n")
 	if !strings.Contains(card, "viewUndefined") || strings.Contains(card, "undefinedName") {
 		t.Fatalf("server success did not clear only its own failure: %q", card)
@@ -700,7 +696,7 @@ func TestServerNoticesUpdateWhileTheViewShowsAnErrorCard(t *testing.T) {
 	if !strings.Contains(card, "viewUndefined") || !strings.Contains(card, "undefinedName") {
 		t.Fatalf("server failure did not update the existing error card: %q", card)
 	}
-	r.extension("feed", fetcherSource)
+	r.install(modFeedBrokenServer)
 	r.swapQuiet(reg, viewOf("feed"))
 	seen := r.waitText("feed", "ok:echo2:shown")
 	card = strings.Join(texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree), "\n")

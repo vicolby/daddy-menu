@@ -93,8 +93,8 @@ func waitFor(t *testing.T, what string, ch <-chan struct{}) {
 // sibling takes input at once.
 func TestHungShownHandlerDoesNotDelayASiblingAtLaunch(t *testing.T) {
 	r := newRig(t)
-	r.extension("hung", hungShownSource)
-	r.counter("sibling")
+	r.install(modHung)
+	r.install(modSibling)
 	g := newGate(r, "hung")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -166,7 +166,7 @@ func TestHungShownHandlerDoesNotDelayASiblingAtLaunch(t *testing.T) {
 // tree arrives, a running widget keeps taking input and visibility, and another Sync is not blocked behind it.
 func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testing.T) {
 	r := newRig(t)
-	r.counter("running")
+	r.install(modRunning)
 	g := newGate(r, "hung")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -179,8 +179,8 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 		t.Fatal(err)
 	}
 	r.drain()
-	r.extension("hung", hungShownSource)
-	r.widget("fresh", "fresh")
+	r.install(modHung)
+	r.install(modFreshWidget)
 	synced := make(chan error, 1)
 	go func() { synced <- reg.Sync(ctx) }()
 	waitFor(t, "the hung widget's cut-off", g.reached)
@@ -230,7 +230,7 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 // a new widget.
 func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
 	r := newRig(t)
-	r.extension("hung", hungShownSource)
+	r.install(modHung)
 	g := newGate(r, "hung")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -265,7 +265,7 @@ func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("Settle did not return after the shown tail finished")
 	}
-	r.widget("later", "later")
+	r.install(modLaterWidget)
 	if err := reg.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}

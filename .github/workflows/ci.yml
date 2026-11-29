@@ -6,6 +6,11 @@
 # - Runner macos-26, the arm64 macOS 26 image (https://docs.github.com/en/actions/reference/runners/github-hosted-runners,
 #   https://github.com/actions/runner-images#available-images)
 # - actions/checkout v7.0.1 (3d3c42e5aac5ba805825da76410c181273ba90b1)
+# - actions/cache v6.1.0 (55cc8345863c7cc4c66a329aec7e433d2d1c52a9), https://github.com/actions/cache/releases/tag/v6.1.0
+#
+# Every key starts with the hash of toolchain/pins.txt, so a changed pin misses every cache. Neither cache has a fallback key.
+# The toolchain key is only that pin hash, and `make setup` still checks each tool's recorded sha256, so a restored tool is the pinned one.
+# The Go and TinyGo build cache key also includes every go.sum, so a dependency change misses. The Go cache also stores test results; before `make test` the job runs `go clean -testcache`, which expires those results and leaves the compiled objects in place.
 
 name: CI
 
@@ -29,6 +34,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Cache pinned toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/daddy-menu/toolchain
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}
+
+      - name: Cache Go and TinyGo build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/Library/Caches/tinygo
+          key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}-${{ hashFiles('**/go.sum') }}
+
       - name: Install pinned toolchain
         run: |
           set -euo pipefail
@@ -47,7 +66,10 @@ jobs:
         run: make lint
 
       - name: Test
-        run: make test
+        run: |
+          set -euo pipefail
+          go clean -testcache
+          make test
 
       - name: Build
         run: make build

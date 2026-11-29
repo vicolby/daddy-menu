@@ -295,9 +295,14 @@ func trackedWorkspace(t *testing.T) (d *driver, workspace, base string) {
 	base = strings.TrimSpace(git(t, workspace, "rev-parse", "HEAD"))
 
 	_, l, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t), "DM_DEV_CHANGE_SESSION=git")
-	l.waitFor(`core: dev change session: running turns in the tracked-source \(git\) change session`)
-	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
-	l.waitFor(`^core: popover visible=false$`)
+	// The shell writes "connected" and the core writes the session line from different processes, so either can be
+	// read first. waitFor only sees lines that arrive after it starts, so a line already read while waiting for the
+	// other would be missed.
+	l.waitForAll(
+		`core: dev change session: running turns in the tracked-source \(git\) change session`,
+		`shell: connected to core pid=\d+, negotiated protocol 1\.0`,
+		`^core: popover visible=false$`,
+	)
 	if reply := d.do("open-popover"); reply != "ok" {
 		t.Fatalf("open-popover: %q", reply)
 	}

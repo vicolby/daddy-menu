@@ -17,13 +17,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/statedir"
 )
 
-// Most tests are about what a running core does with a widget, not about building it. Building starter and fixture
-// extensions from an empty module cache in every disposable HOME costs about ten seconds each, so the package builds each
-// distinct module once, with the core's own builder, into a cache shared by the run, and every launch starts from a copy
-// of it in its HOME's .daddy-menu/cache/modules. A module is addressed by the hash of its inputs, so a seeded module is
-// used exactly when the core would have built the same one.
-//
-// A test about a real first build calls coldModuleCache for its HOME before launching, and the core builds from scratch.
+// How launches seed the module cache, and when a test calls coldModuleCache, is documented on the e2e package.
 
 var (
 	prebuiltMu sync.Mutex

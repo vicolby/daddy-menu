@@ -49,7 +49,7 @@ func TestLiveClickPressesAKitButton(t *testing.T) {
 
 	popover("open")
 	l.waitFor(`^core: popover visible=true$`)
-	// The counter's first tree arrives when its module is built, and a click that lands before it hits nothing, so
+	// The counter's first tree can arrive after the popover opens. A click that lands before it hits nothing, so
 	// the click repeats until the core reports the press.
 	clickCtx, stopClicking := context.WithCancel(context.Background())
 	clicked := make(chan struct{})

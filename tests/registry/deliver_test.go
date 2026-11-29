@@ -312,7 +312,7 @@ func TestLaunchSettlementsProgressIndependently(t *testing.T) {
 }
 
 func TestSyncBuildDoesNotBlockHealthyWidgetInput(t *testing.T) {
-	r := newRig(t)
+	r := newBuildRig(t)
 	r.counter("counter")
 	reg := r.start()
 	r.drain()
@@ -385,7 +385,7 @@ exec %q "$@"
 // An overlapping Sync must not succeed while a new widget's first tree is still unsent. If the sync that is
 // building it is canceled, the overlapping sync sends that tree itself.
 func TestOverlappingSyncDoesNotReportSuccessBeforeANewWidgetsFirstTree(t *testing.T) {
-	r := newRig(t)
+	r := newBuildRig(t)
 	r.counter("running")
 	reg := r.start()
 	r.drain()
@@ -478,7 +478,7 @@ exec %q "$@"
 }
 
 func TestSaturatedSyncBuildsDoNotBlockHealthyWidgetEvents(t *testing.T) {
-	r := newRig(t)
+	r := newBuildRig(t)
 	r.counter("counter")
 	reg := r.start()
 	r.drain()

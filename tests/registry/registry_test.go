@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -61,8 +62,116 @@ type rig struct {
 	received  chan any
 }
 
-// newRig seeds a temp workspace and connects a wire test client to a server.
-func newRig(t *testing.T) *rig {
+// prebuiltModules is the package's module cache directory.
+// It starts with the seeded extensions, built once, and gains every module a test builds.
+var prebuiltModules string
+
+func TestMain(m *testing.M) { os.Exit(runTests(m)) }
+
+func runTests(m *testing.M) int {
+	scratch, err := os.MkdirTemp("", "dm-prebuilt")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(scratch)
+	if err := prebuildSeeded(scratch); err != nil {
+		fmt.Fprintln(os.Stderr, "prebuild seeded extensions:", err)
+		return 1
+	}
+	prebuiltModules = filepath.Join(scratch, "state", "cache", "modules")
+	return m.Run()
+}
+
+// prebuildSeeded builds every seeded extension's view module under scratch/state, so each test's cache can start from the result.
+func prebuildSeeded(scratch string) error {
+	set, err := seed.Defaults()
+	if err != nil {
+		return err
+	}
+	workspace := filepath.Join(scratch, "extensions")
+	if _, err := seed.Seed(workspace, set); err != nil {
+		return err
+	}
+	b := builder.New(filepath.Join(scratch, "state"))
+	for _, id := range set.Extensions {
+		if _, err := b.Build(context.Background(), filepath.Join(workspace, id, "view")); err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// seedModuleCache copies the package's prebuilt modules into dir, a state directory's module cache.
+func seedModuleCache(t *testing.T, dir string) {
+	t.Helper()
+	if err := copyModules(prebuiltModules, dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// harvestModules adds the modules a test built to the package's prebuilt cache, so a later test with the same sources starts with them.
+// The cache is content-addressed, so a module is only ever added, and the tests run one at a time.
+func harvestModules(t *testing.T, dir string) {
+	t.Helper()
+	if err := copyModules(dir, prebuiltModules); err != nil {
+		t.Error(err)
+	}
+}
+
+// copyModules copies every module in src that dst does not hold.
+func copyModules(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".wasm") {
+			continue
+		}
+		to := filepath.Join(dst, e.Name())
+		if _, err := os.Stat(to); err == nil {
+			continue
+		}
+		wasm, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(dst, ".tmp-")
+		if err != nil {
+			return err
+		}
+		_, werr := tmp.Write(wasm)
+		if cerr := tmp.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr == nil {
+			werr = os.Rename(tmp.Name(), to)
+		}
+		if werr != nil {
+			os.Remove(tmp.Name())
+			return werr
+		}
+	}
+	return nil
+}
+
+// newRig is newRigWith a state directory whose module cache starts from the package's prebuilt modules.
+// A test that watches, blocks, or cancels the compiler uses newBuildRig, so every module it starts is compiled for real.
+// A broken source is never cached, so a build failure test compiles its broken module for real either way.
+func newRig(t *testing.T) *rig { return newRigWith(t, true) }
+
+// newBuildRig is newRigWith an empty module cache.
+func newBuildRig(t *testing.T) *rig { return newRigWith(t, false) }
+
+// newRigWith seeds a temp workspace and connects a wire test client to a server.
+func newRigWith(t *testing.T, prebuilt bool) *rig {
 	t.Helper()
 	scratch, err := os.MkdirTemp("", "dm")
 	if err != nil {
@@ -76,6 +185,11 @@ func newRig(t *testing.T) *rig {
 	}
 	if _, err := seed.Seed(r.workspace, set); err != nil {
 		t.Fatal(err)
+	}
+	if prebuilt {
+		cache := filepath.Join(r.stateDir, "cache", "modules")
+		seedModuleCache(t, cache)
+		t.Cleanup(func() { harvestModules(t, cache) })
 	}
 	r.connect()
 	return r
@@ -418,7 +532,7 @@ type senderFunc func(any) error
 func (f senderFunc) Send(msg any) error { return f(msg) }
 
 func TestReadyTreeBypassesBlockedBuildsAndSendFailureCancelsThem(t *testing.T) {
-	r := newRig(t)
+	r := newBuildRig(t)
 	r.widget("zulu", "ready")
 	for i := range 5 {
 		r.extension(fmt.Sprintf("alpha%d", i), brokenSource)

@@ -391,7 +391,7 @@ exec "$DM_TEST_TINYGO" "$@"
 func TestAnObsoleteLazyBuildCannotReplaceOrFailTheSwappedServer(t *testing.T) {
 	for _, source := range []string{fetcherServer, brokenSource} {
 		t.Run(fmt.Sprintf("broken=%t", source == brokenSource), func(t *testing.T) {
-			r := newRig(t)
+			r := newBuildRig(t)
 			wait, release, _ := blockFirstServerBuild(t)
 			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
 			r.server("feed", source)
@@ -421,7 +421,7 @@ func TestAnObsoleteLazyBuildCannotReplaceOrFailTheSwappedServer(t *testing.T) {
 }
 
 func TestCancelingAServerSwapStopsCompilationAndKeepsTheOldView(t *testing.T) {
-	r := newRig(t)
+	r := newBuildRig(t)
 	wait, release, _ := blockFirstServerBuild(t)
 	defer release()
 	r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))
@@ -494,7 +494,7 @@ func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
 func TestASwapAndFirstInvokeShareTheServerCompilation(t *testing.T) {
 	for _, source := range []string{fetcherServerV2(), brokenSource} {
 		t.Run(fmt.Sprintf("broken=%t", source == brokenSource), func(t *testing.T) {
-			r := newRig(t)
+			r := newBuildRig(t)
 			wait, release, log := blockFirstServerBuild(t)
 			defer release()
 			r.extension("feed", strings.Replace(fetcherSource, `ctx.Invoke("echo", []byte("shown"))`, "", 1))

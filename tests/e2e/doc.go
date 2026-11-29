@@ -1,5 +1,13 @@
 // Package e2e is the non-test anchor for the tests that run the real binaries.
 //
+// # Module cache seeding
+//
+// Every launch uses a fresh HOME, so a core would build the starter and each fixture extension from an empty module cache.
+// The launch helpers instead build each distinct module once per run with the core's builder and copy the results into the
+// HOME's .daddy-menu/cache/modules (modulecache_test.go), and share the compiler cache across HOMEs. A test about a real
+// first build (build failure, a held or counted first build, vendored dependencies, seeding itself) calls
+// coldModuleCache(home) before it launches, and the core builds from scratch.
+//
 // # Live runs
 //
 // Most tests here run the dev app bundle (`make bundle`) without a display. The native UI live runs need a real, unlocked

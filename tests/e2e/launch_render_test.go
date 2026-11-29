@@ -20,6 +20,7 @@ import (
 func TestCoreLaunchRendersAllWidgetsWithoutInputAndResendsOnRestart(t *testing.T) {
 	bin := startupCoreBinary(t)
 	home := shortTemp(t)
+	coldModuleCache(home)
 	workspace := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
 	defaults, err := seed.Defaults()
 	if err != nil {

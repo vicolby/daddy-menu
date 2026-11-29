@@ -49,3 +49,13 @@ Run them from a terminal in the GUI session, or through a launch agent in the us
 A failure there is an environment gap to fix, not a result to skip: everything that can run live runs live.
 
 `PATH="$(toolchain/toolchain.sh bin):$PATH" DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites the reference images; a visual change ships with the new images.
+
+## Releasing
+
+A release is the ad-hoc signed, arm64, unnotarized app in a DMG, published to GitHub releases and to the `vicolby/homebrew-tap` cask.
+`make release-dmg VERSION=0.0.1` builds `build/Daddy Menu.app` and `build/Daddy-Menu-0.0.1-arm64.dmg`, and `make verify-release VERSION=0.0.1` mounts the DMG, checks the identity, version, macOS floor, architecture, and ad-hoc signature, confirms the shell and core carry no dev build, and launches the packaged app until it connects to its core.
+Neither publishes anything. `tests/release` runs both on every pull request, along with the cask and tap update.
+`MACOS_MIN` in the `Makefile` is the macOS floor of the Mach-O files, `LSMinimumSystemVersion`, and the cask.
+
+`.github/workflows/release.yml` publishes. It runs on a pushed `v*` tag or a manual dispatch with a version such as `0.0.1`, only for a commit on `main`, and needs the `HOMEBREW_TAP_TOKEN` repository secret.
+It runs the same lint and tests as CI, builds and verifies the DMG, publishes the GitHub release, checks the published asset's sha256, and writes `Casks/daddy-menu.rb` and the README lines into the tap.

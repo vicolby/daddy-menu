@@ -43,7 +43,7 @@ Held :: struct {
 	view:  abi.Tree,
 }
 
-// Top is a region the shell owns above the column of widgets, as the composer is. It is drawn by its owner, not from a
+// Top is a region the shell owns above the column of widgets, as the header is. It is drawn by its owner, not from a
 // view tree, so it takes no widget id and no hit goes to a widget from inside it. data is the owner's, and the store
 // asks for the region's height and its ops each time it paints.
 Top :: struct {

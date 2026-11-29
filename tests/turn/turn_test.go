@@ -283,6 +283,28 @@ func TestATurnThatCreatesAnExtensionReportsItCreated(t *testing.T) {
 	}
 }
 
+func TestTheFakeAgentCopiesAStagedTreeIntoTheWorkspaceAsOneExtension(t *testing.T) {
+	r := newRig(t)
+	staged := r.sentinel("staged")
+	writeFile(t, filepath.Join(staged, "go.mod"), "module orbit\n")
+	writeFile(t, filepath.Join(staged, "view", "main.go"), "package main\n")
+	before := tree(t, r.workspace)
+
+	got := r.turn("copy "+staged+" orbit", "text copied")
+	if want := []wire.ChangeEntry{extension("orbit", wire.ChangeCreated)}; !reflect.DeepEqual(got.Changes, want) {
+		t.Fatalf("changes %+v want %+v", got.Changes, want)
+	}
+	if data, err := os.ReadFile(r.path("orbit/view/main.go")); err != nil || string(data) != "package main\n" {
+		t.Fatalf("copied file %q %v", data, err)
+	}
+	if res := r.action(wire.Undo{}); !res.Ok {
+		t.Fatalf("undo %+v", res)
+	}
+	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
+		t.Fatalf("workspace after undo %v want %v", after, before)
+	}
+}
+
 func TestATurnThatChangesNothingSaysSo(t *testing.T) {
 	r := newRig(t)
 	got := r.turn("text I looked and there is nothing to do")
@@ -444,13 +466,13 @@ func TestUndoAfterATurnRestoresTheWorkspace(t *testing.T) {
 		t.Fatalf("changes %+v", got.Changes)
 	}
 
-	if res := r.action(wire.Undo{}); !res.Ok || res.Action != wire.ActionUndo || res.Detail != "" {
+	if res := r.action(wire.Undo{}); !res.Ok || res.Open || res.Action != wire.ActionUndo || res.Detail != "" {
 		t.Fatalf("undo %+v", res)
 	}
 	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
 		t.Fatalf("workspace after undo %v want %v", after, before)
 	}
-	if res := r.action(wire.Undo{}); res.Ok {
+	if res := r.action(wire.Undo{}); res.Ok || res.Open {
 		t.Fatalf("a second undo %+v", res)
 	}
 }
@@ -479,16 +501,16 @@ func TestAChangeNameThatIsNotUTF8StillReachesTheShellAndUndoWorks(t *testing.T) 
 func TestKeepRetainsTheChangesAndCompletesTheSession(t *testing.T) {
 	r := newRig(t)
 	r.turn("write weather/main.go x")
-	if res := r.action(wire.Keep{}); !res.Ok || res.Action != wire.ActionKeep {
+	if res := r.action(wire.Keep{}); !res.Ok || res.Open || res.Action != wire.ActionKeep {
 		t.Fatalf("keep %+v", res)
 	}
 	if _, err := os.Stat(r.path("weather/main.go")); err != nil {
 		t.Fatal(err)
 	}
-	if res := r.action(wire.Undo{}); res.Ok {
+	if res := r.action(wire.Undo{}); res.Ok || res.Open {
 		t.Fatalf("undo after keep %+v", res)
 	}
-	if res := r.action(wire.Keep{}); res.Ok {
+	if res := r.action(wire.Keep{}); res.Ok || res.Open {
 		t.Fatalf("keep after keep %+v", res)
 	}
 }
@@ -595,7 +617,7 @@ func TestCleanupFailureDoesNotLeaveCompletedActionsPending(t *testing.T) {
 				if action == "undo" {
 					msg = wire.Undo{}
 				}
-				if got := r.action(msg); got.Ok || !strings.Contains(got.Detail, "discard snapshot") {
+				if got := r.action(msg); got.Ok || got.Open || !strings.Contains(got.Detail, "discard snapshot") {
 					t.Fatalf("cleanup failure: %+v", got)
 				}
 			}
@@ -625,7 +647,7 @@ func TestUndoFailureBeforeCompletionRemainsRetryable(t *testing.T) {
 	if err := os.Rename(r.path(".git"), backup); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.action(wire.Undo{}); got.Ok || !strings.Contains(got.Detail, "user .git entry") {
+	if got := r.action(wire.Undo{}); got.Ok || !got.Open || !strings.Contains(got.Detail, "user .git entry") {
 		t.Fatalf("undo refusal: %+v", got)
 	}
 	r.submit("write other/main.go x")
@@ -635,7 +657,7 @@ func TestUndoFailureBeforeCompletionRemainsRetryable(t *testing.T) {
 	if err := os.Rename(backup, r.path(".git")); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.action(wire.Undo{}); !got.Ok {
+	if got := r.action(wire.Undo{}); !got.Ok || got.Open {
 		t.Fatalf("undo retry: %+v", got)
 	}
 	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
@@ -781,7 +803,7 @@ func TestTheCoreBinaryRoutesTurnMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg, err = client.Receive()
-	if res, ok := msg.(wire.ChangeActionResult); err != nil || !ok || res.Ok || res.Action != wire.ActionUndo {
+	if res, ok := msg.(wire.ChangeActionResult); err != nil || !ok || res.Ok || res.Open || res.Action != wire.ActionUndo {
 		t.Fatalf("got %#v %v", msg, err)
 	}
 }

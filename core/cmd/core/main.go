@@ -139,7 +139,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	runner := turn.New(turn.Config{
 		Workspace: workspace,
-		Sessions:  snapshot.Adapter{Store: store},
+		Sessions:  devSessions(snapshot.Adapter{Store: store}, stderr),
 		Agent:     devAgent(claude.New(claude.Config{StateDir: claudeState}), stderr),
 		Out:       srv,
 	})

@@ -6,7 +6,7 @@ import "../textfield"
 import "../tokens"
 
 // Geometry is where the composer's parts sit in the popover, in points from its top left.
-// The composer takes the same height in every state, so the widgets below it never move when a turn starts or ends.
+// The composer takes the same height in every state.
 Geometry :: struct {
 	// field is the box of the field. text_x is where its text starts, text_top the top of the text's line, baseline the
 	// text's baseline, and line_height the line's height. inner_width is the room the text has.
@@ -47,7 +47,7 @@ geometry :: proc(c: ^Composer, width: f32) -> Geometry {
 	return g
 }
 
-// height is how tall the composer is, which the column of widgets starts below.
+// height is how tall the composer is.
 height :: proc(c: ^Composer) -> f32 {
 	return geometry(c, 0).height
 }

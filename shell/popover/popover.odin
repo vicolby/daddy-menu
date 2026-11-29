@@ -106,3 +106,9 @@ keep :: proc(p: ^Popover) -> bool {
 	sync.guard(&p.lock)
 	return p.link.send(p.link.data, wire.Keep{})
 }
+
+// undo asks the core to undo the changes of the last turn, and reports whether a wire carried it.
+undo :: proc(p: ^Popover) -> bool {
+	sync.guard(&p.lock)
+	return p.link.send(p.link.data, wire.Undo{})
+}

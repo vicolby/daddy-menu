@@ -168,10 +168,13 @@ type Undo struct{}
 func (Undo) Kind() uint16 { return KindUndo }
 
 // ChangeActionResult is the core reporting what happened to a Keep or an Undo.
+// Open is true while the change session can still be kept or undone, so a refused action can be tried again once its
+// cause is gone, and false once the session is completed or there never was one.
 // Detail is sanitized text and may be empty.
 type ChangeActionResult struct {
 	Action uint8
 	Ok     bool
+	Open   bool
 	Detail string
 }
 

@@ -7,7 +7,9 @@ import "core:path/filepath"
 import "core:thread"
 import CA "vendor:darwin/QuartzCore"
 import "atlas"
+import "changebar"
 import "composer"
+import "header"
 import "hostcounters"
 import "input"
 import "layout"
@@ -32,6 +34,9 @@ Core :: struct {
 	inbox:      session.Inbox,
 	// composer is the text field and turn status at the top of the popover, shown through the store's top region.
 	composer:   composer.Composer,
+	// bar is the Keep/Undo bar under the composer, shown through the same top region.
+	bar:        changebar.Bar,
+	header:     header.Header,
 	// dragging_text is whether the left button went down in the composer, so a drag selects text.
 	dragging_text: bool,
 	fallback:   layout.Fixed_Measurer,
@@ -100,7 +105,7 @@ main :: proc() {
 	core.notify = proc(core: ^Core) {
 		platform.post(core, proc(data: rawptr) {
 			core := (^Core)(data)
-			if session.drain(&core.inbox, &core.store, &core.composer) {
+			if session.drain(&core.inbox, &core.store, &core.composer, &core.bar) {
 				paint(core)
 			}
 		})
@@ -159,14 +164,17 @@ main :: proc() {
 		},
 		mouse_pressed = proc(data: rawptr, x, y: f32) {
 			core := (^Core)(data)
-			core.dragging_text = retained.in_top(&core.store, x, y)
+			in_top := retained.in_top(&core.store, x, y)
+			core.dragging_text = in_top && header.in_composer(&core.header, y)
 			if core.dragging_text {
 				composer.click(&core.composer, x)
 			} else {
 				// The input method drops its composition on any click, so the field commits it, or Enter would wait
 				// on a composition nothing will finish.
 				composer.unmark_text(&core.composer)
-				if msg, ok := input.click(&core.store, x, y); ok {
+				if in_top {
+					_ = header.press_bar(&core.header, x, y)
+				} else if msg, ok := input.click(&core.store, x, y); ok {
 					popover.input(&core.popover, msg)
 				}
 			}
@@ -239,30 +247,35 @@ report :: proc(state: supervisor.State) {
 	}
 }
 
-// start_composer puts the composer above the column of widgets. Its changes ask the store for a frame, and a submit goes
-// to the core through the popover.
+// start_composer puts the composer, and the Keep/Undo bar under it, above the column of widgets. Their changes ask the
+// store for a frame, a submit goes to the core through the popover, and so do Keep and Undo.
 start_composer :: proc(core: ^Core, measurer: layout.Measurer) {
+	changed :: proc(data: rawptr) {
+		core := (^Core)(data)
+		retained.top_changed(&core.store)
+		if popover.is_visible(&core.popover) {
+			paint(core)
+		}
+	}
 	composer.init(&core.composer, composer.Host {
 		data = core,
 		send = proc(data: rawptr, text: string) -> bool {
 			return popover.submit(&(^Core)(data).popover, text)
 		},
-		changed = proc(data: rawptr) {
-			core := (^Core)(data)
-			retained.top_changed(&core.store)
-			if popover.is_visible(&core.popover) {
-				paint(core)
-			}
-		},
+		changed = changed,
 	})
 	composer.set_measurer(&core.composer, measurer)
-	retained.set_top(&core.store, retained.Top {
-		data = &core.composer,
-		height = proc(data: rawptr) -> f32 {
-			return composer.height((^composer.Composer)(data))
+	changebar.init(&core.bar, changebar.Host {
+		data = core,
+		send = proc(data: rawptr, action: u8) -> bool {
+			p := &(^Core)(data).popover
+			return popover.keep(p) if action == wire.ACTION_KEEP else popover.undo(p)
 		},
-		emit = composer.emit_region,
+		changed = changed,
 	})
+	changebar.set_measurer(&core.bar, measurer)
+	core.header = header.Header{&core.composer, &core.bar}
+	retained.set_top(&core.store, header.top(&core.header))
 }
 
 // text_client is the composer as the platform's text input system sees it.

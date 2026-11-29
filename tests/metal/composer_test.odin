@@ -12,7 +12,8 @@ import "../../shell/retained"
 import "../../shell/wire"
 
 // The composer's reference images: the field and the status line in each state a person sees, in light and dark, at 1x
-// and 2x. Each is painted through the retained store's top region and the Metal painter, as the popover paints it.
+// and 2x. Each is painted as the retained store's top region through the Metal painter. The popover paints this same
+// composer draw from the header, with the Keep/Undo bar under it when the bar has something to say.
 
 COMPOSER_WIDTH :: f32(360)
 COMPOSER_HEIGHT :: f32(64)

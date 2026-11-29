@@ -534,3 +534,53 @@ a_selection_can_be_cut_and_pasted_over :: proc(t: ^testing.T) {
 	composer.insert_text(&r.c, "pasted\ntext")
 	testing.expect_value(t, textfield.display(&r.c.field), "pasted text")
 }
+
+@(test)
+an_undone_turns_changed_status_is_cleared_because_it_no_longer_holds :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "add a clock")
+	testing.expect(t, composer.submit(&r.c))
+	accepted(&r)
+	composer.apply(&r.c, changed_result("clock"))
+	status_is(t, &r, "Changed clock", .Changed)
+	// A refused Undo leaves the changes on disk, so the status still holds.
+	testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true}))
+	status_is(t, &r, "Changed clock", .Changed)
+	// Keep does not change what the turn did.
+	testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = true}))
+	status_is(t, &r, "Changed clock", .Changed)
+	// Undo puts the workspace back, so the line that said it changed something goes, and the bar says what happened.
+	testing.expect(t, composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
+	status_is(t, &r, "", .None)
+}
+
+@(test)
+an_undo_answer_while_a_turn_runs_leaves_the_running_status :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "add a clock")
+	testing.expect(t, composer.submit(&r.c))
+	accepted(&r)
+	testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
+	status_is(t, &r, "Working…", .Running)
+}
+
+@(test)
+an_undone_failed_turn_still_says_it_failed_without_the_changes_it_took_back :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "add a clock")
+	testing.expect(t, composer.submit(&r.c))
+	accepted(&r)
+	failed := changed_result("clock")
+	failed.outcome = wire.OUTCOME_FAILED
+	failed.detail = "the agent failed: boom"
+	composer.apply(&r.c, failed)
+	status_is(t, &r, "Failed: the agent failed: boom - partial changes: clock", .Failed)
+	testing.expect(t, composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
+	status_is(t, &r, "Failed: the agent failed: boom", .Failed)
+}

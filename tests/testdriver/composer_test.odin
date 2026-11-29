@@ -14,6 +14,8 @@ Composer_Rig :: struct {
 	d:         testdriver.Driver,
 	inbox:     session.Inbox,
 	sent:      [dynamic]string,
+	// actions is each Keep or Undo the shell sent the core, as wire.ACTION_KEEP or wire.ACTION_UNDO.
+	actions:   [dynamic]u8,
 	connected: bool,
 }
 
@@ -28,6 +30,12 @@ composer_setup :: proc(r: ^Composer_Rig) {
 				}
 				append(&r.sent, strings.clone(submit.text))
 			}
+			#partial switch _ in msg {
+			case wire.Keep:
+				append(&r.actions, wire.ACTION_KEEP)
+			case wire.Undo:
+				append(&r.actions, wire.ACTION_UNDO)
+			}
 			return true
 		}})
 }
@@ -37,6 +45,7 @@ composer_teardown :: proc(r: ^Composer_Rig) {
 		delete(text)
 	}
 	delete(r.sent)
+	delete(r.actions)
 	testdriver.destroy(&r.d)
 	session.destroy(&r.inbox)
 }
@@ -264,4 +273,103 @@ a_turn_that_ends_while_the_popover_is_closed_is_taken_but_paints_nothing :: proc
 	testing.expect_value(t, after.body[8], before.body[8])
 	say_to(&r, "open-popover")
 	testing.expect(t, drawn_text(&r, "Changed nothing"))
+}
+
+// bar_line is the Keep/Undo bar query's one line.
+bar_line :: proc(t: ^testing.T, r: ^Composer_Rig, loc := #caller_location) -> string {
+	reply := say_to(r, "changebar")
+	if !testing.expect_value(t, reply.head, "ok 1", loc) {
+		return ""
+	}
+	return reply.body[0]
+}
+
+// a_clock_was_created is the core reporting a turn that created the clock extension with its session open.
+a_clock_was_created :: proc() -> wire.Turn_Result {
+	changes := make([]wire.Change_Entry, 1)
+	changes[0] = {surface = wire.SURFACE_EXTENSION, name = strings.clone("clock"), kind = wire.CHANGE_CREATED}
+	return wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true}
+}
+
+@(test)
+the_keep_undo_bar_shows_what_the_core_reported_and_is_drawn_with_its_buttons :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	testing.expect(t, strings.has_prefix(bar_line(t, &r), "phase=none tone=none keep=hidden undo=hidden height=0 "))
+	say_to(&r, "type add a clock")
+	say_to(&r, "submit")
+	core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	core_says(&r, a_clock_was_created())
+	line := bar_line(t, &r)
+	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled height="), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock"`), line)
+	for text in ([?]string{"Changed on disk", "Created clock", "Keep", "Undo"}) {
+		testing.expect(t, drawn_text(&r, text), text)
+	}
+}
+
+@(test)
+pressing_a_bar_button_sends_the_action_and_the_answer_ends_the_decision :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	testing.expect_value(t, say_to(&r, "press undo").err, "the bar does not show undo")
+	core_says(&r, a_clock_was_created())
+	testing.expect_value(t, say_to(&r, "press nope").err, "usage: press <keep|undo>")
+	testing.expect_value(t, say_to(&r, "press undo").head, "ok sent")
+	testing.expect_value(t, len(r.actions), 1)
+	testing.expect_value(t, r.actions[0], wire.ACTION_UNDO)
+	testing.expect(t, strings.has_prefix(bar_line(t, &r), "phase=acting tone=changed keep=disabled undo=disabled "))
+	// The buttons are off until the core answers, and a press on one sends nothing.
+	testing.expect_value(t, say_to(&r, "press undo").head, "ok ignored")
+	testing.expect_value(t, say_to(&r, "press keep").head, "ok ignored")
+	testing.expect_value(t, len(r.actions), 1)
+
+	core_says(&r, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
+	line := bar_line(t, &r)
+	testing.expect(t, strings.has_prefix(line, "phase=closed tone=changed keep=hidden undo=hidden "), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Undid the changes"`), line)
+	testing.expect(t, drawn_text(&r, "Undid the changes"))
+	testing.expect(t, !drawn_text(&r, "Keep"))
+}
+
+@(test)
+a_refused_undo_is_shown_beside_the_changes_and_can_be_pressed_again :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	core_says(&r, a_clock_was_created())
+	testing.expect_value(t, say_to(&r, "press undo").head, "ok sent")
+	core_says(&r, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true, detail = strings.clone("HEAD moved")})
+	line := bar_line(t, &r)
+	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled "), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Undo failed: HEAD moved"`), line)
+	testing.expect_value(t, say_to(&r, "press undo").head, "ok sent")
+	testing.expect_value(t, len(r.actions), 2)
+}
+
+@(test)
+a_turn_the_core_accepts_clears_the_bar :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	core_says(&r, a_clock_was_created())
+	testing.expect(t, strings.has_prefix(bar_line(t, &r), "phase=pending"))
+	core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	testing.expect(t, strings.has_prefix(bar_line(t, &r), "phase=none tone=none keep=hidden undo=hidden height=0 "))
+}
+
+@(test)
+the_keep_command_sends_keep_without_a_button :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	testing.expect_value(t, say_to(&r, "keep").head, "ok")
+	testing.expect_value(t, len(r.actions), 1)
+	testing.expect_value(t, r.actions[0], wire.ACTION_KEEP)
 }

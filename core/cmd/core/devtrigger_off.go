@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/registry"
 )
 
@@ -14,6 +15,12 @@ import (
 // The scripted fake agent lives in devtrigger_on.go, behind the devtrigger build tag.
 func devAgent(real agent.Agent, _ io.Writer) agent.Agent {
 	return real
+}
+
+// devSessions is the release build's no-op: a turn always runs in the snapshot change session, whatever the environment
+// says. The tracked-source session switch lives in devtrigger_on.go, behind the devtrigger build tag.
+func devSessions(snapshot changesession.Adapter, _ io.Writer) changesession.Adapter {
+	return snapshot
 }
 
 // devTrigger is the release build's no-op: the registry talks straight to out and nothing listens for a trigger.

@@ -6,6 +6,8 @@
 // Script lines:
 //
 //	write <path> <content>   write a file under the working directory, creating directories
+//	copy <from> <to>         copy a file or a directory tree from an absolute path, which a test staged, to a path under the
+//	                         working directory, creating directories, so one line stands for a whole extension
 //	remove <path>            remove a file or directory under the working directory
 //	text <message>           send a text update
 //	tool <message>           send a tool update
@@ -27,6 +29,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -58,6 +61,9 @@ func main() {
 			path, content, _ := strings.Cut(arg, " ")
 			must(os.MkdirAll(filepath.Dir(path), 0o755))
 			must(os.WriteFile(path, []byte(content), 0o644))
+		case "copy":
+			from, to, _ := strings.Cut(arg, " ")
+			must(copyTree(from, to))
 		case "remove":
 			must(os.RemoveAll(arg))
 		case "text", "tool":
@@ -93,6 +99,31 @@ func main() {
 		}
 	}
 	send(map[string]string{"end": "completed", "session": "fake-session"})
+}
+
+// copyTree copies the file or directory tree at from to to.
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(to, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
 }
 
 func send(v map[string]string) { must(out.Encode(v)) }

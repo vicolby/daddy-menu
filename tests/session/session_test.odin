@@ -2,6 +2,7 @@ package session_test
 
 import "core:strings"
 import "core:testing"
+import "../../shell/changebar"
 import "../../shell/composer"
 import "../../shell/draw"
 import "../../shell/layout"
@@ -46,6 +47,7 @@ turn_messages_are_core_messages_and_widget_messages_still_are :: proc(t: ^testin
 	testing.expect(t, session.is_core_message(wire.Turn_Status{}))
 	testing.expect(t, session.is_core_message(wire.Turn_Result{}))
 	testing.expect(t, session.is_core_message(wire.Widget_Stopped{}))
+	testing.expect(t, session.is_core_message(wire.Change_Action_Result{}))
 	testing.expect(t, !session.is_core_message(wire.Visibility{}))
 	testing.expect(t, !session.is_core_message(wire.Hello{}))
 }
@@ -135,4 +137,75 @@ paint_has_status :: proc(t: ^testing.T, r: ^Rig, rec: ^draw.Recording_Painter, t
 		}
 	}
 	return false
+}
+
+// Bar_Rig is a Rig with the Keep/Undo bar beside the composer.
+Bar_Rig :: struct {
+	using rig: Rig,
+	bar:       changebar.Bar,
+	actions:   [dynamic]u8,
+}
+
+bar_setup :: proc(r: ^Bar_Rig) {
+	setup(&r.rig)
+	changebar.init(&r.bar, {data = r, send = proc(data: rawptr, action: u8) -> bool {
+			append(&(^Bar_Rig)(data).actions, action)
+			return true
+		}})
+	changebar.set_measurer(&r.bar, layout.fixed_measurer(&r.fixed))
+}
+
+bar_teardown :: proc(r: ^Bar_Rig) {
+	delete(r.actions)
+	changebar.destroy(&r.bar)
+	teardown(&r.rig)
+}
+
+@(test)
+a_turn_result_reaches_the_composer_and_the_bar_and_an_action_answer_reaches_the_bar :: proc(t: ^testing.T) {
+	r: Bar_Rig
+	bar_setup(&r)
+	defer bar_teardown(&r)
+	started(&r)
+	changes := make([]wire.Change_Entry, 1)
+	changes[0] = {surface = wire.SURFACE_EXTENSION, name = strings.clone("clock"), kind = wire.CHANGE_CREATED}
+	session.push(&r.inbox, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	session.push(&r.inbox, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
+	testing.expect(t, session.drain(&r.inbox, &r.store, &r.c, &r.bar))
+	testing.expect_value(t, composer.status(&r.c).text, "Changed clock")
+	testing.expect_value(t, changebar.phase(&r.bar), changebar.Phase.Pending)
+	testing.expect(t, changebar.press(&r.bar, .Undo))
+	testing.expect_value(t, r.actions[0], wire.ACTION_UNDO)
+
+	session.push(&r.inbox, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
+	testing.expect(t, session.drain(&r.inbox, &r.store, &r.c, &r.bar))
+	testing.expect_value(t, changebar.phase(&r.bar), changebar.Phase.Closed)
+	testing.expect_value(t, changebar.lines(&r.bar)[0].text, "Undid the changes")
+	// The turn's changes are back where they were, so the composer no longer says the turn changed something.
+	testing.expect_value(t, composer.status(&r.c).text, "")
+}
+
+@(test)
+a_bar_message_with_no_bar_is_dropped_without_a_leak :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	session.push(&r.inbox, wire.Change_Action_Result{action = wire.ACTION_KEEP, detail = strings.clone("stray")})
+	testing.expect(t, !session.drain(&r.inbox, &r.store, &r.c))
+}
+
+@(test)
+a_core_that_restarts_or_goes_down_ends_the_decision_the_bar_held :: proc(t: ^testing.T) {
+	for state in ([?]retained.Core_State{.Restarting, .Down}) {
+		r: Bar_Rig
+		bar_setup(&r)
+		defer bar_teardown(&r)
+		changes := make([]wire.Change_Entry, 1)
+		changes[0] = {surface = wire.SURFACE_EXTENSION, name = strings.clone("clock"), kind = wire.CHANGE_CREATED}
+		session.push(&r.inbox, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
+		session.push_core_change(&r.inbox, state, "crashed")
+		testing.expect(t, session.drain(&r.inbox, &r.store, &r.c, &r.bar))
+		testing.expect_value(t, changebar.phase(&r.bar), changebar.Phase.Closed)
+		testing.expect(t, !changebar.shown(&r.bar, .Undo))
+	}
 }

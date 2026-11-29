@@ -1,6 +1,6 @@
 #!/bin/bash
 # Prints the Homebrew cask for a release. Usage: release/cask.sh <version> <sha256>
-# The cask follows baby-menu's: it installs the app, quits it on uninstall and relaunches it after an upgrade,
+# The cask follows baby-menu's: it installs the app, quits it on uninstall,
 # and strips the quarantine attribute because the app is ad-hoc signed, not notarized, so Gatekeeper would refuse it.
 set -euo pipefail
 
@@ -36,35 +36,10 @@ cask "daddy-menu" do
   app "Daddy Menu.app"
   uninstall quit: "com.github.vicolby.daddy-menu"
 
-  uninstall_preflight do
-    next unless system("/usr/bin/pgrep", "-x", "shell", out: File::NULL, err: File::NULL)
-
-    system_command "/usr/bin/nohup", args: ["/bin/sh", "-c", <<~RELAUNCH_SCRIPT], must_succeed: false
-      (
-        while [ -e "#{appdir}/Daddy Menu.app" ]; do
-          /bin/sleep 1
-        done
-
-        for _ in $(/usr/bin/seq 1 60); do
-          if [ -x "#{appdir}/Daddy Menu.app/Contents/MacOS/shell" ]; then
-            /usr/bin/open -a "#{appdir}/Daddy Menu.app"
-            exit 0
-          fi
-          /bin/sleep 1
-        done
-      ) >/dev/null 2>&1 &
-    RELAUNCH_SCRIPT
-  end
-
   postflight do
     system_command "/usr/bin/xattr",
                    args: ["-cr", "#{appdir}/Daddy Menu.app"],
                    must_succeed: false
   end
-
-  zap trash: [
-    "~/.daddy-menu",
-    "~/Library/Preferences/com.github.vicolby.daddy-menu.plist",
-  ]
 end
 CASK_EOF

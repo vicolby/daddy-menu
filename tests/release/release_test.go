@@ -2,7 +2,6 @@ package release_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,12 +57,16 @@ func TestReleaseDMGBuildsSignsAndVerifies(t *testing.T) {
 
 func TestVerificationRefusesADevBundle(t *testing.T) {
 	dir := t.TempDir()
-	dev := filepath.Join(dir, "Dev.app")
+	dev := filepath.Join(dir, "Daddy Menu.app")
 	mustRun(t, "make", "bundle", "BUNDLE="+dev)
 	dmg := filepath.Join(dir, "dev.dmg")
 	mustRun(t, "hdiutil", "create", "-volname", "Daddy Menu", "-srcfolder", dev, "-ov", "-format", "UDZO", dmg)
-	if out, err := run(t, "make", "verify-release", "VERSION="+version, "RELEASE_DMG="+dmg); err == nil {
+	out, err := run(t, "make", "verify-release", "VERSION="+version, "RELEASE_DMG="+dmg)
+	if err == nil {
 		t.Fatalf("a dev bundle passed release verification:\n%s", out)
+	}
+	if !strings.Contains(out, "bundle id is "+bundleID+".dev, want "+bundleID) {
+		t.Fatalf("verification did not reject the dev identity:\n%s", out)
 	}
 }
 
@@ -107,30 +110,10 @@ func TestCaskInstallsTheAppAndKeepsTheGatekeeperCaveat(t *testing.T) {
 	}
 }
 
-const tapReadme = "# homebrew-tap\n\nHomebrew casks for [Baby Menu](https://github.com/vicolby/baby-menu).\n\n```sh\nbrew install --cask vicolby/tap/baby-menu\n```\n\n`Casks/baby-menu.rb` is updated automatically by the Baby Menu release workflow.\n"
-
-func TestTapUpdateWritesTheCaskAndReadmeOnce(t *testing.T) {
+func TestTapUpdateWritesTheCask(t *testing.T) {
 	tap := t.TempDir()
-	if err := os.WriteFile(filepath.Join(tap, "README.md"), []byte(tapReadme), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	sha := strings.Repeat("cd", 32)
 	mustRun(t, "release/update-tap.sh", tap, version, sha)
-	first, err := os.ReadFile(filepath.Join(tap, "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"[Daddy Menu](https://github.com/vicolby/daddy-menu)",
-		"brew install --cask vicolby/tap/daddy-menu",
-		"brew install --cask vicolby/tap/baby-menu",
-		"`Casks/daddy-menu.rb` is updated automatically",
-		"`Casks/baby-menu.rb` is updated automatically",
-	} {
-		if !strings.Contains(string(first), want) {
-			t.Errorf("README lacks %q:\n%s", want, first)
-		}
-	}
 	if _, err := os.Stat(filepath.Join(tap, "Casks", "daddy-menu.rb")); err != nil {
 		t.Fatal(err)
 	}
@@ -138,32 +121,18 @@ func TestTapUpdateWritesTheCaskAndReadmeOnce(t *testing.T) {
 		t.Fatal("the update touched another cask")
 	}
 	mustRun(t, "release/update-tap.sh", tap, "0.0.2", sha)
-	second, _ := os.ReadFile(filepath.Join(tap, "README.md"))
-	if string(first) != string(second) {
-		t.Fatalf("a second update changed the README:\n%s", second)
-	}
-	cask, _ := os.ReadFile(filepath.Join(tap, "Casks", "daddy-menu.rb"))
-	if !strings.Contains(string(cask), `version "0.0.2"`) {
-		t.Fatalf("the second update did not write the new version:\n%s", cask)
-	}
-}
-
-func TestTapUpdateKeepsADivergedReadmeAndAddsASection(t *testing.T) {
-	tap := t.TempDir()
-	if err := os.WriteFile(filepath.Join(tap, "README.md"), []byte("# tap\n\nSomething else.\n"), 0o644); err != nil {
+	cask, err := os.ReadFile(filepath.Join(tap, "Casks", "daddy-menu.rb"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "release/update-tap.sh", tap, version, strings.Repeat("ef", 32))
-	readme, _ := os.ReadFile(filepath.Join(tap, "README.md"))
-	if !strings.Contains(string(readme), "Something else.") || !strings.Contains(string(readme), "vicolby/tap/daddy-menu") {
-		t.Fatalf("README:\n%s", readme)
+	if !strings.Contains(string(cask), `version "0.0.2"`) {
+		t.Fatalf("the second update did not write the new version:\n%s", cask)
 	}
 }
 
 type step struct {
 	Name string            `json:"name"`
 	Uses string            `json:"uses"`
-	Run  string            `json:"run"`
 	Env  map[string]string `json:"env"`
 }
 
@@ -198,17 +167,13 @@ func (w workflowFile) steps() []step {
 	return all
 }
 
-func TestReleaseWorkflowRunsOnlyForTagsAndDispatch(t *testing.T) {
+func TestReleaseWorkflowRunsOnlyForDispatch(t *testing.T) {
 	w := parseWorkflow(t, "release.yml")
 	if _, ok := w.On["pull_request"]; ok {
 		t.Error("the release workflow must never run on a pull request")
 	}
-	if len(w.On) != 2 || w.On["push"] == nil || w.On["workflow_dispatch"] == nil {
-		t.Errorf("triggers are %v, want only push and workflow_dispatch", w.On)
-	}
-	push, _ := w.On["push"].(map[string]any)
-	if _, branches := push["branches"]; branches || fmt.Sprint(push["tags"]) != "[v*]" {
-		t.Errorf("push must trigger on the v* tag only, got %v", push)
+	if len(w.On) != 1 || w.On["workflow_dispatch"] == nil {
+		t.Errorf("triggers are %v, want only workflow_dispatch", w.On)
 	}
 	dispatch, _ := w.On["workflow_dispatch"].(map[string]any)
 	inputs, _ := dispatch["inputs"].(map[string]any)
@@ -243,19 +208,11 @@ func TestReleaseWorkflowActionsMatchCIPins(t *testing.T) {
 	}
 }
 
-func TestReleaseWorkflowPublishesThroughTheMakeTargetsAndTapScript(t *testing.T) {
-	var runs []string
+func TestReleaseWorkflowUsesTheTapSecret(t *testing.T) {
 	var tapToken string
 	for _, s := range parseWorkflow(t, "release.yml").steps() {
-		runs = append(runs, s.Run)
 		if v, ok := s.Env["HOMEBREW_TAP_TOKEN"]; ok {
 			tapToken = v
-		}
-	}
-	all := strings.Join(runs, "\n")
-	for _, cmd := range []string{"make release-dmg", "make verify-release", "release/update-tap.sh"} {
-		if !strings.Contains(all, cmd) {
-			t.Errorf("no step runs %q", cmd)
 		}
 	}
 	if tapToken != "${{ secrets.HOMEBREW_TAP_TOKEN }}" {

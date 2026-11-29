@@ -57,5 +57,6 @@ A release is the ad-hoc signed, arm64, unnotarized app in a DMG, published to Gi
 Neither publishes anything. `tests/release` runs both on every pull request, along with the cask and tap update.
 `MACOS_MIN` in the `Makefile` is the macOS floor of the Mach-O files, `LSMinimumSystemVersion`, and the cask.
 
-`.github/workflows/release.yml` publishes. It runs on a pushed `v*` tag or a manual dispatch with a version such as `0.0.1`, only for a commit on `main`, and needs the `HOMEBREW_TAP_TOKEN` repository secret.
-It runs the same lint and tests as CI, builds and verifies the DMG, publishes the GitHub release, checks the published asset's sha256, and writes `Casks/daddy-menu.rb` and the README lines into the tap.
+`.github/workflows/release.yml` publishes. It runs on a manual dispatch with a version such as `0.0.1`, only for a commit on `main`, and needs the `HOMEBREW_TAP_TOKEN` repository secret.
+It runs the same lint and tests as CI, builds and verifies the DMG, publishes the GitHub release, checks the published asset's sha256, and writes `Casks/daddy-menu.rb` into the tap.
+Rerunning a published version downloads its existing DMG and updates the tap without rebuilding or replacing the release asset.

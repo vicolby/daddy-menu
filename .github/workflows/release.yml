@@ -1,9 +1,9 @@
 # Publishes Daddy Menu: builds the release app bundle, ad-hoc signs it, packages and verifies the DMG, uploads it to a GitHub release,
 # and writes Casks/daddy-menu.rb into vicolby/homebrew-tap. The shape follows baby-menu's release workflow.
 #
-# It runs only for a pushed version tag (v*) or a manual dispatch with a version, for example 0.0.1. It never runs on a pull request,
+# It runs only for a manual dispatch with a version, for example 0.0.1. It never runs on a pull request,
 # and the packaging path a pull request exercises is the `make test` suite in tests/release, which publishes nothing.
-# A dispatch must run from main and builds that commit. A tag must point at a commit on main.
+# A dispatch must run from main and builds that commit.
 #
 # The macOS build is ad-hoc signed and not notarized (VISION.md, "Only what was proven ships"), so the cask strips the quarantine attribute.
 #
@@ -14,9 +14,6 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -34,7 +31,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 75
     concurrency:
-      group: release-${{ github.event.inputs.version || github.ref_name }}
+      group: release-${{ github.event.inputs.version }}
       cancel-in-progress: false
     env:
       GOTOOLCHAIN: local
@@ -43,18 +40,11 @@ jobs:
       - name: Resolve version
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            case "$GITHUB_REF" in
-              refs/tags/v*) VERSION="${GITHUB_REF_NAME#v}" ;;
-              *) echo "Release pushes must be version tags, got $GITHUB_REF" >&2; exit 1 ;;
-            esac
-          else
-            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-              echo "A release dispatch must run from main, got $GITHUB_REF" >&2
-              exit 1
-            fi
-            VERSION="$INPUT_VERSION"
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "A release dispatch must run from main, got $GITHUB_REF" >&2
+            exit 1
           fi
+          VERSION="$INPUT_VERSION"
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Version must be x.y.z without a leading v, got '$VERSION'" >&2
             exit 1
@@ -68,7 +58,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The release builds the commit that was tagged or dispatched, and the history shows it is on main.
+          # The release builds the dispatched commit, and the history shows it is on main.
           fetch-depth: 0
 
       - name: Verify the commit is on main
@@ -80,35 +70,46 @@ jobs:
             exit 1
           fi
 
-      - name: Refuse an already published release
+      - name: Check release state and commit
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! RELEASE_DRAFT="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            --jq '.[] | select(.tag_name == env.TAG_NAME) | .draft' 2>&1)"; then
-            echo "Unable to check $TAG_NAME; GitHub release query failed: $RELEASE_DRAFT" >&2
+          if ! RELEASE_STATE="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG_NAME) | if .draft then "draft:" + .target_commitish else "published" end' 2>&1)"; then
+            echo "Unable to check $TAG_NAME; GitHub release query failed: $RELEASE_STATE" >&2
             exit 1
           fi
-          case "$RELEASE_DRAFT" in
-            "" | true) ;;
-            false)
-              echo "Release $TAG_NAME is already public; refusing to rebuild it" >&2
-              exit 1
+          case "$RELEASE_STATE" in
+            "" | "draft:$GITHUB_SHA") ;;
+            published)
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              exit 0
               ;;
             *)
-              echo "Expected at most one release for $TAG_NAME, got: $RELEASE_DRAFT" >&2
+              echo "Expected no release or a draft targeting $GITHUB_SHA for $TAG_NAME, got: $RELEASE_STATE" >&2
               exit 1
               ;;
           esac
+          if git show-ref --verify --quiet "refs/tags/$TAG_NAME"; then
+            TAG_COMMIT="$(git rev-parse "refs/tags/$TAG_NAME^{commit}")"
+            if [ "$TAG_COMMIT" != "$GITHUB_SHA" ]; then
+              echo "Tag $TAG_NAME points to $TAG_COMMIT, not $GITHUB_SHA" >&2
+              exit 1
+            fi
+          fi
+          echo "published=false" >> "$GITHUB_OUTPUT"
 
       - name: Cache pinned toolchain
+        if: steps.release.outputs.published != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/daddy-menu/toolchain
           key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}
 
       - name: Cache Go and TinyGo build output
+        if: steps.release.outputs.published != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -117,27 +118,33 @@ jobs:
           key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}-${{ hashFiles('**/go.sum') }}
 
       - name: Install pinned toolchain
+        if: steps.release.outputs.published != 'true'
         run: |
           set -euo pipefail
           make setup
           toolchain/toolchain.sh bin >> "${GITHUB_PATH}"
 
       - name: Lint
+        if: steps.release.outputs.published != 'true'
         run: make lint
 
       - name: Test
+        if: steps.release.outputs.published != 'true'
         run: |
           set -euo pipefail
           go clean -testcache
           make test
 
       - name: Build, ad-hoc sign, and package the DMG
+        if: steps.release.outputs.published != 'true'
         run: make release-dmg VERSION="$VERSION"
 
       - name: Verify the signed DMG
+        if: steps.release.outputs.published != 'true'
         run: make verify-release VERSION="$VERSION"
 
       - name: Compute SHA256
+        if: steps.release.outputs.published != 'true'
         run: |
           set -euo pipefail
           SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
@@ -148,6 +155,7 @@ jobs:
           echo "SHA256=${SHA256}" >> "$GITHUB_ENV"
 
       - name: Upload DMG to a draft release
+        if: steps.release.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -159,21 +167,26 @@ jobs:
           gh release upload "$TAG_NAME" "$DMG_PATH" --clobber
 
       - name: Publish verified release
+        if: steps.release.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "$TAG_NAME" --draft=false
 
-      - name: Check the published asset matches the verified DMG
+      - name: Download and checksum the published asset
         env:
-          GH_TOKEN: ${{ github.token }}
+          REUSE_PUBLISHED: ${{ steps.release.outputs.published }}
         run: |
           set -euo pipefail
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/$(basename "$DMG_PATH")"
-          PUBLISHED="$(curl --fail --silent --show-error --location --retry 5 --retry-all-errors "$URL" | shasum -a 256 | awk '{print $1}')"
-          if [ "$PUBLISHED" != "$SHA256" ]; then
+          ASSET="$(mktemp)"
+          trap 'rm -f "$ASSET"' EXIT
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors "$URL" -o "$ASSET"
+          PUBLISHED="$(shasum -a 256 "$ASSET" | awk '{print $1}')"
+          if [ "$REUSE_PUBLISHED" = false ] && [ "$PUBLISHED" != "$SHA256" ]; then
             echo "Published asset sha256 $PUBLISHED does not match the verified DMG $SHA256" >&2
             exit 1
           fi
+          echo "SHA256=${PUBLISHED}" >> "$GITHUB_ENV"
 
       - name: Update Homebrew tap
         env:
@@ -190,7 +203,7 @@ jobs:
           cd "$TAP"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add Casks/daddy-menu.rb README.md
+          git add Casks/daddy-menu.rb
           if git diff --cached --quiet; then
             exit 0
           fi

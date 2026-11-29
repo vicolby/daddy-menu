@@ -32,12 +32,17 @@ cask "daddy-menu" do
 
   depends_on arch: :arm64
   depends_on macos: :@MACOS_NAME@
+  depends_on cask: "claude-code"
   depends_on formula: "binaryen"
   depends_on formula: "go"
   depends_on formula: "tinygo"
 
   app "Daddy Menu.app"
   uninstall quit: "com.github.vicolby.daddy-menu"
+
+  caveats <<~EOS
+    Daddy Menu asks the Claude Code CLI for widgets. Run `claude` once in a terminal and sign in before you ask for one.
+  EOS
 
   postflight do
     system_command "/usr/bin/xattr",

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
+	"github.com/vicolby/daddy-menu/core/runtimedeps"
 	"github.com/vicolby/daddy-menu/core/shellpath"
 )
 
@@ -51,7 +52,7 @@ var _ agent.Agent = (*Adapter)(nil)
 // New returns an Adapter. The first completed login-shell PATH result is cached.
 func New(cfg Config) *Adapter {
 	if cfg.Command == "" {
-		cfg.Command = "claude"
+		cfg.Command = runtimedeps.Claude.Command
 	}
 	if cfg.Shell == "" {
 		cfg.Shell = os.Getenv("SHELL")

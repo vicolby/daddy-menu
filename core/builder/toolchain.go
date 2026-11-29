@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/vicolby/daddy-menu/core/runtimedeps"
 )
 
 // The pinned toolchain. TinyGo 0.44.0 accepts Go 1.25 through 1.27
@@ -71,15 +73,15 @@ func locateToolchain(extraDirs []string) (toolchainPaths, error) {
 		}
 		entries[i] = absolute
 	}
-	tinygo, err := locate("tinygo", "brew install tinygo", "TinyGo", extraDirs)
+	tinygo, err := locate(runtimedeps.TinyGo, extraDirs)
 	if err != nil {
 		return toolchainPaths{}, err
 	}
-	goCmd, err := locate("go", "brew install go", "Go", extraDirs)
+	goCmd, err := locate(runtimedeps.Go, extraDirs)
 	if err != nil {
 		return toolchainPaths{}, err
 	}
-	wasmOpt, err := locate("wasm-opt", "brew install binaryen", "wasm-opt", extraDirs)
+	wasmOpt, err := locate(runtimedeps.WasmOpt, extraDirs)
 	if err != nil {
 		return toolchainPaths{}, err
 	}
@@ -89,7 +91,8 @@ func locateToolchain(extraDirs []string) (toolchainPaths, error) {
 
 // locate finds the executable name on PATH, then in extraDirs.
 // A missing tool reports one line short enough for a widget card: the tool and the command that installs it.
-func locate(name, install, what string, extraDirs []string) (stamp, error) {
+func locate(tool runtimedeps.Tool, extraDirs []string) (stamp, error) {
+	name, what := tool.Command, tool.Name
 	path, err := exec.LookPath(name)
 	if err != nil && !errors.Is(err, exec.ErrDot) {
 		path = ""
@@ -100,7 +103,7 @@ func locate(name, install, what string, extraDirs []string) (stamp, error) {
 			}
 		}
 		if path == "" {
-			return stamp{}, &Error{Kind: ToolchainUnavailable, Message: fmt.Sprintf("No %s: %s", what, install)}
+			return stamp{}, &Error{Kind: ToolchainUnavailable, Message: fmt.Sprintf("No %s: %s", what, tool.InstallHint())}
 		}
 	}
 	path, err = filepath.Abs(path)

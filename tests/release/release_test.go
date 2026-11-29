@@ -82,13 +82,19 @@ func TestReleaseBundleNeedsAVersion(t *testing.T) {
 func TestCaskInstallsTheAppAndKeepsTheGatekeeperCaveat(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	cask := mustRun(t, "release/cask.sh", version, sha)
+	if strings.Contains(cask, `">= :`) {
+		t.Errorf("cask uses the deprecated string form of depends_on macos:\n%s", cask)
+	}
 	for _, want := range []string{
 		`cask "daddy-menu" do`,
 		`version "` + version + `"`,
 		`sha256 "` + sha + `"`,
 		`releases/download/v#{version}/Daddy-Menu-#{version}-arm64.dmg`,
 		`depends_on arch: :arm64`,
-		`depends_on macos: ">= :tahoe"`,
+		`depends_on macos: :tahoe`,
+		`depends_on formula: "binaryen"`,
+		`depends_on formula: "go"`,
+		`depends_on formula: "tinygo"`,
 		`app "Daddy Menu.app"`,
 		`uninstall quit: "` + bundleID + `"`,
 		`"/usr/bin/xattr"`,

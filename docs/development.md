@@ -53,10 +53,10 @@ A failure there is an environment gap to fix, not a result to skip: everything t
 ## Releasing
 
 A release is the ad-hoc signed, arm64, unnotarized app in a DMG, published to GitHub releases and to the `vicolby/homebrew-tap` cask.
-Install it with `brew install --cask vicolby/tap/daddy-menu`. The cask attempts to remove quarantine from the installed app because it is not notarized; this bypasses Gatekeeper's quarantine check.
+Install it with `brew install --cask vicolby/tap/daddy-menu`, which also installs the `tinygo`, `go`, and `binaryen` formulae the app builds widgets with. A Finder or Dock launch has a minimal `PATH`, so the builder also looks in `/opt/homebrew/bin`, `/usr/local/bin`, and the standard Go install directories. The cask attempts to remove quarantine from the installed app because it is not notarized; this bypasses Gatekeeper's quarantine check.
 `make release-dmg VERSION=0.0.1` builds `build/Daddy Menu.app` and `build/Daddy-Menu-0.0.1-arm64.dmg`, and `make verify-release VERSION=0.0.1` mounts the DMG, checks the identity, version, macOS floor, architecture, and ad-hoc signature, confirms the shell and core carry no dev build, and launches the packaged app until it connects to its core.
 Neither publishes anything. `tests/release` runs both on every pull request, along with the cask and tap update.
-`MACOS_MIN` in the `Makefile` is the macOS floor of the Mach-O files, `LSMinimumSystemVersion`, and the cask.
+`MACOS_MIN` in the `Makefile` is the macOS floor of the Mach-O files, `LSMinimumSystemVersion`, and the cask's `depends_on macos:` floor.
 
 Manually dispatch the `Release` workflow in [`.github/workflows/release.yml`](../.github/workflows/release.yml), select `main`, and supply a version such as `0.0.1` without a leading `v`. It needs the `HOMEBREW_TAP_TOKEN` repository secret with push access to `vicolby/homebrew-tap`.
 For an unpublished version, any existing `v<version>` tag must resolve to the dispatched commit, and any existing draft must target that exact commit SHA; a mismatch stops publication.

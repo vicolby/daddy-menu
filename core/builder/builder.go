@@ -35,7 +35,7 @@ type Kind int
 const (
 	// CompileFailed is a module whose source does not compile; the message carries the compiler's file:line diagnostics.
 	CompileFailed Kind = iota + 1
-	// ToolchainUnavailable is a missing or unsupported TinyGo, Go, or wasm-opt; the message names the required versions.
+	// ToolchainUnavailable is a missing or unsupported TinyGo, Go, or wasm-opt; the message names the missing tool and how to install it, or the required versions.
 	ToolchainUnavailable
 	// Failed is any other failure, such as an unreadable source directory or an unwritable cache.
 	Failed
@@ -54,6 +54,7 @@ func (e *Error) Error() string { return e.Message }
 type Builder struct {
 	cacheDir string
 	initErr  error
+	toolDirs []string
 
 	mu        sync.Mutex
 	toolchain *toolchain
@@ -61,9 +62,22 @@ type Builder struct {
 
 // New returns a builder whose cache lives in stateDir/cache/modules.
 // stateDir is the runtime state directory: ~/.daddy-menu packaged, a dev-local equivalent in source mode.
-func New(stateDir string) *Builder {
+func New(stateDir string, opts ...Option) *Builder {
 	stateDir, err := filepath.Abs(stateDir)
-	return &Builder{cacheDir: filepath.Join(stateDir, "cache", "modules"), initErr: err}
+	b := &Builder{cacheDir: filepath.Join(stateDir, "cache", "modules"), initErr: err, toolDirs: defaultToolDirs}
+	for _, opt := range opts {
+		opt(b)
+	}
+	return b
+}
+
+// Option configures a Builder.
+type Option func(*Builder)
+
+// WithToolDirs sets the directories searched for TinyGo, Go, and wasm-opt after PATH, in place of the standard
+// Homebrew and Go install locations.
+func WithToolDirs(dirs ...string) Option {
+	return func(b *Builder) { b.toolDirs = dirs }
 }
 
 // Build returns the Wasm module for the module source in dir, building it only when no module
@@ -139,7 +153,7 @@ func (b *Builder) build(ctx context.Context, dir string) (Module, error) {
 
 // resolveToolchain reuses the last verified toolchain until one of its binaries changes on disk.
 func (b *Builder) resolveToolchain(ctx context.Context) (*toolchain, error) {
-	paths, err := locateToolchain()
+	paths, err := locateToolchain(b.toolDirs)
 	if err != nil {
 		return nil, err
 	}

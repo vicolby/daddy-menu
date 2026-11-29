@@ -20,8 +20,17 @@ const (
 	tinygoVersion  = "0.44.0"
 	goMinorMin     = 25
 	goMinorMax     = 27
-	requiredSuffix = "Module builds need TinyGo " + tinygoVersion + ", Go 1.25 through 1.27, and wasm-opt from Binaryen, all on PATH."
+	requiredSuffix = "Module builds need TinyGo " + tinygoVersion + ", Go 1.25 through 1.27, and wasm-opt from Binaryen, all on PATH or in a standard Homebrew or Go install location."
 )
+
+// defaultToolDirs are searched after PATH, so an app opened from Finder or the Dock, which gets a minimal PATH
+// rather than the shell's, still finds a Homebrew or standard Go install.
+var defaultToolDirs = []string{
+	"/opt/homebrew/bin",
+	"/usr/local/bin",
+	"/opt/homebrew/opt/go/libexec/bin",
+	"/usr/local/go/bin",
+}
 
 // buildArgs are the TinyGo flags every module is built with; they are part of the input hash.
 // c-shared makes a reactor, whose exports the host can call after `_initialize`; a command module closes when `_start` returns.
@@ -50,7 +59,10 @@ type toolchain struct {
 	identity string
 }
 
-func locateToolchain() (toolchainPaths, error) {
+// locateToolchain finds the toolchain on PATH, then in extraDirs. PATH wins when it has the tool.
+// The PATH the toolchain runs with is the caller's followed by extraDirs, so TinyGo finds go and wasm-opt wherever
+// the lookup found them.
+func locateToolchain(extraDirs []string) (toolchainPaths, error) {
 	entries := filepath.SplitList(os.Getenv("PATH"))
 	for i, entry := range entries {
 		absolute, err := filepath.Abs(entry)
@@ -59,25 +71,37 @@ func locateToolchain() (toolchainPaths, error) {
 		}
 		entries[i] = absolute
 	}
-	tinygo, err := locate("tinygo", "TinyGo")
+	tinygo, err := locate("tinygo", "brew install tinygo", "TinyGo", extraDirs)
 	if err != nil {
 		return toolchainPaths{}, err
 	}
-	goCmd, err := locate("go", "Go (TinyGo needs a Go toolchain)")
+	goCmd, err := locate("go", "brew install go", "Go", extraDirs)
 	if err != nil {
 		return toolchainPaths{}, err
 	}
-	wasmOpt, err := locate("wasm-opt", "wasm-opt (TinyGo runs it on every Wasm build)")
+	wasmOpt, err := locate("wasm-opt", "brew install binaryen", "wasm-opt", extraDirs)
 	if err != nil {
 		return toolchainPaths{}, err
 	}
+	entries = append(entries, extraDirs...)
 	return toolchainPaths{tinygo: tinygo, goCmd: goCmd, wasmOpt: wasmOpt, pathEnv: strings.Join(entries, string(os.PathListSeparator))}, nil
 }
 
-func locate(name, what string) (stamp, error) {
+// locate finds the executable name on PATH, then in extraDirs.
+// A missing tool reports one line short enough for a widget card: the tool and the command that installs it.
+func locate(name, install, what string, extraDirs []string) (stamp, error) {
 	path, err := exec.LookPath(name)
 	if err != nil && !errors.Is(err, exec.ErrDot) {
-		return stamp{}, toolchainError("%s was not found on PATH.", what)
+		path = ""
+		for _, dir := range extraDirs {
+			if candidate := filepath.Join(dir, name); isExecutable(candidate) {
+				path = candidate
+				break
+			}
+		}
+		if path == "" {
+			return stamp{}, &Error{Kind: ToolchainUnavailable, Message: fmt.Sprintf("No %s: %s", what, install)}
+		}
 	}
 	path, err = filepath.Abs(path)
 	if err != nil {
@@ -92,6 +116,11 @@ func locate(name, what string) (stamp, error) {
 		return stamp{}, toolchainError("%s at %s cannot be read: %v.", what, path, err)
 	}
 	return stamp{path: path, size: info.Size(), modTime: info.ModTime().UnixNano()}, nil
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }
 
 var tinygoVersionLine = regexp.MustCompile(`^tinygo version (\S+) \S+ \(using go version (\S+) and LLVM version \S+\)$`)

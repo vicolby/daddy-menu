@@ -8,10 +8,13 @@ package hostcounters
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"sync/atomic"
+	"syscall"
 )
 
 var (
@@ -56,7 +59,13 @@ func (s Snapshot) Lines() string {
 // Serve answers every connection to the Unix socket at path with the current snapshot and closes it, until ctx ends,
 // which also removes the socket. It returns once the socket is bound, so a caller that announces itself afterward is
 // never ahead of it. Nothing runs while no one is connected, which keeps the core idle.
+//
+// A core that was killed never removed its socket, so a stale socket file at path is replaced. A socket that a live
+// process still serves is not, and Serve fails on it.
 func Serve(ctx context.Context, path string) error {
+	if err := clearStaleSocket(path); err != nil {
+		return err
+	}
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return err
@@ -76,5 +85,32 @@ func Serve(ctx context.Context, path string) error {
 			conn.Close()
 		}
 	}()
+	return nil
+}
+
+// clearStaleSocket removes the socket file at path when no process answers on it. Anything else at path, a regular
+// file or a socket that still accepts connections, is left for the bind to report.
+func clearStaleSocket(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode().Type() != fs.ModeSocket {
+		return nil
+	}
+	conn, err := net.Dial("unix", path)
+	if err == nil {
+		conn.Close()
+		return nil
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	return nil
 }

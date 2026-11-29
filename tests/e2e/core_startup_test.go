@@ -35,6 +35,7 @@ func startStartupCore(t *testing.T, bin, home string, env ...string) (*exec.Cmd,
 	cmd := exec.Command(bin, "--socket", socket)
 	cmd.Env = append(os.Environ(), "HOME="+home)
 	cmd.Env = append(cmd.Env, env...)
+	prepareHome(t, cmd.Env)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		closeWrite()
@@ -84,6 +85,8 @@ func TestCoreStartupKeepsWireAfterLocalFailure(t *testing.T) {
 	for _, blocked := range []string{"state", "workspace"} {
 		t.Run(blocked, func(t *testing.T) {
 			home := shortTemp(t)
+			// The state directory is blocked on purpose, so there is no module cache to seed.
+			coldModuleCache(home)
 			state := filepath.Join(home, ".daddy-menu")
 			path := state
 			if blocked == "workspace" {
@@ -139,7 +142,9 @@ exec "$DM_REAL_TINYGO" "$@"
 					}
 				}
 			})
-			cmd, l, client, socket := startStartupCore(t, bin, shortTemp(t),
+			home := shortTemp(t)
+			coldModuleCache(home)
+			cmd, l, client, socket := startStartupCore(t, bin, home,
 				"PATH="+shim+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"DM_REAL_TINYGO="+tinygo, "DM_BUILD_STARTED="+started)
 			pid := 0

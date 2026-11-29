@@ -13,7 +13,7 @@ import (
 )
 
 // firstTreeSettle and treeSettle are how long a core takes to send the starter widget's first tree, from a cold Wasm
-// cache and a warm one: the core logs nothing when it does, and the live shell has no test driver to ask.
+// compilation cache and a warm one: the core logs nothing when it does, and the live shell has no test driver to ask.
 const (
 	firstTreeSettle = 45 * time.Second
 	treeSettle      = 12 * time.Second

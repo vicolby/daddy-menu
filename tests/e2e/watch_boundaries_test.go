@@ -36,6 +36,7 @@ func TestWatchedRelativeAndVendoredDependenciesThroughShell(t *testing.T) {
 	for _, vendored := range []bool{false, true} {
 		t.Run(fmt.Sprintf("vendor=%t", vendored), func(t *testing.T) {
 			home := shortTemp(t)
+			coldModuleCache(home)
 			source := strings.Replace(probeView(`ctx.Invoke("echo", []byte("shown"))`, `ctx.Invoke("echo", []byte("press"))`, "", ""), `"fmt"`, `"fmt"; "example.com/common"`, 1)
 			source = strings.Replace(source, `"probe clicks=%d msgs=%s"`, `"probe " + common.Value + " clicks=%d msgs=%s"`, 1)
 			server := strings.Replace(serverProbeServer, `"errors"`, `"errors"; "example.com/common"`, 1)
@@ -182,6 +183,7 @@ func TestWatchedFirstServerBuildSharesCompilationAndQuitCancelsIt(t *testing.T) 
 		t.Run(fmt.Sprintf("quit=%t", quit), func(t *testing.T) {
 			wait, release, builds := holdFirstWatchedServerBuild(t)
 			home := shortTemp(t)
+			coldModuleCache(home)
 			source := probeView(`clicks++; if clicks > 2 {ctx.Invoke("echo", []byte("shown"))}`, `ctx.Invoke("echo", []byte("press"))`, "", "")
 			dir := installServerProbe(t, home, "probe", source, serverProbeServer)
 			cmd, l, d := startDriverIn(t, home)
@@ -235,6 +237,7 @@ func TestWatchedObsoleteFirstBuildCannotReplaceOrFailTheNewServer(t *testing.T) 
 		t.Run(fmt.Sprintf("broken=%t", broken), func(t *testing.T) {
 			wait, release, _ := holdFirstWatchedServerBuild(t)
 			home := shortTemp(t)
+			coldModuleCache(home)
 			source := probeView(`clicks++; if clicks > 2 {ctx.Invoke("echo", []byte("shown"))}`, `ctx.Invoke("echo", []byte("press"))`, "", "")
 			server := serverProbeServer
 			if broken {

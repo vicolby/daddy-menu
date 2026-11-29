@@ -18,6 +18,8 @@ func TestInputBeforeTheLaunchRenderIsDoneIsStillDelivered(t *testing.T) {
 	for _, presses := range []int{1, 128} {
 		t.Run(fmt.Sprint(presses), func(t *testing.T) {
 			home := shortTemp(t)
+			// The shim holds the starter's first build, so the starter must not come from the seeded module cache.
+			coldModuleCache(home)
 			installFixture(t, home, "counter")
 			tinygo, err := exec.LookPath("tinygo")
 			if err != nil {

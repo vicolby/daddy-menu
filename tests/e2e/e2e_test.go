@@ -169,6 +169,7 @@ func startCore(t *testing.T) (*exec.Cmd, *logs, string) {
 	path := filepath.Join(shortTemp(t), "s")
 	cmd := exec.Command(filepath.Join(binaries(t), "core"), "--socket", path)
 	cmd.Env = append(os.Environ(), "HOME="+shortTemp(t))
+	prepareHome(t, cmd.Env)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -186,7 +187,7 @@ func startShell(t *testing.T, dir string, env ...string) (*exec.Cmd, *logs) {
 	// The shell creates its own private socket directory. Another nested temp directory can exceed Unix socket limits.
 	cmd.Env = append(os.Environ(), "TMPDIR="+os.TempDir(), "HOME="+shortTemp(t))
 	cmd.Env = append(cmd.Env, env...)
-	shareCompilerCache(t, cmd.Env)
+	prepareHome(t, cmd.Env)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -517,6 +518,7 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 
 func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
 	home := shortTemp(t)
+	coldModuleCache(home)
 	ws := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
 	set, err := seed.Defaults()
 	if err != nil {
@@ -564,6 +566,8 @@ func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
 	for _, blocked := range []string{"state", "workspace"} {
 		t.Run(blocked, func(t *testing.T) {
 			home := shortTemp(t)
+			// The state directory is blocked on purpose, so there is no module cache to seed.
+			coldModuleCache(home)
 			state := filepath.Join(home, ".daddy-menu")
 			path := state
 			if blocked == "workspace" {
@@ -623,7 +627,7 @@ func startDriverIn(t *testing.T, home string, env ...string) (*exec.Cmd, *logs, 
 	cmd := exec.Command(filepath.Join(binaries(t), "shell"), "--test-driver")
 	cmd.Env = append(os.Environ(), "TMPDIR="+os.TempDir(), "HOME="+home)
 	cmd.Env = append(cmd.Env, env...)
-	shareCompilerCache(t, cmd.Env)
+	prepareHome(t, cmd.Env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -647,12 +651,7 @@ func startDriverIn(t *testing.T, home string, env ...string) (*exec.Cmd, *logs, 
 // lives in each HOME's private .daddy-menu. The cache is disposable and removed with the run's dev bundle.
 func shareCompilerCache(t *testing.T, env []string) {
 	t.Helper()
-	home := ""
-	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, "HOME="); ok {
-			home = value
-		}
-	}
+	home := homeOf(env)
 	cache := filepath.Join(buildDir, "compiler-cache")
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		t.Fatal(err)

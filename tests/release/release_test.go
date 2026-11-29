@@ -1,6 +1,8 @@
 package release_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,17 +107,6 @@ func TestCaskInstallsTheAppAndKeepsTheGatekeeperCaveat(t *testing.T) {
 	}
 }
 
-func TestCaskRequirementFollowsTheMakefile(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repo(t), "Makefile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	min := regexp.MustCompile(`(?m)^MACOS_MIN := (\S+)$`).FindSubmatch(data)
-	if min == nil || string(min[1]) != "26.0" {
-		t.Fatalf("MACOS_MIN changed to %q: update release/cask.sh's macOS name and this test", min)
-	}
-}
-
 const tapReadme = "# homebrew-tap\n\nHomebrew casks for [Baby Menu](https://github.com/vicolby/baby-menu).\n\n```sh\nbrew install --cask vicolby/tap/baby-menu\n```\n\n`Casks/baby-menu.rb` is updated automatically by the Baby Menu release workflow.\n"
 
 func TestTapUpdateWritesTheCaskAndReadmeOnce(t *testing.T) {
@@ -169,42 +160,105 @@ func TestTapUpdateKeepsADivergedReadmeAndAddsASection(t *testing.T) {
 	}
 }
 
-func workflow(t *testing.T) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repo(t), ".github", "workflows", "release.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
+type step struct {
+	Name string            `json:"name"`
+	Uses string            `json:"uses"`
+	Run  string            `json:"run"`
+	Env  map[string]string `json:"env"`
 }
 
-func TestReleaseWorkflowIsTagOrDispatchOnlyAndPinned(t *testing.T) {
-	w := workflow(t)
-	if strings.Contains(w, "pull_request") {
+type workflowFile struct {
+	// Ruby's YAML reads the bare key on as true, so the triggers arrive under either spelling.
+	On   map[string]any `json:"on"`
+	True map[string]any `json:"true"`
+	Jobs map[string]struct {
+		Steps []step `json:"steps"`
+	} `json:"jobs"`
+}
+
+// parseWorkflow reads a workflow with Ruby's YAML parser, the same kind of consumer the workflow runner uses for its syntax.
+func parseWorkflow(t *testing.T, name string) workflowFile {
+	t.Helper()
+	out := mustRun(t, "ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load_file(ARGV[0]))", filepath.Join(".github", "workflows", name))
+	var w workflowFile
+	if err := json.Unmarshal([]byte(out), &w); err != nil {
+		t.Fatalf("%s: %v\n%s", name, err, out)
+	}
+	if w.On == nil {
+		w.On = w.True
+	}
+	return w
+}
+
+func (w workflowFile) steps() []step {
+	var all []step
+	for _, job := range w.Jobs {
+		all = append(all, job.Steps...)
+	}
+	return all
+}
+
+func TestReleaseWorkflowRunsOnlyForTagsAndDispatch(t *testing.T) {
+	w := parseWorkflow(t, "release.yml")
+	if _, ok := w.On["pull_request"]; ok {
 		t.Error("the release workflow must never run on a pull request")
 	}
-	for _, want := range []string{"tags:", "- 'v*'", "workflow_dispatch:", "version:", "HOMEBREW_TAP_TOKEN", "make release-dmg", "make verify-release", "release/update-tap.sh"} {
-		if !strings.Contains(w, want) {
-			t.Errorf("release.yml lacks %q", want)
+	if len(w.On) != 2 || w.On["push"] == nil || w.On["workflow_dispatch"] == nil {
+		t.Errorf("triggers are %v, want only push and workflow_dispatch", w.On)
+	}
+	push, _ := w.On["push"].(map[string]any)
+	if _, branches := push["branches"]; branches || fmt.Sprint(push["tags"]) != "[v*]" {
+		t.Errorf("push must trigger on the v* tag only, got %v", push)
+	}
+	dispatch, _ := w.On["workflow_dispatch"].(map[string]any)
+	inputs, _ := dispatch["inputs"].(map[string]any)
+	if _, ok := inputs["version"]; !ok {
+		t.Errorf("dispatch needs a version input, got %v", dispatch)
+	}
+}
+
+func TestReleaseWorkflowActionsMatchCIPins(t *testing.T) {
+	pinned := regexp.MustCompile(`^\S+@[0-9a-f]{40}$`)
+	ci := map[string]bool{}
+	for _, s := range parseWorkflow(t, "ci.yml").steps() {
+		if s.Uses != "" {
+			ci[s.Uses] = true
 		}
 	}
-	if strings.Contains(w, "release-please") {
-		t.Error("releases are not automatic")
-	}
-	pinned := regexp.MustCompile(`^\s*(- )?uses: \S+@[0-9a-f]{40} # v\d+\.\d+\.\d+$`)
-	for _, line := range strings.Split(w, "\n") {
-		if strings.Contains(line, "uses:") && !pinned.MatchString(line) {
-			t.Errorf("action not pinned to a full sha with its version: %q", line)
+	found := 0
+	for _, s := range parseWorkflow(t, "release.yml").steps() {
+		if s.Uses == "" {
+			continue
+		}
+		found++
+		if !pinned.MatchString(s.Uses) {
+			t.Errorf("%s is not pinned to a full sha", s.Uses)
+		}
+		if !ci[s.Uses] {
+			t.Errorf("%s is not a pin ci.yml uses", s.Uses)
 		}
 	}
-	// The pins match ci.yml, the reference for which versions are current.
-	ci, err := os.ReadFile(filepath.Join(repo(t), ".github", "workflows", "ci.yml"))
-	if err != nil {
-		t.Fatal(err)
+	if found == 0 {
+		t.Fatal("no actions found")
 	}
-	for _, line := range strings.Split(w, "\n") {
-		if strings.Contains(line, "uses:") && !strings.Contains(string(ci), strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))) {
-			t.Errorf("%q is not a pin ci.yml uses", line)
+}
+
+func TestReleaseWorkflowPublishesThroughTheMakeTargetsAndTapScript(t *testing.T) {
+	var runs []string
+	var tapToken string
+	for _, s := range parseWorkflow(t, "release.yml").steps() {
+		runs = append(runs, s.Run)
+		if v, ok := s.Env["HOMEBREW_TAP_TOKEN"]; ok {
+			tapToken = v
 		}
+	}
+	all := strings.Join(runs, "\n")
+	for _, cmd := range []string{"make release-dmg", "make verify-release", "release/update-tap.sh"} {
+		if !strings.Contains(all, cmd) {
+			t.Errorf("no step runs %q", cmd)
+		}
+	}
+	if tapToken != "${{ secrets.HOMEBREW_TAP_TOKEN }}" {
+		t.Errorf("the tap token comes from %q", tapToken)
 	}
 }

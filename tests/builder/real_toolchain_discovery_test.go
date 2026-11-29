@@ -3,9 +3,11 @@ package builder_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tetratelabs/wazero"
@@ -13,24 +15,28 @@ import (
 	"github.com/vicolby/daddy-menu/core/builder"
 )
 
-// bundleOfRealTools lays out the pinned tools as the release bundle's Contents/Resources/toolchain does: go/, tinygo/, binaryen/,
-// each the root directory of its tool. The roots are symlinks to the real installs, so the test needs no copy.
 func bundleOfRealTools(t *testing.T) string {
 	t.Helper()
 	bundle := t.TempDir()
-	for _, tool := range []struct{ command, dir string }{{"go", "go"}, {"tinygo", "tinygo"}, {"wasm-opt", "binaryen"}} {
-		path, err := exec.LookPath(tool.command)
+	for _, tool := range []struct{ command, root string }{{"go", "GOROOT"}, {"tinygo", "TINYGOROOT"}} {
+		out, err := exec.Command(tool.command, "env", tool.root).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
+		if err := os.Symlink(strings.TrimSpace(string(out)), filepath.Join(bundle, tool.command)); err != nil {
 			t.Fatal(err)
 		}
-		// The executable is <root>/bin/<command>.
-		if err := os.Symlink(filepath.Dir(filepath.Dir(resolved)), filepath.Join(bundle, tool.dir)); err != nil {
-			t.Fatal(err)
-		}
+	}
+	path, err := exec.LookPath("wasm-opt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(bundle, "binaryen", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, filepath.Join(bin, "wasm-opt")); err != nil {
+		t.Fatal(err)
 	}
 	return bundle
 }
@@ -38,6 +44,28 @@ func bundleOfRealTools(t *testing.T) string {
 // A packaged app is launched with a minimal PATH and has no Homebrew directories to search: it must build the starter-style
 // module with only the tools in its bundle, and must not write into the bundle.
 func TestRealBundledToolchainBuildsWithMinimalPathAndNoOtherTools(t *testing.T) {
+	for _, wrapped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("wrapped=%t", wrapped), func(t *testing.T) {
+			if wrapped {
+				bin := t.TempDir()
+				for i, name := range []string{"go", "tinygo", "wasm-opt"} {
+					path, err := exec.LookPath(name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					key := fmt.Sprintf("REAL_TOOL_%d", i)
+					t.Setenv(key, path)
+					writeFile(t, filepath.Join(bin, name), "#!/bin/sh\nexec \"$"+key+"\" \"$@\"\n", 0o755)
+				}
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+			testRealBundledToolchainBuild(t)
+		})
+	}
+}
+
+func testRealBundledToolchainBuild(t *testing.T) {
+	t.Helper()
 	bundle := bundleOfRealTools(t)
 	t.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
 	t.Setenv("HOME", t.TempDir())

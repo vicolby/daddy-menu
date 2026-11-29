@@ -77,8 +77,8 @@ pinned() { awk -v n="$1" '$1 == n {print $3}' "$ROOT/toolchain/pins.txt"; }
 while IFS= read -r exe; do
   test "$(lipo -archs "$exe")" = "arm64" || fail "$exe is $(lipo -archs "$exe"), want arm64"
   codesign --verify --strict "$exe" 2>/dev/null || fail "$exe is not validly signed"
-done < <(find "$TOOLS" -type f -exec file {} + | sed -n 's/^\(.*\): Mach-O .*\(executable\|dynamically linked shared library\).*/\1/p')
-if find "$TOOLS" -type f -exec file {} + | grep -q "Mach-O.*x86_64"; then fail "the bundled toolchain holds an x86_64 binary"; fi
+done < <(find "$TOOLS" -type f -exec file -N {} + | sed -En 's/^(.*): Mach-O .*(executable|dynamically linked shared library).*/\1/p')
+if find "$TOOLS" -type f -exec file -N {} + | grep -q "Mach-O.*x86_64"; then fail "the bundled toolchain holds an x86_64 binary"; fi
 TOOL_PATH="$TOOLS/tinygo/bin:$TOOLS/go/bin:$TOOLS/binaryen/bin:/usr/bin:/bin"
 TOOL_HOME="$WORK/toolhome"
 mkdir -p "$TOOL_HOME"

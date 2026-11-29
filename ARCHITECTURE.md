@@ -122,7 +122,7 @@ The layout kind remains planned. Startup integration is described under [Launch]
 These steps are the build-swap flow.
 
 1. The core watches the workspace with FSEvents, through the [watcher](core/watcher/watcher.go), which debounces and maps changed files to the affected modules: `view/` is the view module, `server/` the server module, and any other path inside an extension, such as its `go.mod` or a shared package, feeds both. Relative local replacements that participate in the build inputs described below also map edits inside the watched workspace to their consuming view and server modules. The SDK, files directly in the workspace such as the agent instructions, and anything under a dot-named entry are ignored. A burst of writes is one batch of modules, so it is one build per module. A new extension with a `view/` directory becomes a widget and builds both present modules before receiving `shown`; deleting an extension removes its widget. FSEvents and the kernel accounting behind the [host counters](core/hostcounters/hostcounters.go) are the core's only cgo, on macOS only.
-2. The builder compiles the changed module with `-target=wasip1 -buildmode=c-shared -no-debug`, using the [v1 toolchain policy](docs/adr/0002-extensions-are-tinygo-wasm-modules.md). Output is content-addressed by a hash of the captured input paths, file contents and directory entries, the target package path, the SDK ABI version, the toolchain identity, and the build flags under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); a cache hit skips compilation.
+2. The builder compiles the changed module with `-target=wasip1 -buildmode=c-shared -no-debug`, using the [toolchain policy](docs/adr/0002-extensions-are-tinygo-wasm-modules.md). Output is content-addressed by a hash of the captured input paths, file contents and directory entries, the target package path, the SDK ABI version, the toolchain identity, and the build flags under `~/.daddy-menu/cache/modules/` (a dev-local state directory in source mode); a cache hit skips compilation.
 3. wazero compiles the Wasm to native code ahead of instantiation, with a compilation cache on disk under `~/.daddy-menu/cache/wasm/`, so a restart does not recompile unchanged modules.
 4. The core instantiates the new module beside the old one, then swaps atomically. Every new instance starts with fresh state; `snapshot` and `restore` remain deferred. The replaced instance closes immediately unless a server action is using it, in which case it closes when that action returns. A changed server is built even if it has never been invoked. The widget follows the `shown` lifecycle described under [Extensions](#extensions), so it fetches its data through the new code.
 5. A build or instantiate failure leaves the old instance serving and attaches the sanitized error to that widget's card as a status node. The notice appears beneath the old content, wrapping a leaf or row root in a column to keep both visible. A view notice stays while that view keeps serving; server notices survive view failures and recovery until a successful server swap clears them. When there is no view instance to keep serving, as at launch or for a newly added widget, the core sends an error card, its own widget tree, carrying that error as the widget's tree; a server failure is attached to the view's tree or error card. A replacement view's first render must also succeed before it replaces a serving view. Other render or event handler failures without a cut-off produce the error card. A cut-off sends `widget_stopped` instead: the shell shows the stopped-responding host state, and the sanitized reason is logged rather than placed on the card. A pending `invoke` whose server module fails to build or instantiate is answered through `on_message` with that error; a root layout that fails to build, instantiate, or stay within its deadline falls back to the built-in column, and the reason is visible, not just logged.
@@ -272,7 +272,7 @@ The process and filesystem host functions' calling rules, cancellation behavior,
 - View modules have no privileged imports; their only route outward is `invoke`, answered with server-action results.
 - Server modules hold secrets in their own linear memory and the core; failure text crossing to the shell is sanitized by the core first.
 - Packaged runtime state lives under `~/.daddy-menu`: extensions, the SQLite store, module and compilation caches, preferences, logs, snapshots, and agent sessions.
-  None of it is written into the app bundle, which holds only the shell and the core; build toolchain provisioning follows [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
+  None of it is written into the app bundle, which holds the shell, the core, and the read-only build toolchain in `Contents/Resources/toolchain`; toolchain provisioning follows [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
 
 ## Repository layout
 
@@ -296,7 +296,7 @@ The process and filesystem host functions' calling rules, cancellation behavior,
 - **TinyGo is a subset of Go.**
   Some reflection-heavy and OS-dependent standard library packages do not work.
   TinyGo is not self-contained: it ships its own LLVM-based compiler and wasi-libc, and it also needs a full Go toolchain, because it loads packages through `go list` and compiles against GOROOT's standard library sources.
-  TinyGo with its LLVM and wasi-libc is on the order of a hundred megabytes on disk, and a bundled Go toolchain adds roughly as much again; it costs disk, not memory, because it runs only during a build.
+  The release bundle carries TinyGo (trimmed to its wasip1 needs, about 190 MB), Go (about 210 MB), and wasm-opt (about 16 MB), roughly 420 MB uncompressed; it costs disk and download size, not memory, because it runs only during a build.
   It is chosen over standard Go's `wasip1` output because standard Go modules are megabytes each with a much larger minimum heap, which breaks the memory budget at ten widgets.
 - **Starting the agent per turn costs latency.**
   A cold agent CLI adds startup time to every turn in exchange for zero idle cost between turns.
@@ -305,10 +305,6 @@ The process and filesystem host functions' calling rules, cancellation behavior,
 
 ## Open questions
 
-- **Bundling build toolchains after v1.**
-  The current provisioning policy is in [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
-  Bundling a pinned Go makes the app self-contained and builds reproducible, at the cost of roughly doubling the toolchain's share of the bundle size.
-  Requiring the user's Go keeps the bundle smaller, at the cost of an install requirement and of builds that depend on whichever Go version the user has installed.
 - **TinyGo coverage for real recipes.**
   The bundled quota recipes need JSON, HTTP through `dm_server`, and token handling; a spike porting them decides whether any gap needs an SDK helper.
 - **Odin as a second extension language.**

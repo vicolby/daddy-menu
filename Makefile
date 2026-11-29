@@ -88,7 +88,8 @@ bundle: check-toolchain
 	@odin build shell $(ODIN_VET) -define:DM_TEST_DRIVER=true -out:"$(BUNDLE)/Contents/MacOS/shell"
 
 # release-bundle builds the release app bundle and ad-hoc signs it. The shell is built without DM_TEST_DRIVER and the core without DEV_TAGS.
-# The bundle is signed inside out: the core first, then the bundle, which seals the core's signature and Info.plist.
+# Contents/Resources/toolchain carries the pinned Go, TinyGo, and wasm-opt (toolchain/pins.txt, checksum-verified by toolchain.sh), arm64 only.
+# The bundle is signed inside out: every bundled Mach-O file first, then the core, then the bundle, which seals them and Info.plist.
 release-bundle: check-toolchain
 	@printf '%s' "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "VERSION must be x.y.z, got '$(VERSION)'" >&2; exit 1; }
 	@case "$(RELEASE_BUNDLE)" in *.app) ;; *) echo "RELEASE_BUNDLE must name a .app directory" >&2; exit 1;; esac
@@ -99,6 +100,8 @@ release-bundle: check-toolchain
 	@plutil -replace LSMinimumSystemVersion -string "$(MACOS_MIN)" "$(RELEASE_BUNDLE)/Contents/Info.plist"
 	@bundle=$$(cd "$(RELEASE_BUNDLE)" && pwd) && cd core && MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) go build -trimpath -o "$$bundle/Contents/MacOS/core" ./cmd/core
 	@odin build shell $(ODIN_VET) -minimum-os-version:$(MACOS_MIN) -out:"$(RELEASE_BUNDLE)/Contents/MacOS/shell"
+	@$(TOOLCHAIN) bundle "$(RELEASE_BUNDLE)/Contents/Resources/toolchain"
+	@find "$(RELEASE_BUNDLE)/Contents/Resources/toolchain" -type f -exec file -N {} + | sed -En 's/^(.*): Mach-O .*(executable|dynamically linked shared library).*/\1/p' | while IFS= read -r f; do codesign --force --sign - "$$f" || exit 1; done
 	@codesign --force --sign - --identifier $(RELEASE_ID).core "$(RELEASE_BUNDLE)/Contents/MacOS/core"
 	@codesign --force --sign - --identifier $(RELEASE_ID) "$(RELEASE_BUNDLE)"
 

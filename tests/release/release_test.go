@@ -5,9 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/vicolby/daddy-menu/core/runtimedeps"
 )
 
 const (
@@ -49,6 +53,16 @@ func TestReleaseDMGBuildsSignsAndVerifies(t *testing.T) {
 	if !strings.Contains(out, "launched and connected to its core") {
 		t.Fatalf("verification did not launch the packaged app:\n%s", out)
 	}
+	if !strings.Contains(out, "the bundled toolchain runs from the DMG and builds a module") {
+		t.Fatalf("verification did not run the bundled toolchain:\n%s", out)
+	}
+	// Every tool the app declares as bundled is in the bundle, as the executable the builder looks for.
+	for _, tool := range runtimedeps.BundledTools() {
+		path := filepath.Join(dir, "Daddy Menu.app", "Contents", "Resources", "toolchain", filepath.FromSlash(tool.Bundle))
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("bundled %s is not an executable at %s: %v", tool.Name, path, err)
+		}
+	}
 	// The same DMG is not the release of another version.
 	if out, err := run(t, "make", "verify-release", "VERSION=0.0.2", "RELEASE_DMG="+dmg); err == nil {
 		t.Fatalf("a 0.0.1 DMG verified as 0.0.2:\n%s", out)
@@ -79,29 +93,103 @@ func TestReleaseBundleNeedsAVersion(t *testing.T) {
 	}
 }
 
-func TestCaskInstallsTheAppAndKeepsTheGatekeeperCaveat(t *testing.T) {
-	sha := strings.Repeat("ab", 32)
-	cask := mustRun(t, "release/cask.sh", version, sha)
-	for _, want := range []string{
-		`cask "daddy-menu" do`,
-		`version "` + version + `"`,
-		`sha256 "` + sha + `"`,
-		`releases/download/v#{version}/Daddy-Menu-#{version}-arm64.dmg`,
-		`depends_on arch: :arm64`,
-		`depends_on macos: ">= :tahoe"`,
-		`app "Daddy Menu.app"`,
-		`uninstall quit: "` + bundleID + `"`,
-		`"/usr/bin/xattr"`,
-	} {
-		if !strings.Contains(cask, want) {
-			t.Errorf("cask lacks %q:\n%s", want, cask)
+type rubySymbol struct {
+	Symbol string
+}
+
+type caskDependency struct {
+	Arch    *rubySymbol
+	MacOS   *rubySymbol
+	Formula string
+	Cask    string
+}
+
+type caskCommand struct {
+	Command     string
+	Args        []string
+	MustSucceed *bool `json:"must_succeed"`
+}
+
+type caskModel struct {
+	Token, Version, SHA256, URL, Name, Desc, Homepage string
+	Dependencies                                      []caskDependency
+	Apps                                              []string
+	Uninstall                                         []struct{ Quit string }
+	Postflight                                        []caskCommand
+	Caveats                                           string
+}
+
+func assertCask(t *testing.T, cask, releaseVersion, sha string) {
+	t.Helper()
+	if !strings.Contains(cask, `depends_on macos: :tahoe`) {
+		t.Error("cask must emit exactly depends_on macos: :tahoe")
+	}
+	cmd := exec.Command("ruby", "tests/release/cask_model.rb")
+	cmd.Dir = repo(t)
+	cmd.Stdin = strings.NewReader(cask)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("evaluate generated cask: %v\n%s", err, out)
+	}
+	var got caskModel
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decode cask semantics: %v\n%s", err, out)
+	}
+	mustSucceed := false
+	want := caskModel{
+		Token: "daddy-menu", Version: releaseVersion, SHA256: sha,
+		URL:      "https://github.com/vicolby/daddy-menu/releases/download/v" + releaseVersion + "/Daddy-Menu-" + releaseVersion + "-arm64.dmg",
+		Name:     "Daddy Menu",
+		Desc:     "Menu-bar app that builds its own widgets",
+		Homepage: "https://github.com/vicolby/daddy-menu",
+		Dependencies: []caskDependency{
+			{Arch: &rubySymbol{Symbol: "arm64"}},
+			{MacOS: &rubySymbol{Symbol: "tahoe"}},
+		},
+		Apps:      []string{"Daddy Menu.app"},
+		Uninstall: []struct{ Quit string }{{Quit: bundleID}},
+		Postflight: []caskCommand{{
+			Command: "/usr/bin/xattr", Args: []string{"-cr", "/Applications/Daddy Menu.app"}, MustSucceed: &mustSucceed,
+		}},
+	}
+	// The app's required programs come from the code that runs them, so a new one cannot ship without a cask dependency
+	// unless the bundle carries it (TinyGo, Go, and wasm-opt, which TestReleaseDMGBuildsSignsAndVerifies finds in the bundle).
+	for _, tool := range runtimedeps.CaskDependencies() {
+		dep := caskDependency{Formula: tool.Package}
+		if tool.Kind == runtimedeps.Cask {
+			dep = caskDependency{Cask: tool.Package}
+		}
+		want.Dependencies = append(want.Dependencies, dep)
+	}
+	slices.SortFunc(want.Dependencies[2:], compareDependencies)
+	if len(got.Dependencies) > 2 {
+		slices.SortFunc(got.Dependencies[2:], compareDependencies)
+	}
+	if !strings.Contains(got.Caveats, "claude") || !strings.Contains(got.Caveats, "sign in") {
+		t.Errorf("caveats = %q, want the Claude Code sign-in note", got.Caveats)
+	}
+	// Independent of the list above: the Claude Code CLI is the one Homebrew dependency, and the bundled toolchain is not one.
+	if !slices.Contains(got.Dependencies, caskDependency{Cask: "claude-code"}) {
+		t.Errorf("cask dependencies %+v lack the claude-code cask", got.Dependencies)
+	}
+	for _, dep := range got.Dependencies {
+		if slices.Contains([]string{"tinygo", "tinygo-org/tools/tinygo", "go", "binaryen"}, dep.Formula) {
+			t.Errorf("cask depends on %q, which ships inside the app", dep.Formula)
 		}
 	}
-	file := filepath.Join(t.TempDir(), "daddy-menu.rb")
-	if err := os.WriteFile(file, []byte(cask), 0o644); err != nil {
-		t.Fatal(err)
+	want.Caveats = got.Caveats
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("cask semantics = %+v, want %+v", got, want)
 	}
-	mustRun(t, "ruby", "-c", file)
+}
+
+func compareDependencies(a, b caskDependency) int {
+	return strings.Compare(a.Cask+"/"+a.Formula, b.Cask+"/"+b.Formula)
+}
+
+func TestCaskInstallsTheAppAndKeepsTheGatekeeperCaveat(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	assertCask(t, mustRun(t, "release/cask.sh", version, sha), version, sha)
 	if out, err := run(t, "release/cask.sh", version, "nothex"); err == nil {
 		t.Fatalf("cask.sh accepted a bad sha256:\n%s", out)
 	}
@@ -114,20 +202,22 @@ func TestTapUpdateWritesTheCask(t *testing.T) {
 	tap := t.TempDir()
 	sha := strings.Repeat("cd", 32)
 	mustRun(t, "release/update-tap.sh", tap, version, sha)
-	if _, err := os.Stat(filepath.Join(tap, "Casks", "daddy-menu.rb")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(tap, "Casks", "baby-menu.rb")); err == nil {
-		t.Fatal("the update touched another cask")
-	}
-	mustRun(t, "release/update-tap.sh", tap, "0.0.2", sha)
-	cask, err := os.ReadFile(filepath.Join(tap, "Casks", "daddy-menu.rb"))
+	caskPath := filepath.Join(tap, "Casks", "daddy-menu.rb")
+	cask, err := os.ReadFile(caskPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(cask), `version "0.0.2"`) {
-		t.Fatalf("the second update did not write the new version:\n%s", cask)
+	assertCask(t, string(cask), version, sha)
+	if _, err := os.Stat(filepath.Join(tap, "Casks", "baby-menu.rb")); err == nil {
+		t.Fatal("the update touched another cask")
 	}
+	sha = strings.Repeat("ef", 32)
+	mustRun(t, "release/update-tap.sh", tap, "0.0.2", sha)
+	cask, err = os.ReadFile(caskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCask(t, string(cask), "0.0.2", sha)
 }
 
 type step struct {

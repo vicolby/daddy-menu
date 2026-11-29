@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/vicolby/daddy-menu/core/runtimedeps"
 )
 
 // The pinned toolchain. TinyGo 0.44.0 accepts Go 1.25 through 1.27
@@ -20,8 +22,34 @@ const (
 	tinygoVersion  = "0.44.0"
 	goMinorMin     = 25
 	goMinorMax     = 27
-	requiredSuffix = "Module builds need TinyGo " + tinygoVersion + ", Go 1.25 through 1.27, and wasm-opt from Binaryen, all on PATH."
+	requiredSuffix = "Module builds need TinyGo " + tinygoVersion + ", Go 1.25 through 1.27, and wasm-opt from Binaryen, all on PATH or in a standard Homebrew or Go install location."
 )
+
+// bundledToolchainDir is the toolchain directory of the packaged app that is running, or "" outside one.
+// The core is Contents/MacOS/core and the release bundle carries the tools in Contents/Resources/toolchain.
+func bundledToolchainDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	dir := filepath.Join(filepath.Dir(exe), "..", "Resources", "toolchain")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return filepath.Clean(dir)
+}
+
+// defaultToolDirs are searched after PATH, so an app opened from Finder or the Dock, which gets a minimal PATH
+// rather than the shell's, still finds a Homebrew or standard Go install.
+var defaultToolDirs = []string{
+	"/opt/homebrew/bin",
+	"/usr/local/bin",
+	"/opt/homebrew/opt/go/libexec/bin",
+	"/usr/local/go/bin",
+}
 
 // buildArgs are the TinyGo flags every module is built with; they are part of the input hash.
 // c-shared makes a reactor, whose exports the host can call after `_initialize`; a command module closes when `_start` returns.
@@ -36,6 +64,8 @@ const (
 type toolchainPaths struct {
 	tinygo, goCmd, wasmOpt stamp
 	pathEnv                string
+	// goRoot and tinygoRoot are set when the bundled Go or TinyGo is used, so the toolchain does not search for its own root.
+	goRoot, tinygoRoot string
 }
 
 type stamp struct {
@@ -50,7 +80,11 @@ type toolchain struct {
 	identity string
 }
 
-func locateToolchain() (toolchainPaths, error) {
+// locateToolchain finds each tool in the app bundle's toolchain directory (bundleDir, empty outside a packaged app),
+// then on PATH, then in extraDirs, so a tool the app ships wins and a source checkout still builds with the developer's.
+// The PATH the toolchain runs with is the bundled tools' directories, the caller's PATH, and extraDirs, so TinyGo finds go
+// and wasm-opt wherever the lookup found them. A bundled TinyGo and Go also get their root directories.
+func locateToolchain(bundleDir string, extraDirs []string) (toolchainPaths, error) {
 	entries := filepath.SplitList(os.Getenv("PATH"))
 	for i, entry := range entries {
 		absolute, err := filepath.Abs(entry)
@@ -59,39 +93,87 @@ func locateToolchain() (toolchainPaths, error) {
 		}
 		entries[i] = absolute
 	}
-	tinygo, err := locate("tinygo", "TinyGo")
-	if err != nil {
+	var paths toolchainPaths
+	var bundledDirs []string
+	find := func(tool runtimedeps.Tool, into *stamp, root *string) error {
+		st, bundled, err := locate(tool, bundleDir, extraDirs)
+		if err != nil {
+			return err
+		}
+		*into = st
+		if bundled {
+			bundledDirs = append(bundledDirs, filepath.Dir(st.path))
+			if root != nil {
+				// The executable is <root>/bin/<command>.
+				*root = filepath.Dir(filepath.Dir(st.path))
+			}
+		}
+		return nil
+	}
+	if err := find(runtimedeps.TinyGo, &paths.tinygo, &paths.tinygoRoot); err != nil {
 		return toolchainPaths{}, err
 	}
-	goCmd, err := locate("go", "Go (TinyGo needs a Go toolchain)")
-	if err != nil {
+	if err := find(runtimedeps.Go, &paths.goCmd, &paths.goRoot); err != nil {
 		return toolchainPaths{}, err
 	}
-	wasmOpt, err := locate("wasm-opt", "wasm-opt (TinyGo runs it on every Wasm build)")
-	if err != nil {
+	if err := find(runtimedeps.WasmOpt, &paths.wasmOpt, nil); err != nil {
 		return toolchainPaths{}, err
 	}
-	return toolchainPaths{tinygo: tinygo, goCmd: goCmd, wasmOpt: wasmOpt, pathEnv: strings.Join(entries, string(os.PathListSeparator))}, nil
+	all := append(append(bundledDirs, entries...), extraDirs...)
+	paths.pathEnv = strings.Join(all, string(os.PathListSeparator))
+	return paths, nil
 }
 
-func locate(name, what string) (stamp, error) {
-	path, err := exec.LookPath(name)
-	if err != nil && !errors.Is(err, exec.ErrDot) {
-		return stamp{}, toolchainError("%s was not found on PATH.", what)
+// locate finds tool in bundleDir, then on PATH, then in extraDirs, and reports whether the bundle supplied it.
+// A missing tool reports one line short enough for a widget card: the tool and what to do about it. A packaged app has
+// the tool in its bundle, so a missing one means a damaged install; a source checkout installs it with Homebrew.
+func locate(tool runtimedeps.Tool, bundleDir string, extraDirs []string) (stamp, bool, error) {
+	name, what := tool.Command, tool.Name
+	path, bundled := "", false
+	if bundleDir != "" {
+		if candidate := filepath.Join(bundleDir, tool.Bundle); isExecutable(candidate) {
+			path, bundled = candidate, true
+		}
 	}
-	path, err = filepath.Abs(path)
+	if path == "" {
+		found, err := exec.LookPath(name)
+		switch {
+		case err == nil || errors.Is(err, exec.ErrDot):
+			path = found
+		default:
+			for _, dir := range extraDirs {
+				if candidate := filepath.Join(dir, name); isExecutable(candidate) {
+					path = candidate
+					break
+				}
+			}
+		}
+	}
+	if path == "" {
+		fix := tool.InstallHint()
+		if bundleDir != "" {
+			fix = "reinstall Daddy Menu"
+		}
+		return stamp{}, false, &Error{Kind: ToolchainUnavailable, Message: fmt.Sprintf("No %s: %s", what, fix)}
+	}
+	path, err := filepath.Abs(path)
 	if err != nil {
-		return stamp{}, toolchainError("%s at %s cannot be resolved: %v.", what, path, err)
+		return stamp{}, false, toolchainError("%s at %s cannot be resolved: %v.", what, path, err)
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return stamp{}, toolchainError("%s at %s cannot be read: %v.", what, path, err)
+		return stamp{}, false, toolchainError("%s at %s cannot be read: %v.", what, path, err)
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return stamp{}, toolchainError("%s at %s cannot be read: %v.", what, path, err)
+		return stamp{}, false, toolchainError("%s at %s cannot be read: %v.", what, path, err)
 	}
-	return stamp{path: path, size: info.Size(), modTime: info.ModTime().UnixNano()}, nil
+	return stamp{path: path, size: info.Size(), modTime: info.ModTime().UnixNano()}, bundled, nil
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }
 
 var tinygoVersionLine = regexp.MustCompile(`^tinygo version (\S+) \S+ \(using go version (\S+) and LLVM version \S+\)$`)
@@ -177,7 +259,14 @@ func buildEnv(paths toolchainPaths) []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "GO111MODULE=on", "WASMOPT="+paths.wasmOpt.path, "PATH="+paths.pathEnv)
+	env = append(env, "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "GO111MODULE=on", "WASMOPT="+paths.wasmOpt.path, "PATH="+paths.pathEnv)
+	if paths.goRoot != "" {
+		env = append(env, "GOROOT="+paths.goRoot)
+	}
+	if paths.tinygoRoot != "" {
+		env = append(env, "TINYGOROOT="+paths.tinygoRoot)
+	}
+	return env
 }
 
 // limitedBuffer keeps the first max bytes written and discards the rest.

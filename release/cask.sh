@@ -1,6 +1,6 @@
 #!/bin/bash
 # Prints the Homebrew cask for a release. Usage: release/cask.sh <version> <sha256>
-# The cask follows baby-menu's: it installs the app, quits it on uninstall,
+# The cask follows baby-menu's: it installs the app and the Homebrew dependencies it declares (see core/runtimedeps; the build toolchain ships inside the app), quits it on uninstall,
 # and strips the quarantine attribute because the app is ad-hoc signed, not notarized, so Gatekeeper would refuse it.
 set -euo pipefail
 
@@ -31,10 +31,15 @@ cask "daddy-menu" do
   homepage "https://github.com/vicolby/daddy-menu"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :@MACOS_NAME@"
+  depends_on macos: :@MACOS_NAME@
+  depends_on cask: "claude-code"
 
   app "Daddy Menu.app"
   uninstall quit: "com.github.vicolby.daddy-menu"
+
+  caveats <<~EOS
+    Daddy Menu asks the Claude Code CLI for widgets. Run `claude` once in a terminal and sign in before you ask for one.
+  EOS
 
   postflight do
     system_command "/usr/bin/xattr",

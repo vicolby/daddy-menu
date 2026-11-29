@@ -310,27 +310,32 @@ func TestBuildFailureWithoutDiagnosticsKeepsTheOutput(t *testing.T) {
 }
 
 func TestMissingOrUnsupportedToolchainIsActionable(t *testing.T) {
-	const required = "Module builds need TinyGo 0.44.0, Go 1.25 through 1.27, and wasm-opt from Binaryen, all on PATH."
+	const required = "Module builds need TinyGo 0.44.0, Go 1.25 through 1.27, and wasm-opt from Binaryen, all on PATH or in a standard Homebrew or Go install location."
 	cases := []struct {
 		name string
 		fake fake
 		says string
+		// exact is a missing tool's whole message: one short line, so a widget card shows it uncut.
+		exact bool
 	}{
-		{"no tinygo", fake{noTinygo: true}, "TinyGo was not found on PATH."},
-		{"no go", fake{noGo: true}, "Go (TinyGo needs a Go toolchain) was not found on PATH."},
-		{"no wasm-opt", fake{noOpt: true}, "wasm-opt (TinyGo runs it on every Wasm build) was not found on PATH."},
-		{"old tinygo", fake{tinygoVersion: "0.40.1"}, "TinyGo 0.40.1 at "},
-		{"old go", fake{goVersion: "go1.24.9"}, "Go 1.24.9 at "},
-		{"new go", fake{goVersion: "go1.28.0"}, "Go 1.28.0 at "},
-		{"unusable go", fake{goVersion: "<unknown>"}, "TinyGo could not use the Go at "},
+		{"no tinygo", fake{noTinygo: true}, "No TinyGo: brew install tinygo-org/tools/tinygo", true},
+		{"no go", fake{noGo: true}, "No Go: brew install go", true},
+		{"no wasm-opt", fake{noOpt: true}, "No wasm-opt: brew install binaryen", true},
+		{"old tinygo", fake{tinygoVersion: "0.40.1"}, "TinyGo 0.40.1 at ", false},
+		{"old go", fake{goVersion: "go1.24.9"}, "Go 1.24.9 at ", false},
+		{"new go", fake{goVersion: "go1.28.0"}, "Go 1.28.0 at ", false},
+		{"unusable go", fake{goVersion: "<unknown>"}, "TinyGo could not use the Go at ", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, log := fakeToolchain(t, c.fake)
 			state := t.TempDir()
-			_, err := builder.New(state).Build(context.Background(), fixture(t, "ok"))
+			_, err := builder.New(state, builder.WithToolDirs()).Build(context.Background(), fixture(t, "ok"))
 			be := buildError(t, err, builder.ToolchainUnavailable)
-			if !strings.Contains(be.Message, c.says) || !strings.HasSuffix(be.Message, required) {
+			if c.exact && be.Message != c.says {
+				t.Fatalf("message = %q, want %q", be.Message, c.says)
+			}
+			if !c.exact && (!strings.Contains(be.Message, c.says) || !strings.HasSuffix(be.Message, required)) {
 				t.Fatalf("message = %q, want it to say %q and end with the required versions", be.Message, c.says)
 			}
 			if n := builds(t, log); n != 0 {
@@ -345,10 +350,72 @@ func TestMissingOrUnsupportedToolchainIsActionable(t *testing.T) {
 
 func TestEmptyPathIsActionable(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := builder.New(t.TempDir()).Build(context.Background(), fixture(t, "ok"))
+	_, err := builder.New(t.TempDir(), builder.WithToolDirs()).Build(context.Background(), fixture(t, "ok"))
 	be := buildError(t, err, builder.ToolchainUnavailable)
-	if !strings.Contains(be.Message, "TinyGo 0.44.0") {
-		t.Fatalf("message = %q, want the required TinyGo version", be.Message)
+	if be.Message != "No TinyGo: brew install tinygo-org/tools/tinygo" {
+		t.Fatalf("message = %q, want the tool and how to install it", be.Message)
+	}
+}
+
+// A packaged app opened from Finder or the Dock gets a minimal PATH, not the shell's, so the toolchain Homebrew
+// installed is found in its standard directory instead. The fake prefix stands in for /opt/homebrew/bin.
+func TestMinimalPathFindsToolchainInHomebrewPrefix(t *testing.T) {
+	prefix := t.TempDir()
+	installFake(t, prefix, fake{build: `go version >/dev/null || exit 1
+"$WASMOPT" --version >/dev/null || exit 1
+` + fakeBuildOK})
+	t.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+	m, err := builder.New(t.TempDir(), builder.WithToolDirs(prefix)).Build(context.Background(), fixture(t, "ok"))
+	if err != nil {
+		t.Fatalf("build under a minimal PATH: %v", err)
+	}
+	if !bytes.HasPrefix(m.Wasm, wasmMagic) {
+		t.Fatalf("module = %q, want Wasm", m.Wasm)
+	}
+	if n := builds(t, filepath.Join(prefix, "tinygo.log")); n != 1 {
+		t.Fatalf("prefix tinygo ran %d builds, want 1", n)
+	}
+}
+
+func TestMinimalPathFindsEachToolIndependently(t *testing.T) {
+	for _, missing := range []string{"tinygo", "go", "wasm-opt"} {
+		t.Run("no "+missing, func(t *testing.T) {
+			prefix := t.TempDir()
+			installFake(t, prefix, fake{noTinygo: missing == "tinygo", noGo: missing == "go", noOpt: missing == "wasm-opt"})
+			t.Setenv("PATH", "/usr/bin:/bin")
+			_, err := builder.New(t.TempDir(), builder.WithToolDirs(prefix)).Build(context.Background(), fixture(t, "ok"))
+			be := buildError(t, err, builder.ToolchainUnavailable)
+			if !strings.HasPrefix(be.Message, "No ") || !strings.Contains(be.Message, ": brew install ") {
+				t.Fatalf("message = %q", be.Message)
+			}
+		})
+	}
+}
+
+func TestPathWinsOverHomebrewPrefix(t *testing.T) {
+	onPath, _ := fakeToolchain(t, fake{})
+	prefix := t.TempDir()
+	installFake(t, prefix, fake{tinygoVersion: "0.40.1"})
+	if _, err := builder.New(t.TempDir(), builder.WithToolDirs(prefix)).Build(context.Background(), fixture(t, "ok")); err != nil {
+		t.Fatalf("PATH has the toolchain but the prefix's older TinyGo was used: %v", err)
+	}
+	if n := builds(t, filepath.Join(onPath, "tinygo.log")); n != 1 {
+		t.Fatalf("PATH tinygo ran %d builds, want 1", n)
+	}
+	if n := builds(t, filepath.Join(prefix, "tinygo.log")); n != 0 {
+		t.Fatalf("prefix tinygo ran %d builds, want 0", n)
+	}
+}
+
+// Without a TinyGo on PATH for TinyGo's own children, go and wasm-opt are found through the PATH the builder passes.
+func TestToolchainChildSeesPrefixOnPath(t *testing.T) {
+	prefix := t.TempDir()
+	installFake(t, prefix, fake{build: `go version >/dev/null || exit 1
+command -v wasm-opt >/dev/null || exit 1
+` + fakeBuildOK})
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if _, err := builder.New(t.TempDir(), builder.WithToolDirs(prefix)).Build(context.Background(), fixture(t, "ok")); err != nil {
+		t.Fatalf("TinyGo's children could not find go or wasm-opt: %v", err)
 	}
 }
 
@@ -446,5 +513,111 @@ func TestMissingSourceIsSanitized(t *testing.T) {
 	be := buildError(t, err, builder.Failed)
 	if !strings.Contains(be.Message, "~/extensions/gone/view") || strings.Contains(be.Message, home) {
 		t.Fatalf("message = %q, want a home-relative path", be.Message)
+	}
+}
+
+// fakeBundle installs fake tools in the layout of the release bundle's Contents/Resources/toolchain.
+func fakeBundle(t *testing.T, f fake) (bundle, log string) {
+	t.Helper()
+	flat := t.TempDir()
+	installFake(t, flat, f)
+	bundle = t.TempDir()
+	for _, tool := range []struct{ dir, command string }{{"tinygo", "tinygo"}, {"go", "go"}, {"binaryen", "wasm-opt"}} {
+		bin := filepath.Join(bundle, tool.dir, "bin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(flat, tool.command)); err != nil {
+			continue
+		}
+		if err := os.Rename(filepath.Join(flat, tool.command), filepath.Join(bin, tool.command)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bundle, filepath.Join(flat, "tinygo.log")
+}
+
+// The bundled tools win over whatever PATH has, and TinyGo is told where its bundled Go and TinyGo roots are, with the
+// bundled tools first on PATH, so it uses them and nothing else.
+func TestBundledToolsWinAndTinyGoIsToldTheirRoots(t *testing.T) {
+	envLog := filepath.Join(t.TempDir(), "env.log")
+	bundle, log := fakeBundle(t, fake{build: `echo "$GOROOT|$TINYGOROOT|$PATH|$WASMOPT" > ` + envLog + "\n" + fakeBuildOK})
+	_, pathLog := fakeToolchain(t, fake{tinygoVersion: "0.40.1"})
+	if _, err := builder.New(t.TempDir(), builder.WithBundledToolchain(bundle), builder.WithToolDirs()).Build(context.Background(), fixture(t, "ok")); err != nil {
+		t.Fatalf("build with a bundled toolchain and an unsupported TinyGo on PATH: %v", err)
+	}
+	if n := builds(t, log); n != 1 {
+		t.Fatalf("bundled tinygo ran %d builds, want 1", n)
+	}
+	if n := builds(t, pathLog); n != 0 {
+		t.Fatalf("PATH tinygo ran %d builds, want 0", n)
+	}
+	got, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := strings.Join([]string{
+		filepath.Join(bundle, "go"),
+		filepath.Join(bundle, "tinygo"),
+		strings.Join([]string{filepath.Join(bundle, "tinygo", "bin"), filepath.Join(bundle, "go", "bin"), filepath.Join(bundle, "binaryen", "bin")}, ":"),
+	}, "|")
+	if !strings.HasPrefix(strings.TrimSpace(string(got)), wantPrefix) || !strings.HasSuffix(strings.TrimSpace(string(got)), "|"+filepath.Join(bundle, "binaryen", "bin", "wasm-opt")) {
+		t.Fatalf("TinyGo saw GOROOT|TINYGOROOT|PATH|WASMOPT = %q, want it to start with %q and end with the bundled wasm-opt", got, wantPrefix)
+	}
+}
+
+// A tool missing from the bundle falls back to PATH, so a source checkout and a partial bundle still build.
+func TestToolMissingFromTheBundleFallsBackToPath(t *testing.T) {
+	bundle, log := fakeBundle(t, fake{noOpt: true})
+	pathBin := t.TempDir()
+	installFake(t, pathBin, fake{noTinygo: true, noGo: true})
+	t.Setenv("PATH", pathBin)
+	if _, err := builder.New(t.TempDir(), builder.WithBundledToolchain(bundle), builder.WithToolDirs()).Build(context.Background(), fixture(t, "ok")); err != nil {
+		t.Fatalf("build with wasm-opt only on PATH: %v", err)
+	}
+	if n := builds(t, log); n != 1 {
+		t.Fatalf("bundled tinygo ran %d builds, want 1", n)
+	}
+}
+
+// A packaged app with a tool missing everywhere is a damaged install, and its card says what to do about it.
+func TestMissingBundledToolSaysToReinstall(t *testing.T) {
+	cases := []struct {
+		name string
+		fake fake
+		says string
+	}{
+		{"tinygo", fake{noTinygo: true}, "No TinyGo: reinstall Daddy Menu"},
+		{"go", fake{noGo: true}, "No Go: reinstall Daddy Menu"},
+		{"wasm-opt", fake{noOpt: true}, "No wasm-opt: reinstall Daddy Menu"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bundle, log := fakeBundle(t, c.fake)
+			t.Setenv("PATH", t.TempDir())
+			_, err := builder.New(t.TempDir(), builder.WithBundledToolchain(bundle), builder.WithToolDirs()).Build(context.Background(), fixture(t, "ok"))
+			be := buildError(t, err, builder.ToolchainUnavailable)
+			if be.Message != c.says {
+				t.Fatalf("message = %q, want %q", be.Message, c.says)
+			}
+			if n := builds(t, log); n != 0 {
+				t.Fatalf("tinygo build ran %d times on an incomplete bundle", n)
+			}
+		})
+	}
+}
+
+// A bundled tool that is present but broken is reported, not hidden by a working tool elsewhere.
+func TestCorruptBundledToolIsNotReplacedByPath(t *testing.T) {
+	bundle, _ := fakeBundle(t, fake{})
+	writeFile(t, filepath.Join(bundle, "tinygo", "bin", "tinygo"), "#!/bin/sh\nexit 1\n", 0o755)
+	_, pathLog := fakeToolchain(t, fake{})
+	_, err := builder.New(t.TempDir(), builder.WithBundledToolchain(bundle), builder.WithToolDirs()).Build(context.Background(), fixture(t, "ok"))
+	be := buildError(t, err, builder.ToolchainUnavailable)
+	if !strings.Contains(be.Message, "TinyGo at ") || !strings.Contains(be.Message, "did not report its version") {
+		t.Fatalf("message = %q, want the bundled TinyGo reported as broken", be.Message)
+	}
+	if n := builds(t, pathLog); n != 0 {
+		t.Fatalf("PATH tinygo ran %d builds, want 0", n)
 	}
 }

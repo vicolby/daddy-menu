@@ -74,7 +74,7 @@ func TestVerificationRefusesADevBundle(t *testing.T) {
 	dev := filepath.Join(dir, "Daddy Menu.app")
 	mustRun(t, "make", "bundle", "BUNDLE="+dev)
 	dmg := filepath.Join(dir, "dev.dmg")
-	mustRun(t, "hdiutil", "create", "-volname", "Daddy Menu", "-srcfolder", dev, "-ov", "-format", "UDZO", dmg)
+	mustRun(t, "release/make-dmg.sh", dev, "Daddy Menu", dmg)
 	out, err := run(t, "make", "verify-release", "VERSION="+version, "RELEASE_DMG="+dmg)
 	if err == nil {
 		t.Fatalf("a dev bundle passed release verification:\n%s", out)
@@ -307,5 +307,52 @@ func TestReleaseWorkflowUsesTheTapSecret(t *testing.T) {
 	}
 	if tapToken != "${{ secrets.HOMEBREW_TAP_TOKEN }}" {
 		t.Errorf("the tap token comes from %q", tapToken)
+	}
+}
+
+// hdiutil create intermittently fails with "Resource busy" (issue 92). Packaging retries a bounded number of times,
+// says why, and gives up with the hdiutil error when it keeps failing.
+func TestDMGPackagingRetriesABusyCreateBoundedly(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "Daddy Menu.app")
+	if err := os.MkdirAll(filepath.Join(app, "Contents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "Contents", "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	real, err := exec.LookPath("hdiutil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fails the first FAILS creates, counted in a file, then behaves.
+	shim := "#!/bin/sh\nif [ \"$1\" = create ]; then\n n=$(cat \"" + dir + "/n\" 2>/dev/null || echo 0)\n echo $((n+1)) > \"" + dir + "/n\"\n if [ \"$n\" -lt \"$FAILS\" ]; then echo 'hdiutil: create failed - Resource busy' >&2; exit 1; fi\nfi\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "hdiutil"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DMG_MAX_TRIES", "2")
+	dmg := filepath.Join(dir, "out.dmg")
+
+	t.Setenv("FAILS", "1")
+	out := mustRun(t, "release/make-dmg.sh", app, "Daddy Menu", dmg)
+	if !strings.Contains(out, "Resource busy") || !strings.Contains(out, "retrying") {
+		t.Fatalf("the retry did not say why:\n%s", out)
+	}
+	if _, err := os.Stat(dmg); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(filepath.Join(dir, "n")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAILS", "99")
+	out, err = run(t, "release/make-dmg.sh", app, "Daddy Menu", filepath.Join(dir, "never.dmg"))
+	if err == nil || !strings.Contains(out, "giving up") || !strings.Contains(out, "Resource busy") {
+		t.Fatalf("a create that keeps failing must stop after the bound and report why: err=%v\n%s", err, out)
 	}
 }

@@ -108,7 +108,7 @@ release-bundle: check-toolchain
 # Packaging alone is not verification; run verify-release on the resulting DMG.
 release-dmg: release-bundle
 	@case "$(RELEASE_DMG)" in *.dmg) ;; *) echo "RELEASE_DMG must name a .dmg file" >&2; exit 1;; esac
-	@rm -f "$(RELEASE_DMG)" && hdiutil create -volname "Daddy Menu" -srcfolder "$(RELEASE_BUNDLE)" -ov -format UDZO "$(RELEASE_DMG)" >/dev/null
+	@release/make-dmg.sh "$(RELEASE_BUNDLE)" "Daddy Menu" "$(RELEASE_DMG)"
 
 # verify-release mounts the DMG and checks the app inside it. It publishes nothing.
 verify-release: check-toolchain

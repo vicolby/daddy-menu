@@ -227,7 +227,7 @@ marked_text_is_underlined_and_the_caret_sits_inside_it :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_field_that_cannot_be_edited_is_drawn_dim_with_no_caret :: proc(t: ^testing.T) {
+a_running_request_is_legible_with_no_editing_caret :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
@@ -238,7 +238,7 @@ a_field_that_cannot_be_edited_is_drawn_dim_with_no_caret :: proc(t: ^testing.T) 
 	run, ok := text_run(&v)
 	if testing.expect(t, ok) {
 		testing.expect_value(t, run.text, "add a clock")
-		testing.expect_value(t, run.fill, draw.Fill.Text_Secondary)
+		testing.expect_value(t, run.fill, draw.Fill.Text)
 	}
 	testing.expect_value(t, len(quads(&v, .Text)), 0)
 	box := quads(&v, .Card)
@@ -319,7 +319,7 @@ a_status_too_long_for_the_row_is_cut_with_an_ellipsis :: proc(t: ^testing.T) {
 }
 
 @(test)
-text_longer_than_the_field_scrolls_to_keep_the_caret_in_view :: proc(t: ^testing.T) {
+text_longer_than_the_field_wraps_and_keeps_the_caret_in_view :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
@@ -328,7 +328,7 @@ text_longer_than_the_field_scrolls_to_keep_the_caret_in_view :: proc(t: ^testing
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)
 	run, _ := text_run(&v)
-	testing.expect(t, run.x < g.text_x)
+	testing.expect_value(t, run.x, g.text_x)
 	carets := quads(&v, .Text)
 	if testing.expect_value(t, len(carets), 1) {
 		testing.expect(t, carets[0].rect.x >= g.text_x)
@@ -347,29 +347,21 @@ text_longer_than_the_field_scrolls_to_keep_the_caret_in_view :: proc(t: ^testing
 }
 
 @(test)
-moving_the_caret_back_into_view_scrolls_only_as_far_as_needed :: proc(t: ^testing.T) {
+moving_the_caret_back_to_the_start_scrolls_vertically :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
 	composer.set_focused(&v.c, true)
-	type(&v.rig, strings.repeat("x", 100, context.temp_allocator))
+	type(&v.rig, strings.repeat("x", 4000, context.temp_allocator))
 	paint(&v)
-	g := composer.geometry(&v.c, WIDTH)
-	run_at_end, _ := text_run(&v)
-	// One step left is still in view, so the text does not move.
+	testing.expect(t, v.c.scroll > 0)
+	at_end := v.c.scroll
 	composer.run_command(&v.c, .Move_Left)
 	paint(&v)
-	run, _ := text_run(&v)
-	testing.expect_value(t, run.x, run_at_end.x)
-	// Far enough left to leave the view, the caret lands on the left edge.
-	for _ in 0 ..< 60 {
-		composer.run_command(&v.c, .Move_Left)
-	}
+	testing.expect_value(t, v.c.scroll, at_end)
+	composer.run_command(&v.c, .Move_Home)
 	paint(&v)
-	carets := quads(&v, .Text)
-	if testing.expect_value(t, len(carets), 1) {
-		testing.expect_value(t, carets[0].rect.x, g.text_x)
-	}
+	testing.expect_value(t, v.c.scroll, 0)
 }
 
 @(test)
@@ -489,8 +481,8 @@ a_click_in_a_long_request_measures_a_few_times_not_once_per_character :: proc(t:
 
 	counting.widths = 0
 	got := composer.offset_at(&v.c, g.text_x + 70)
-	// The field is scrolled to its end, so 70 points in is the scroll plus 70, and every character is 7 wide.
-	want := int((v.c.scroll + 70) / ADVANCE + 0.5)
+	// 4000 characters wrap into 87 lines of 46. The first visible line is 81; x=70 selects column 10.
+	want := 3736
 	testing.expect_value(t, got, want)
 	testing.expectf(t, counting.widths <= 64, "a click on 4000 characters measured text %d times", counting.widths)
 }

@@ -185,7 +185,7 @@ apply :: proc(b: ^Bar, msg: wire.Message) -> bool {
 		apply_action(b, m)
 		changed(b)
 		return true
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Turn_Stop, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
 	}
 	return false
 }
@@ -211,6 +211,8 @@ apply_result :: proc(b: ^Bar, m: wire.Turn_Result) {
 		return
 	}
 	switch {
+	case m.outcome == wire.OUTCOME_STOPPED:
+		add_row(b, .Changed, "Stopped - partial changes on disk" if len(m.changes) > 0 else "Stopped - the changes could not be read")
 	case !failed:
 		add_row(b, .Changed, "Changed on disk")
 	case len(m.changes) > 0:

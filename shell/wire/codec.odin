@@ -28,6 +28,7 @@ KIND_WIDGET_REMOVED :: u16(10)
 KIND_WIDGET_LIST :: u16(11)
 KIND_WIDGET_STOPPED :: u16(12)
 KIND_INPUT :: u16(13)
+KIND_TURN_STOP :: u16(14)
 PROTOCOL_MAJOR :: u16(1)
 PROTOCOL_MINOR :: u16(0)
 ROLE_SHELL :: u8(1)
@@ -39,6 +40,7 @@ TURN_REFUSED :: u8(4)
 OUTCOME_CHANGED :: u8(1)
 OUTCOME_CHANGED_NOTHING :: u8(2)
 OUTCOME_FAILED :: u8(3)
+OUTCOME_STOPPED :: u8(4)
 SURFACE_EXTENSION :: u8(1)
 SURFACE_LAYOUT :: u8(2)
 SURFACE_SDK :: u8(3)
@@ -109,6 +111,8 @@ Input :: struct {
 	handler: u32,
 	payload: []byte,
 }
+Turn_Stop :: struct {
+}
 
 // Message is one typed frame payload.
 Message :: union {
@@ -125,6 +129,7 @@ Message :: union {
 	Widget_List,
 	Widget_Stopped,
 	Input,
+	Turn_Stop,
 }
 
 // destroy releases what read allocated for msg: its strings and lists.
@@ -152,6 +157,7 @@ destroy :: proc(msg: Message) {
 		destroy_widget_stopped(m)
 	case Input:
 		destroy_input(m)
+	case Turn_Stop:
 	}
 }
 
@@ -226,6 +232,8 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 		msg, err = decode_widget_stopped(payload)
 	case KIND_INPUT:
 		msg, err = decode_input(payload)
+	case KIND_TURN_STOP:
+		msg, err = decode_turn_stop(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -264,6 +272,8 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_widget_stopped(w, m)
 	case Input:
 		return write_input(w, m)
+	case Turn_Stop:
+		return write_turn_stop(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -797,6 +807,25 @@ write_input :: proc(w: io.Writer, m: Input) -> (err: Error) {
 	append_u32(&payload, m.handler)
 	append_bytes(&payload, m.payload)
 	return write_frame(w, KIND_INPUT, payload[:])
+}
+
+@(private)
+decode_turn_stop :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Turn_Stop
+	off := 0
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_turn_stop :: proc(w: io.Writer, m: Turn_Stop) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	return write_frame(w, KIND_TURN_STOP, payload[:])
 }
 
 @(private)

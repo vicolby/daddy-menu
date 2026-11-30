@@ -807,3 +807,62 @@ func TestTheCoreBinaryRoutesTurnMessages(t *testing.T) {
 		t.Fatalf("got %#v %v", msg, err)
 	}
 }
+
+func TestStopIsIdempotentAndDoesNotCancelTheNextTurn(t *testing.T) {
+	r := newRig(t)
+	// An idle Stop has no outcome and must not poison the next turn's context.
+	if err := r.client.Send(wire.TurnStop{}); err != nil {
+		t.Fatal(err)
+	}
+	ready := r.sentinel("stop-ready")
+	r.submit("signal "+ready, "wait "+r.sentinel("never-release"))
+	r.waitFor(ready)
+	for range 2 {
+		if err := r.client.Send(wire.TurnStop{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := r.result()
+	if got.Outcome != wire.OutcomeStopped || got.CanKeep || got.CanUndo || len(got.Changes) != 0 {
+		t.Fatalf("Stop with no changes: %+v", got)
+	}
+	if got := r.turn("text next turn"); got.Outcome != wire.OutcomeChangedNothing {
+		t.Fatalf("next turn: %+v", got)
+	}
+}
+
+func TestStopImmediatelyAfterSubmitCannotMissTheTurn(t *testing.T) {
+	r := newRig(t)
+	for range 5 {
+		r.submit("wait " + r.sentinel("never-release"))
+		if err := r.client.Send(wire.TurnStop{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.result(); got.Outcome != wire.OutcomeStopped {
+			t.Fatalf("immediate Stop: %+v", got)
+		}
+	}
+}
+
+func TestStoppedPartialChangesCanBeKept(t *testing.T) {
+	r := newRig(t)
+	ready := r.sentinel("keep-ready")
+	r.submit("write weather/main.go partial", "signal "+ready, "wait "+r.sentinel("never-release"))
+	r.waitFor(ready)
+	if err := r.client.Send(wire.TurnStop{}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.result()
+	if got.Outcome != wire.OutcomeStopped || !got.CanKeep || !got.CanUndo {
+		t.Fatalf("stopped partial change: %+v", got)
+	}
+	if got := r.action(wire.Keep{}); !got.Ok || got.Open {
+		t.Fatalf("Keep: %+v", got)
+	}
+	if data, err := os.ReadFile(r.path("weather/main.go")); err != nil || string(data) != "partial" {
+		t.Fatalf("kept partial file: %q, %v", data, err)
+	}
+	if got := r.turn("text next turn"); got.Outcome != wire.OutcomeChangedNothing {
+		t.Fatalf("next turn after Keep: %+v", got)
+	}
+}

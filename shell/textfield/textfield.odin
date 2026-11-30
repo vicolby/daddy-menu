@@ -1,4 +1,4 @@
-// Package textfield is the editing model of the shell's one-line text field: its text, caret, selection, and the marked
+// Package textfield is the editing model of the shell's text field: its text, caret, selection, and the marked
 // text of an input method. It is pure, with no platform types, so the same model serves the platform's text input
 // protocol and the test driver, and is tested without a window.
 //
@@ -6,8 +6,7 @@
 // UTF-16, which speak the offsets the platform's text input protocol uses. The caret and every edit land on grapheme
 // cluster boundaries, so one backspace removes one thing a person sees: an accented letter, a flag, a family emoji.
 //
-// The field is one line. A line break or tab becomes a space, other control characters are dropped, and bytes that are
-// not valid UTF-8 become U+FFFD, so what the field holds is always text that can be drawn on one line and sent whole.
+// Line breaks and tabs are retained. Other control characters are dropped and invalid UTF-8 becomes U+FFFD.
 //
 // Marked text is the input method's composition in progress. It sits inside the text, so it is drawn and the caret moves
 // within it, but it is not committed: committed returns the text without it. While text is marked, only the input method
@@ -372,8 +371,8 @@ delete_selection :: proc(f: ^Field) {
 	f.anchor, f.head = sel.start, sel.start
 }
 
-// sanitize is text made fit for one line: a line break, tab, or line separator is a space, a CRLF is one space, other
-// control characters are dropped, and invalid UTF-8 is U+FFFD. The caller owns it.
+// sanitize retains line breaks and tabs, drops other control characters, and replaces invalid UTF-8 with U+FFFD.
+// The caller owns it.
 @(private)
 sanitize :: proc(text: string) -> string {
 	out := make([dynamic]u8, 0, len(text))
@@ -385,9 +384,8 @@ sanitize :: proc(text: string) -> string {
 		switch {
 		case invalid:
 			append(&out, "�")
-		case r == '\r' && i < len(text) && text[i] == '\n':
-		case r == '\n', r == '\r', r == '\t', r == ' ', r == ' ':
-			append(&out, ' ')
+		case r == '\n', r == '\r', r == '\t':
+			append(&out, text[i - width:i])
 		case r < 0x20, r >= 0x7F && r < 0xA0:
 		case:
 			append(&out, text[i - width:i])

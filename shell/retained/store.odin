@@ -49,7 +49,7 @@ Held :: struct {
 Top :: struct {
 	data:   rawptr,
 	// height is how tall the region is at the store's width. The column of widgets starts below it.
-	height: proc(data: rawptr) -> f32,
+	height: proc(data: rawptr, width: f32) -> f32,
 	// emit appends the region's ops, drawn at the top left of the window, width points wide.
 	emit:   proc(data: rawptr, width: f32, list: ^draw.Draw_List),
 }
@@ -509,7 +509,7 @@ top_height :: proc(s: ^Store) -> f32 {
 	if s.top.height == nil {
 		return 0
 	}
-	return max(s.top.height(s.top.data), 0)
+	return max(s.top.height(s.top.data, s.width), 0)
 }
 
 // has_pending reports whether a frame would have anything to do.

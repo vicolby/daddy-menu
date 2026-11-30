@@ -86,11 +86,11 @@ a_range_outside_the_text_is_clamped :: proc(t: ^testing.T) {
 }
 
 @(test)
-the_field_is_one_line_so_a_newline_becomes_a_space :: proc(t: ^testing.T) {
+the_field_preserves_line_breaks_and_tabs :: proc(t: ^testing.T) {
 	f: textfield.Field
 	field_with(&f, "a\nb\r\nc\td")
 	defer textfield.destroy(&f)
-	expect_text(t, &f, "a b c d")
+	expect_text(t, &f, "a\nb\r\nc\td")
 }
 
 @(test)
@@ -469,12 +469,12 @@ editing_commands_wait_while_text_is_marked :: proc(t: ^testing.T) {
 }
 
 @(test)
-marked_text_is_never_one_line_breaking :: proc(t: ^testing.T) {
+marked_text_preserves_line_breaks :: proc(t: ^testing.T) {
 	f: textfield.Field
 	textfield.init(&f)
 	defer textfield.destroy(&f)
 	textfield.set_marked(&f, "a\nb", textfield.Range{3, 3})
-	expect_text(t, &f, "a b")
+	expect_text(t, &f, "a\nb")
 }
 
 // UTF-16 offsets, which the platform's text input protocol speaks.
@@ -573,7 +573,7 @@ a_field_can_be_set_to_text_with_the_caret_at_the_end :: proc(t: ^testing.T) {
 	textfield.init(&f)
 	defer textfield.destroy(&f)
 	textfield.set_text(&f, "a\nb")
-	expect_text(t, &f, "a b")
+	expect_text(t, &f, "a\nb")
 	expect_caret(t, &f, 3)
 }
 

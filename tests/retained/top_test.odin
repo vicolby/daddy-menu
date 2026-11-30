@@ -16,7 +16,7 @@ Top_Fake :: struct {
 top_region :: proc(top: ^Top_Fake) -> retained.Top {
 	return retained.Top {
 		data = top,
-		height = proc(data: rawptr) -> f32 {
+		height = proc(data: rawptr, _: f32) -> f32 {
 			return (^Top_Fake)(data).height
 		},
 		emit = proc(data: rawptr, width: f32, list: ^draw.Draw_List) {

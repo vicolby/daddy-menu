@@ -167,10 +167,13 @@ main :: proc() {
 		},
 		mouse_pressed = proc(data: rawptr, x, y: f32) {
 			core := (^Core)(data)
+			if composer.press_stop(&core.composer, x, y) {
+				return
+			}
 			in_top := retained.in_top(&core.store, x, y)
-			core.dragging_text = in_top && header.in_composer(&core.header, y)
+			core.dragging_text = in_top && composer.in_field(&core.composer, x, y)
 			if core.dragging_text {
-				composer.click(&core.composer, x)
+				composer.click(&core.composer, x, y)
 			} else {
 				// The input method drops its composition on any click, so the field commits it, or Enter would wait
 				// on a composition nothing will finish.
@@ -188,7 +191,7 @@ main :: proc() {
 		mouse_dragged = proc(data: rawptr, x, y: f32) {
 			core := (^Core)(data)
 			if core.dragging_text {
-				composer.drag(&core.composer, x)
+				composer.drag(&core.composer, x, y)
 			} else {
 				input.move(&core.store, x, y)
 				if retained.has_pending(&core.store) {
@@ -204,6 +207,12 @@ main :: proc() {
 			core.dragging_text = false
 			if retained.has_pending(&core.store) {
 				core.popover.window.request_frame(core.popover.window.data)
+			}
+		},
+		scrolled = proc(data: rawptr, x, y, delta: f32) {
+			c := &(^Core)(data).composer
+			if composer.in_field(c, x, y) {
+				composer.scroll_text(c, delta)
 			}
 		},
 		text = text_client(&core),
@@ -299,6 +308,9 @@ start_composer :: proc(core: ^Core, measurer: layout.Measurer) {
 		send = proc(data: rawptr, text: string) -> bool {
 			return popover.submit(&(^Core)(data).popover, text)
 		},
+		stop = proc(data: rawptr) -> bool {
+			return popover.stop(&(^Core)(data).popover)
+		},
 		changed = changed,
 	})
 	composer.set_measurer(&core.composer, measurer)
@@ -386,8 +398,8 @@ text_client :: proc(core: ^Core) -> platform.Text_Client {
 			rect := composer.first_rect_utf16(&(^Core)(data).composer, range_of(r))
 			return rect.x, rect.y, rect.w, rect.h
 		},
-		index_at = proc(data: rawptr, x, _: f32) -> int {
-			return composer.index_at_utf16(&(^Core)(data).composer, x)
+		index_at = proc(data: rawptr, x, y: f32) -> int {
+			return composer.index_at_utf16(&(^Core)(data).composer, x, y)
 		},
 	}
 }

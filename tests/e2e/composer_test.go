@@ -1,11 +1,14 @@
 package e2e_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -261,5 +264,193 @@ func submitAndAwaitResult(t *testing.T, client *wireclient.Client, text string) 
 			}
 			return result
 		}
+	}
+}
+
+// The driver measures at seven points per character and thirteen per line.
+func composerFieldHeight(t *testing.T, d *driver) float64 {
+	t.Helper()
+	d.do("redraw")
+	for _, op := range d.query("draw-list") {
+		var x, y, w, h float64
+		var fill string
+		if n, _ := fmt.Sscanf(op, "quad %f %f %f %f %s", &x, &y, &w, &h, &fill); n == 5 && fill == "Card" {
+			return h
+		}
+	}
+	t.Fatal("composer field was not drawn")
+	return 0
+}
+
+func TestTheComposerWrapsAndGrowsThenScrollsAtSixLines(t *testing.T) {
+	d := startComposer(t)
+	initial := composerFieldHeight(t, d)
+	d.do("type " + strings.Repeat("a", 70))
+	if got := composerFieldHeight(t, d); got != initial+13 {
+		t.Fatalf("wrapped field height %v, want %v", got, initial+13)
+	}
+	d.do("type " + strings.Repeat("b", 1000))
+	if got := composerFieldHeight(t, d); got != initial+5*13 {
+		t.Fatalf("capped field height %v, want %v", got, initial+5*13)
+	}
+	// The end of the request and caret are visible. Moving to the start scrolls back.
+	if !strings.Contains(drawn(d), strings.Repeat("b", 10)) {
+		t.Fatal("end of request is missing")
+	}
+	d.do("key move-home")
+	if !strings.Contains(drawn(d), strings.Repeat("a", 10)) {
+		t.Fatal("start of request is missing after Home")
+	}
+}
+
+func TestTheComposerPreservesPastedLinesAndShiftEnterThenEnterSubmitsUnchanged(t *testing.T) {
+	d := startComposer(t)
+	path := filepath.Join(shortTemp(t), "prompt")
+	text := "  prompt " + path + "\r\ntext first\n\ntext second  "
+	if reply := d.do("paste " + strconv.Quote(text)); reply != "ok" {
+		t.Fatalf("paste: %s", reply)
+	}
+	if line := composerLine(d); !strings.Contains(line, "text="+strconv.Quote(text)) {
+		t.Fatalf("paste changed text: %s", line)
+	}
+	// AppKit's Shift+Enter binding emits insertLineBreak:, ordinary Enter insertNewline:.
+	if reply := d.do("selector insertLineBreak:"); reply != "ok" {
+		t.Fatalf("Shift+Enter: %s", reply)
+	}
+	text += "\n"
+	if line := composerLine(d); !strings.Contains(line, "state=idle") || !strings.Contains(line, "text="+strconv.Quote(text)) {
+		t.Fatalf("Shift+Enter did not insert a newline: %s", line)
+	}
+	if reply := d.do("selector insertNewline:"); reply != "ok" {
+		t.Fatalf("Enter: %s", reply)
+	}
+	waitComposer(t, d, "tone=nothing")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != text {
+		t.Fatalf("agent received %q, want %q", raw, text)
+	}
+}
+
+func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) {
+	home := shortTemp(t)
+	d := startComposerIn(t, home)
+	scratch := shortTemp(t)
+	pidFile, release := filepath.Join(scratch, "pid"), filepath.Join(scratch, "release")
+	staged := stageExtension(t, "clock", clockView)
+	script := "copy " + staged + " clock ; pid " + pidFile + " ; wait " + release + " ; write LATE.md should-not-exist"
+	ask(t, d, script)
+	waitFile(t, pidFile)
+	waitWidget(t, d, "clock", "clock ", clockText)
+	waitComposer(t, d, "state=running")
+	frame := fullFrame(t, d)
+	if !strings.Contains(frame, `"Locked"`) || !strings.Contains(frame, `"Stop"`) {
+		t.Fatalf("busy composer has no lock and Stop control:\n%s", frame)
+	}
+	for _, op := range strings.Split(strings.Split(frame, `"Locked"`)[0], "\n") {
+		if strings.Contains(op, " Body ") && !strings.HasSuffix(op, "fill=Text") {
+			t.Fatalf("running request is dimmed: %s", op)
+		}
+	}
+	if reply := d.do("press stop"); reply != "ok sent" {
+		t.Fatalf("Stop: %s", reply)
+	}
+	line := waitComposer(t, d, "tone=stopped")
+	if !strings.Contains(line, "state=idle") || !strings.Contains(line, "Stopped") {
+		t.Fatalf("stopped turn: %s", line)
+	}
+	waitBar(t, d, "phase=pending", "keep=enabled", "undo=enabled", "clock")
+	pidBytes, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(pidBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Fatalf("agent %d is still alive: %v", pid, err)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspaceOf(home), "LATE.md")); !os.IsNotExist(err) {
+		t.Fatalf("agent continued after Stop: %v", err)
+	}
+	if reply := d.do("press undo"); reply != "ok sent" {
+		t.Fatalf("Undo: %s", reply)
+	}
+	waitBar(t, d, "phase=closed")
+	waitNoWidget(t, d, "clock")
+	if _, err := os.Stat(filepath.Join(workspaceOf(home), "clock")); !os.IsNotExist(err) {
+		t.Fatalf("Undo left partial files: %v", err)
+	}
+	waitComposer(t, d, "tone=stopped")
+}
+
+func TestTheCappedComposerCanScrollWithoutMovingTheCaret(t *testing.T) {
+	d := startComposer(t)
+	text := "first line\n" + strings.Repeat("middle line\n", 12) + "last line"
+	d.do("paste " + strconv.Quote(text))
+	if frame := fullFrame(t, d); !strings.Contains(frame, `"last line"`) || strings.Contains(frame, `"first line"`) {
+		t.Fatalf("caret was not revealed at the end:\n%s", frame)
+	}
+	if reply := d.do("scroll-composer -10000"); reply != "ok" {
+		t.Fatalf("scroll: %s", reply)
+	}
+	if frame := fullFrame(t, d); !strings.Contains(frame, `"first line"`) || strings.Contains(frame, `"last line"`) {
+		t.Fatalf("cannot scroll back to read start:\n%s", frame)
+	}
+	if line := composerLine(d); !strings.Contains(line, fmt.Sprintf("caret=%d", len(text))) {
+		t.Fatalf("scroll moved caret: %s", line)
+	}
+	d.do("key delete-backward")
+	if frame := fullFrame(t, d); !strings.Contains(frame, `"last lin"`) {
+		t.Fatalf("editing did not reveal caret again:\n%s", frame)
+	}
+}
+
+func TestComposerArrowKeysNavigateAndSelectVisualLines(t *testing.T) {
+	d := startComposer(t)
+	d.do("paste " + strconv.Quote("first\nsecond\nthird"))
+	d.do("selector moveUp:")
+	if line := composerLine(d); !strings.Contains(line, "caret=11 selection=11,11") {
+		t.Fatalf("Up skipped the preceding line: %s", line)
+	}
+	d.do("selector moveDown:")
+	if line := composerLine(d); !strings.Contains(line, "caret=18 selection=18,18") {
+		t.Fatalf("Down skipped the following line: %s", line)
+	}
+	d.do("selector moveUpAndModifySelection:")
+	if line := composerLine(d); !strings.Contains(line, "selection=11,18") {
+		t.Fatalf("Shift+Up did not select the preceding line: %s", line)
+	}
+}
+
+func TestComposerWrappingKeepsGraphemesWhole(t *testing.T) {
+	d := startComposer(t)
+	first := strings.Repeat("a", 44) + " \u0301"
+	d.do("paste " + strconv.Quote(first+"z"))
+	frame := fullFrame(t, d)
+	var body []string
+	for _, op := range strings.Split(frame, "\n") {
+		if !strings.Contains(op, " Body ") {
+			continue
+		}
+		_, quoted, ok := strings.Cut(op, "ellipsis=false ")
+		if !ok {
+			continue
+		}
+		quoted, _, _ = strings.Cut(quoted, " fill=")
+		text, err := strconv.Unquote(quoted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = append(body, text)
+	}
+	if len(body) < 2 || body[0] != first || body[1] != "z" {
+		t.Fatalf("wrapping split a grapheme:\n%s", frame)
 	}
 }

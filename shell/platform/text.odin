@@ -99,6 +99,7 @@ text_view_class :: proc() -> ObjC.Class {
 	add(cls, "mouseDown:", rawptr(text_mouse_down), "v@:@")
 	add(cls, "mouseUp:", rawptr(mouse_up), "v@:@")
 	add(cls, "mouseDragged:", rawptr(text_mouse_dragged), "v@:@")
+	add(cls, "scrollWheel:", rawptr(text_scrolled), "v@:@")
 	add(cls, "insertText:replacementRange:", rawptr(insert_text), "v@:@{_NSRange=QQ}")
 	add(cls, "setMarkedText:selectedRange:replacementRange:", rawptr(set_marked_text), "v@:@{_NSRange=QQ}{_NSRange=QQ}")
 	add(cls, "unmarkText", rawptr(unmark_text), "v@:")
@@ -342,4 +343,19 @@ do_command :: proc "c" (_: ObjC.id, _: ObjC.SEL, selector: ObjC.SEL) {
 	if name == "cancelOperation:" {
 		hide()
 	}
+}
+
+@(private = "file")
+text_scrolled :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
+	context = state.ctx
+	if state.events.scrolled == nil {
+		return
+	}
+	at := intrinsics.objc_send(NS.Point, event, "locationInWindow")
+	_, height, _ := window_size()
+	delta := f32(intrinsics.objc_send(f64, event, "scrollingDeltaY"))
+	if !intrinsics.objc_send(NS.BOOL, event, "hasPreciseScrollingDeltas") {
+		delta *= 16
+	}
+	state.events.scrolled(state.events.data, f32(at.x), f32(height - f64(at.y)), -delta)
 }

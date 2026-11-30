@@ -140,7 +140,7 @@ selectors_map_to_commands :: proc(t: ^testing.T) {
 	}
 	cases := [?]Case {
 		{"insertNewline:", .Submit},
-		{"insertLineBreak:", .Submit},
+		{"insertLineBreak:", .Newline},
 		{"deleteBackward:", .Delete_Backward},
 		{"deleteBackwardByDecomposingPreviousCharacter:", .Delete_Backward},
 		{"deleteForward:", .Delete_Forward},
@@ -158,12 +158,12 @@ selectors_map_to_commands :: proc(t: ^testing.T) {
 		{"moveToBeginningOfLine:", .Move_Home},
 		{"moveToBeginningOfParagraph:", .Move_Home},
 		{"moveToLeftEndOfLine:", .Move_Home},
-		{"moveUp:", .Move_Home},
+		{"moveUp:", .Move_Up},
 		{"moveToBeginningOfDocument:", .Move_Home},
 		{"moveToEndOfLine:", .Move_End},
 		{"moveToEndOfParagraph:", .Move_End},
 		{"moveToRightEndOfLine:", .Move_End},
-		{"moveDown:", .Move_End},
+		{"moveDown:", .Move_Down},
 		{"moveToEndOfDocument:", .Move_End},
 		{"moveLeftAndModifySelection:", .Select_Left},
 		{"moveBackwardAndModifySelection:", .Select_Left},
@@ -174,11 +174,11 @@ selectors_map_to_commands :: proc(t: ^testing.T) {
 		{"moveToBeginningOfLineAndModifySelection:", .Select_Home},
 		{"moveToBeginningOfParagraphAndModifySelection:", .Select_Home},
 		{"moveToLeftEndOfLineAndModifySelection:", .Select_Home},
-		{"moveUpAndModifySelection:", .Select_Home},
+		{"moveUpAndModifySelection:", .Select_Up},
 		{"moveToEndOfLineAndModifySelection:", .Select_End},
 		{"moveToEndOfParagraphAndModifySelection:", .Select_End},
 		{"moveToRightEndOfLineAndModifySelection:", .Select_End},
-		{"moveDownAndModifySelection:", .Select_End},
+		{"moveDownAndModifySelection:", .Select_Down},
 		{"selectAll:", .Select_All},
 	}
 	for c in cases {

@@ -58,8 +58,8 @@ first_rect_utf16 :: proc(c: ^Composer, r: textfield.Range) -> layout.Rect {
 }
 
 // index_at_utf16 is the UTF-16 index of the character boundary nearest to x, a point in the popover.
-index_at_utf16 :: proc(c: ^Composer, x: f32) -> int {
-	return textfield.to_utf16(&c.field, offset_at(c, x))
+index_at_utf16 :: proc(c: ^Composer, x: f32, y: f32 = -1) -> int {
+	return textfield.to_utf16(&c.field, offset_at(c, x, y))
 }
 
 @(private)
@@ -71,11 +71,13 @@ bytes_of :: proc(c: ^Composer, r: Maybe(textfield.Range)) -> Maybe(textfield.Ran
 }
 
 // command_for_selector is the command a text input client's selector name asks for, and false for a selector the
-// composer has no use for. A one-line field takes up and down as the start and end of its line.
+// composer has no use for. Up and down navigate visual lines.
 command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 	switch selector {
-	case "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:":
+	case "insertNewline:":
 		return .Submit, true
+	case "insertLineBreak:", "insertNewlineIgnoringFieldEditor:":
+		return .Newline, true
 	case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
 		return .Delete_Backward, true
 	case "deleteForward:":
@@ -92,9 +94,9 @@ command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 		return .Move_Word_Left, true
 	case "moveWordRight:", "moveWordForward:":
 		return .Move_Word_Right, true
-	case "moveToBeginningOfLine:", "moveToBeginningOfParagraph:", "moveToLeftEndOfLine:", "moveUp:", "moveToBeginningOfDocument:":
+	case "moveToBeginningOfLine:", "moveToBeginningOfParagraph:", "moveToLeftEndOfLine:", "moveToBeginningOfDocument:":
 		return .Move_Home, true
-	case "moveToEndOfLine:", "moveToEndOfParagraph:", "moveToRightEndOfLine:", "moveDown:", "moveToEndOfDocument:":
+	case "moveToEndOfLine:", "moveToEndOfParagraph:", "moveToRightEndOfLine:", "moveToEndOfDocument:":
 		return .Move_End, true
 	case "moveLeftAndModifySelection:", "moveBackwardAndModifySelection:":
 		return .Select_Left, true
@@ -104,10 +106,18 @@ command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 		return .Select_Word_Left, true
 	case "moveWordRightAndModifySelection:", "moveWordForwardAndModifySelection:":
 		return .Select_Word_Right, true
-	case "moveToBeginningOfLineAndModifySelection:", "moveToBeginningOfParagraphAndModifySelection:", "moveToLeftEndOfLineAndModifySelection:", "moveUpAndModifySelection:", "moveToBeginningOfDocumentAndModifySelection:":
+	case "moveToBeginningOfLineAndModifySelection:", "moveToBeginningOfParagraphAndModifySelection:", "moveToLeftEndOfLineAndModifySelection:", "moveToBeginningOfDocumentAndModifySelection:":
 		return .Select_Home, true
-	case "moveToEndOfLineAndModifySelection:", "moveToEndOfParagraphAndModifySelection:", "moveToRightEndOfLineAndModifySelection:", "moveDownAndModifySelection:", "moveToEndOfDocumentAndModifySelection:":
+	case "moveToEndOfLineAndModifySelection:", "moveToEndOfParagraphAndModifySelection:", "moveToRightEndOfLineAndModifySelection:", "moveToEndOfDocumentAndModifySelection:":
 		return .Select_End, true
+	case "moveUp:":
+		return .Move_Up, true
+	case "moveDown:":
+		return .Move_Down, true
+	case "moveUpAndModifySelection:":
+		return .Select_Up, true
+	case "moveDownAndModifySelection:":
+		return .Select_Down, true
 	case "selectAll:":
 		return .Select_All, true
 	}

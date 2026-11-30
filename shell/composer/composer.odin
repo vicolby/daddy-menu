@@ -40,6 +40,8 @@ State :: enum {
 	Sending,
 	// Running is a turn the core accepted, which has not ended.
 	Running,
+	// Stopping stays locked until the core reports the agent has exited.
+	Stopping,
 }
 
 // Tone is what the status line is about, and so the color of its dot.
@@ -56,6 +58,8 @@ Tone :: enum {
 	Not_Started,
 	// Failed is a turn that did not finish.
 	Failed,
+	// Stopped is a turn the user canceled.
+	Stopped,
 }
 
 // Status is the line under the field. The text aliases the composer and is valid until it next changes.
@@ -69,6 +73,8 @@ Host :: struct {
 	data:    rawptr,
 	// send gives the core the text of a submit and reports whether it went. A false means no wire carried it.
 	send:    proc(data: rawptr, text: string) -> bool,
+	// stop asks the core to cancel the running turn.
+	stop:    proc(data: rawptr) -> bool,
 	// changed says that something the composer draws changed, so the window needs a frame.
 	changed: proc(data: rawptr),
 }
@@ -76,18 +82,23 @@ Host :: struct {
 // Command is a key's meaning to a text field, which the platform maps its own key bindings to.
 Command :: enum {
 	Submit,
+	Newline,
 	Delete_Backward,
 	Delete_Forward,
 	Delete_Word_Backward,
 	Delete_To_Start,
 	Move_Left,
 	Move_Right,
+	Move_Up,
+	Move_Down,
 	Move_Word_Left,
 	Move_Word_Right,
 	Move_Home,
 	Move_End,
 	Select_Left,
 	Select_Right,
+	Select_Up,
+	Select_Down,
 	Select_Word_Left,
 	Select_Word_Right,
 	Select_Home,
@@ -107,8 +118,11 @@ Composer :: struct {
 	// took its partial changes back.
 	failure:     string,
 	focused:     bool,
-	// scroll is how far the text is shifted left to keep the caret in view, and width the popover width last drawn.
+	// scroll is the vertical offset; manual_scroll lets wheel scrolling read text without moving the caret.
 	scroll:      f32,
+	manual_scroll: bool,
+	// preferred_x retains the desired column across short visual lines.
+	preferred_x: Maybe(f32),
 	width:       f32,
 }
 
@@ -173,7 +187,7 @@ submit :: proc(c: ^Composer) -> bool {
 	}
 	text := textfield.committed(&c.field)
 	defer delete(text)
-	if c.host.send == nil || !c.host.send(c.host.data, strings.trim_space(text)) {
+	if c.host.send == nil || !c.host.send(c.host.data, text) {
 		set_status(c, .Not_Started, "Not started: the core is not connected")
 		changed(c)
 		return false
@@ -184,12 +198,28 @@ submit :: proc(c: ^Composer) -> bool {
 	return true
 }
 
+// stop sends at most one cancellation request and keeps the composer locked until the result.
+stop :: proc(c: ^Composer) -> bool {
+	if c.state != .Sending && c.state != .Running {
+		return false
+	}
+	if c.host.stop == nil || !c.host.stop(c.host.data) {
+		return false
+	}
+	c.state = .Stopping
+	set_status(c, .Running, "Stopping…")
+	changed(c)
+	return true
+}
+
 // insert_text commits text, as typing and pasting and an input method's final text do. replace, if given, is the byte
 // range it replaces, and otherwise it replaces the composition or the selection.
 insert_text :: proc(c: ^Composer, text: string, replace: Maybe(textfield.Range) = nil) {
 	if !editable(c) {
 		return
 	}
+	c.manual_scroll = false
+	c.preferred_x = nil
 	textfield.insert(&c.field, text, replace)
 	changed(c)
 }
@@ -209,6 +239,8 @@ set_marked_text :: proc(c: ^Composer, text: string, selected: textfield.Range, r
 	if !editable(c) {
 		return
 	}
+	c.manual_scroll = false
+	c.preferred_x = nil
 	textfield.set_marked(&c.field, text, selected, replace)
 	changed(c)
 }
@@ -234,8 +266,15 @@ cancel_marked_text :: proc(c: ^Composer) {
 // run_command is a key command. Submit sends; the deletions edit and so wait while a turn is in flight; the moves and
 // selections work at any time, so a request in flight can still be selected and copied.
 run_command :: proc(c: ^Composer, command: Command) {
+	c.manual_scroll = false
+	if command != .Move_Up && command != .Move_Down && command != .Select_Up && command != .Select_Down {
+		c.preferred_x = nil
+	}
 	f := &c.field
 	switch command {
+	case .Newline:
+		insert_text(c, "\n")
+		return
 	case .Submit:
 		_ = submit(c)
 		return
@@ -253,6 +292,8 @@ run_command :: proc(c: ^Composer, command: Command) {
 		case .Delete_To_Start:
 			textfield.delete_to_start(f)
 		}
+	case .Move_Up, .Move_Down, .Select_Up, .Select_Down:
+		move_vertical(c, -1 if command == .Move_Up || command == .Select_Up else 1, command == .Select_Up || command == .Select_Down)
 	case .Move_Left:
 		textfield.move(f, .Left)
 	case .Move_Right:
@@ -294,7 +335,7 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 		return apply_result(c, m)
 	case wire.Change_Action_Result:
 		return apply_action(c, m)
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Turn_Stop, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
 	}
 	return false
 }
@@ -326,15 +367,21 @@ apply_status :: proc(c: ^Composer, m: wire.Turn_Status) -> bool {
 	}
 	switch m.state {
 	case wire.TURN_ACCEPTED:
+		if c.state == .Stopping {
+			return false
+		}
 		c.state = .Running
 		set_status(c, .Running, WORKING)
 	case wire.TURN_WORKING:
+		if c.state == .Stopping {
+			return false
+		}
 		c.state = .Running
 		if m.detail != "" {
 			set_status(c, .Running, m.detail)
 		}
 	case wire.TURN_REJECTED, wire.TURN_REFUSED:
-		if c.state != .Sending {
+		if c.state != .Sending && c.state != .Stopping {
 			return false
 		}
 		c.state = .Idle
@@ -355,7 +402,9 @@ apply_action :: proc(c: ^Composer, m: wire.Change_Action_Result) -> bool {
 	if c.state != .Idle || m.action != wire.ACTION_UNDO || !m.ok || c.tone == .None {
 		return false
 	}
-	if c.tone == .Failed {
+	if c.tone == .Stopped {
+		set_status(c, .Stopped, "Stopped")
+	} else if c.tone == .Failed {
 		reason := strings.concatenate({": ", c.failure}) if c.failure != "" else ""
 		defer delete(reason)
 		set_status(c, .Failed, "Failed", reason)
@@ -384,6 +433,12 @@ apply_result :: proc(c: ^Composer, m: wire.Turn_Result) -> bool {
 		} else {
 			set_status(c, .Changed, "Changed ", names)
 		}
+	case wire.OUTCOME_STOPPED:
+		partial := strings.concatenate({" - partial changes: ", names}) if names != "" else ""
+		defer delete(partial)
+		reason := strings.concatenate({": ", m.detail}) if m.detail != "" else ""
+		defer delete(reason)
+		set_status(c, .Stopped, "Stopped", reason, partial)
 	case wire.OUTCOME_CHANGED_NOTHING:
 		set_status(c, .Nothing, "Changed nothing")
 	case:

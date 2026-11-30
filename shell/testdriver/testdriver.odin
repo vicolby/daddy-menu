@@ -25,6 +25,9 @@
 //	pointer-down <widget> <key>, pointer-up <widget> <key>  send one pointer phase at a node center
 //	pointer-leave, pointer-up-outside  drag or release outside every widget
 //	type <text>                   type text into the composer, as an input method's final text does: "ok", or "ok ignored" while a turn runs
+//	paste <quoted text>           paste escaped multiline text through the composer paste path
+//	selector <name>               run the AppKit text command selector
+//	scroll-composer <points>      scroll the field without moving the caret
 //	compose <text>                set the composer's marked text, an input method's composition in progress
 //	commit-compose, cancel-compose  commit or drop the composition
 //	key <name>                    a key command: submit, delete-backward, delete-forward, delete-word-backward, delete-to-start,
@@ -41,7 +44,7 @@
 //	                              plus the dev core's snapshot prefixed core_, one "name value" line each
 //	keep                          ask the core to keep the last turn's changes, with no button pressed
 //	changebar                     the Keep/Undo bar's phase, buttons (hidden, enabled, or disabled) and rows, as one line
-//	press <keep|undo>             press that button of the bar at its center, as a click does: "ok sent", "ok ignored" when
+//	press <keep|undo|stop>             press that button of the bar at its center, as a click does: "ok sent", "ok ignored" when
 //	                              the button is shown but off, and an error when the bar does not show it
 //	quit                          choose Quit, as the status item's menu and Cmd+Q do: "ok refused" while a turn or change is
 //	                              unresolved, or "ok", after which the shell closes the wire and waits for the core to exit
@@ -110,6 +113,9 @@ init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 		data = d,
 		send = proc(data: rawptr, text: string) -> bool {
 			return popover.submit((^Driver)(data).popover, text)
+		},
+		stop = proc(data: rawptr) -> bool {
+			return popover.stop((^Driver)(data).popover)
 		},
 		changed = proc(data: rawptr) {
 			d := (^Driver)(data)
@@ -258,6 +264,9 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		want_frame(d)
 	}
 	name, rest := split_word(command)
+	if (name == "paste" || name == "selector" || name == "scroll-composer") && !popover.is_visible(d.popover) {
+		return {err = "the popover is not visible"}
+	}
 	switch name {
 	case "host-state":
 		return host_state(d, rest, allocator)
@@ -299,6 +308,30 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		return click(d, rest, allocator)
 	case "type":
 		return type_text(d, rest, allocator)
+	case "paste":
+		text, allocated, ok := strconv.unquote_string(rest)
+		if !ok {
+			return {err = "usage: paste <quoted text>"}
+		}
+		defer if allocated {
+			delete(text)
+		}
+		composer.paste_text(&d.composer, text)
+		return {head = "ok"}
+	case "scroll-composer":
+		delta, ok := strconv.parse_f32(rest)
+		if !ok {
+			return {err = "usage: scroll-composer <points>"}
+		}
+		composer.scroll_text(&d.composer, delta)
+		return {head = "ok"}
+	case "selector":
+		command, ok := composer.command_for_selector(rest)
+		if !ok {
+			return {err = "unknown selector"}
+		}
+		composer.run_command(&d.composer, command)
+		return {head = "ok"}
 	case "compose":
 		return compose_text(d, rest)
 	case "commit-compose", "cancel-compose":
@@ -579,7 +612,7 @@ draw_list :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 		case draw.Quad:
 			append(&lines, fmt.aprintf("quad %v %v %v %v %v", o.rect.x, o.rect.y, o.rect.w, o.rect.h, o.fill, allocator = allocator))
 		case draw.Glyph_Run:
-			append(&lines, fmt.aprintf("glyphs %v %v %v %v ellipsis=%t %q", o.x, o.baseline, o.width, o.style, o.ellipsis, o.text, allocator = allocator))
+			append(&lines, fmt.aprintf("glyphs %v %v %v %v ellipsis=%t %q fill=%v", o.x, o.baseline, o.width, o.style, o.ellipsis, o.text, o.fill, allocator = allocator))
 		case draw.Path:
 			append(&lines, fmt.aprintf("path points=%d closed=%t %v", len(o.points), o.closed, o.fill, allocator = allocator))
 		case draw.Image:
@@ -748,9 +781,21 @@ send_keep :: proc(d: ^Driver) -> Reply {
 	return {head = "ok"}
 }
 
-// press_button presses a button of the Keep/Undo bar at its center, as a click on it does.
+// press_button presses Stop or a Keep/Undo button at its painted center.
 press_button :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
 	name, _ := split_word(args)
+	if name == "stop" {
+		if !popover.is_visible(d.popover) {
+			return {err = "the popover is not visible"}
+		}
+		r := composer.stop_rect(&d.composer)
+		x, y := r.x + r.w / 2, r.y + r.h / 2
+		if !retained.in_top(&d.store, x, y) {
+			return {err = "Stop is not painted in the popover"}
+		}
+		sent := composer.press_stop(&d.composer, x, y)
+		return {head = "ok sent" if sent else "ok ignored"}
+	}
 	button: changebar.Button
 	switch name {
 	case "keep":

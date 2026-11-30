@@ -63,7 +63,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 13 {
+	if len(s.Messages) != 14 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -504,6 +504,7 @@ func TestGoldenTurnMessages(t *testing.T) {
 			CanKeep: true,
 			CanUndo: true,
 		}, specTurnResult},
+		{"stop", wire.TurnStop{}, []byte{2, 0, 0, 0, 14, 0}},
 		{"keep", wire.Keep{}, frame(wire.KindKeep, nil)},
 		{"undo", wire.Undo{}, frame(wire.KindUndo, nil)},
 	} {
@@ -528,6 +529,7 @@ func TestGoldenTurnMessages(t *testing.T) {
 
 func TestVariableLengthRoundTrip(t *testing.T) {
 	for _, msg := range []any{
+		wire.TurnStop{},
 		wire.TurnSubmit{},
 		wire.TurnSubmit{Text: "make a clock ☃ widget"},
 		wire.TurnStatus{State: wire.TurnWorking, Detail: "editing main.go"},

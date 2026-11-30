@@ -1,5 +1,6 @@
 package textfield_test
 
+import "core:strings"
 import "core:testing"
 import "core:unicode/utf8"
 import "../../shell/textfield"
@@ -86,11 +87,11 @@ a_range_outside_the_text_is_clamped :: proc(t: ^testing.T) {
 }
 
 @(test)
-the_field_is_one_line_so_a_newline_becomes_a_space :: proc(t: ^testing.T) {
+the_field_preserves_line_breaks_and_tabs :: proc(t: ^testing.T) {
 	f: textfield.Field
 	field_with(&f, "a\nb\r\nc\td")
 	defer textfield.destroy(&f)
-	expect_text(t, &f, "a b c d")
+	expect_text(t, &f, "a\nb\r\nc\td")
 }
 
 @(test)
@@ -469,12 +470,12 @@ editing_commands_wait_while_text_is_marked :: proc(t: ^testing.T) {
 }
 
 @(test)
-marked_text_is_never_one_line_breaking :: proc(t: ^testing.T) {
+marked_text_preserves_line_breaks :: proc(t: ^testing.T) {
 	f: textfield.Field
 	textfield.init(&f)
 	defer textfield.destroy(&f)
 	textfield.set_marked(&f, "a\nb", textfield.Range{3, 3})
-	expect_text(t, &f, "a b")
+	expect_text(t, &f, "a\nb")
 }
 
 // UTF-16 offsets, which the platform's text input protocol speaks.
@@ -573,7 +574,7 @@ a_field_can_be_set_to_text_with_the_caret_at_the_end :: proc(t: ^testing.T) {
 	textfield.init(&f)
 	defer textfield.destroy(&f)
 	textfield.set_text(&f, "a\nb")
-	expect_text(t, &f, "a b")
+	expect_text(t, &f, "a\nb")
 	expect_caret(t, &f, 3)
 }
 
@@ -599,4 +600,78 @@ text_past_the_limit_is_cut_at_a_character_boundary :: proc(t: ^testing.T) {
 	textfield.delete_backward(&f)
 	textfield.insert(&f, "x")
 	testing.expect(t, len(textfield.display(&f)) <= textfield.MAX_BYTES)
+}
+
+@(test)
+word_commands_stop_at_retained_whitespace_separators :: proc(t: ^testing.T) {
+	separators := [?]string{" ", "\t", "\n", "\r", "\r\n", "\u00A0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200A", "\u2028", "\u2029", "\u202F", "\u205F", "\u3000", " \t\r\n\u2028\u2029 "}
+	for separator in separators {
+		text := strings.concatenate({"abc", separator, "def"}, context.temp_allocator)
+		prefix := strings.concatenate({"abc", separator}, context.temp_allocator)
+		f: textfield.Field
+		field_with(&f, text)
+		defer textfield.destroy(&f)
+		textfield.move(&f, .Word_Left)
+		expect_caret(t, &f, len(prefix))
+		textfield.move(&f, .Word_Right, extend = true)
+		testing.expect_value(t, textfield.selected_text(&f), "def")
+		textfield.move(&f, .Home)
+		textfield.move(&f, .Word_Right)
+		expect_caret(t, &f, 3)
+		textfield.move(&f, .Word_Left, extend = true)
+		testing.expect_value(t, textfield.selected_text(&f), "abc")
+		textfield.move(&f, .End)
+		textfield.delete_word_backward(&f)
+		expect_text(t, &f, prefix)
+		expect_caret(t, &f, len(prefix))
+		textfield.delete_word_backward(&f)
+		expect_text(t, &f, "")
+		expect_caret(t, &f, 0)
+		textfield.move(&f, .Word_Right)
+		textfield.move(&f, .Word_Left)
+		textfield.delete_word_backward(&f)
+		expect_caret(t, &f, 0)
+	}
+}
+
+@(test)
+word_commands_skip_leading_trailing_and_only_separators :: proc(t: ^testing.T) {
+	f: textfield.Field
+	field_with(&f, "\t\nabc\u2028\r\n")
+	defer textfield.destroy(&f)
+	textfield.move(&f, .Word_Left)
+	expect_caret(t, &f, 2)
+	textfield.move(&f, .Home)
+	textfield.move(&f, .Word_Right)
+	expect_caret(t, &f, 5)
+	textfield.move(&f, .Word_Right)
+	expect_caret(t, &f, 10)
+	textfield.set_text(&f, "\t\n\u2029")
+	textfield.move(&f, .Word_Left)
+	expect_caret(t, &f, 0)
+	textfield.move(&f, .Word_Right)
+	expect_caret(t, &f, 5)
+	textfield.delete_word_backward(&f)
+	expect_text(t, &f, "")
+	expect_caret(t, &f, 0)
+}
+
+@(test)
+word_commands_preserve_graphemes_and_compositions :: proc(t: ^testing.T) {
+	f: textfield.Field
+	field_with(&f, "abc\n" + E_ACUTE + FAMILY)
+	defer textfield.destroy(&f)
+	textfield.move(&f, .Word_Left)
+	expect_caret(t, &f, 4)
+	textfield.move(&f, .Word_Right, extend = true)
+	testing.expect_value(t, textfield.selected_text(&f), E_ACUTE + FAMILY)
+	textfield.delete_word_backward(&f)
+	expect_text(t, &f, "abc\n")
+	textfield.set_marked(&f, "日本", {6, 6})
+	textfield.move(&f, .Word_Left)
+	textfield.move(&f, .Word_Right, extend = true)
+	textfield.delete_word_backward(&f)
+	expect_text(t, &f, "abc\n日本")
+	expect_caret(t, &f, 10)
+	testing.expect(t, textfield.has_marked(&f))
 }

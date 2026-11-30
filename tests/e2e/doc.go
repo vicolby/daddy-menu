@@ -60,7 +60,12 @@
 // tests/turn/testdata/fakeagent, whose script is the submitted text (script lines are separated by " ; "). They type
 // into the composer through the test driver, whose `type`, `compose`, `key`, `submit` and `composer` commands drive the
 // same editing model the platform's text input does, and read the running state, status text, and outcome back from the
-// composer and from the draw list. TestReleaseCoreIgnoresTheFakeAgent checks that a core built without the tag never
+// composer and from the draw list. Multiline tests use quoted `paste`, AppKit `selector`, and `scroll-composer` commands;
+// the fake agent's `prompt` verb records the exact request received. `press stop` clicks the painted Stop control and
+// verifies the agent exits while partial widget changes remain available to Keep or Undo.
+// TestNativeComposerReturnKeys sends native Return and keypad Enter events through the AppKit text view, checking
+// Shift inserts a line break, Enter submits unchanged text, and marked compositions keep receiving their key events.
+// TestReleaseCoreIgnoresTheFakeAgent checks that a core built without the tag never
 // starts the helper.
 //
 // # Keep and Undo

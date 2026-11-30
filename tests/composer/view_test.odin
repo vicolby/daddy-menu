@@ -227,7 +227,7 @@ marked_text_is_underlined_and_the_caret_sits_inside_it :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_field_that_cannot_be_edited_is_drawn_dim_with_no_caret :: proc(t: ^testing.T) {
+a_running_request_is_legible_with_no_editing_caret :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
@@ -238,7 +238,7 @@ a_field_that_cannot_be_edited_is_drawn_dim_with_no_caret :: proc(t: ^testing.T) 
 	run, ok := text_run(&v)
 	if testing.expect(t, ok) {
 		testing.expect_value(t, run.text, "add a clock")
-		testing.expect_value(t, run.fill, draw.Fill.Text_Secondary)
+		testing.expect_value(t, run.fill, draw.Fill.Text)
 	}
 	testing.expect_value(t, len(quads(&v, .Text)), 0)
 	box := quads(&v, .Card)
@@ -319,7 +319,7 @@ a_status_too_long_for_the_row_is_cut_with_an_ellipsis :: proc(t: ^testing.T) {
 }
 
 @(test)
-text_longer_than_the_field_scrolls_to_keep_the_caret_in_view :: proc(t: ^testing.T) {
+text_longer_than_the_field_wraps_and_keeps_the_caret_in_view :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
@@ -328,7 +328,7 @@ text_longer_than_the_field_scrolls_to_keep_the_caret_in_view :: proc(t: ^testing
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)
 	run, _ := text_run(&v)
-	testing.expect(t, run.x < g.text_x)
+	testing.expect_value(t, run.x, g.text_x)
 	carets := quads(&v, .Text)
 	if testing.expect_value(t, len(carets), 1) {
 		testing.expect(t, carets[0].rect.x >= g.text_x)
@@ -347,29 +347,21 @@ text_longer_than_the_field_scrolls_to_keep_the_caret_in_view :: proc(t: ^testing
 }
 
 @(test)
-moving_the_caret_back_into_view_scrolls_only_as_far_as_needed :: proc(t: ^testing.T) {
+moving_the_caret_back_to_the_start_scrolls_vertically :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
 	composer.set_focused(&v.c, true)
-	type(&v.rig, strings.repeat("x", 100, context.temp_allocator))
+	type(&v.rig, strings.repeat("x", 4000, context.temp_allocator))
 	paint(&v)
-	g := composer.geometry(&v.c, WIDTH)
-	run_at_end, _ := text_run(&v)
-	// One step left is still in view, so the text does not move.
+	testing.expect(t, v.c.scroll > 0)
+	at_end := v.c.scroll
 	composer.run_command(&v.c, .Move_Left)
 	paint(&v)
-	run, _ := text_run(&v)
-	testing.expect_value(t, run.x, run_at_end.x)
-	// Far enough left to leave the view, the caret lands on the left edge.
-	for _ in 0 ..< 60 {
-		composer.run_command(&v.c, .Move_Left)
-	}
+	testing.expect_value(t, v.c.scroll, at_end)
+	composer.run_command(&v.c, .Move_Home)
 	paint(&v)
-	carets := quads(&v, .Text)
-	if testing.expect_value(t, len(carets), 1) {
-		testing.expect_value(t, carets[0].rect.x, g.text_x)
-	}
+	testing.expect_value(t, v.c.scroll, 0)
 }
 
 @(test)
@@ -380,10 +372,10 @@ a_click_places_the_caret_at_the_nearest_boundary :: proc(t: ^testing.T) {
 	type(&v.rig, "hello")
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)
-	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 10), 1)
-	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 11), 2)
-	testing.expect_value(t, composer.offset_at(&v.c, g.text_x - 20), 0)
-	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 500), 5)
+	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 10, g.text_top), 1)
+	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 11, g.text_top), 2)
+	testing.expect_value(t, composer.offset_at(&v.c, g.text_x - 20, g.text_top), 0)
+	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 500, g.text_top), 5)
 }
 
 @(test)
@@ -398,10 +390,10 @@ a_click_lands_between_graphemes_never_inside_one :: proc(t: ^testing.T) {
 	// The fixed measurer gives the flag two code points, so 14 wide: boundaries at 0, 7, 21 and 28.
 	for x, i in ([?]f32{0, 7, 21, 28}) {
 		offsets := [?]int{0, 1, 1 + len(flag), 2 + len(flag)}
-		testing.expect_value(t, composer.offset_at(&v.c, g.text_x + x), offsets[i])
+		testing.expect_value(t, composer.offset_at(&v.c, g.text_x + x, g.text_top), offsets[i])
 	}
-	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 16), 1 + len(flag))
-	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 12), 1)
+	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 16, g.text_top), 1 + len(flag))
+	testing.expect_value(t, composer.offset_at(&v.c, g.text_x + 12, g.text_top), 1)
 }
 
 @(test)
@@ -412,12 +404,12 @@ clicking_and_dragging_move_the_caret_and_the_selection :: proc(t: ^testing.T) {
 	type(&v.rig, "hello world")
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)
-	composer.click(&v.c, g.text_x + 2 * ADVANCE)
+	composer.click(&v.c, g.text_x + 2 * ADVANCE, g.text_top)
 	testing.expect_value(t, textfield.caret(&v.c.field), 2)
 	testing.expect(t, !textfield.has_selection(&v.c.field))
-	composer.drag(&v.c, g.text_x + 7 * ADVANCE)
+	composer.drag(&v.c, g.text_x + 7 * ADVANCE, g.text_top)
 	testing.expect_value(t, textfield.selected_text(&v.c.field), "llo w")
-	composer.drag(&v.c, g.text_x)
+	composer.drag(&v.c, g.text_x, g.text_top)
 	testing.expect_value(t, textfield.selected_text(&v.c.field), "he")
 }
 
@@ -430,7 +422,7 @@ a_click_ends_a_composition_in_progress_before_moving_the_caret :: proc(t: ^testi
 	composer.set_marked_text(&v.c, "ni", {2, 2})
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)
-	composer.click(&v.c, g.text_x)
+	composer.click(&v.c, g.text_x, g.text_top)
 	testing.expect(t, !textfield.has_marked(&v.c.field))
 	testing.expect_value(t, textfield.display(&v.c.field), "abni")
 	testing.expect_value(t, textfield.caret(&v.c.field), 0)
@@ -455,6 +447,7 @@ the_candidate_window_is_placed_at_the_range_being_composed :: proc(t: ^testing.T
 Counting_Measurer :: struct {
 	fixed:  layout.Fixed_Measurer,
 	widths: int,
+	fitted_bytes: int,
 }
 
 counting_measurer :: proc(c: ^Counting_Measurer) -> layout.Measurer {
@@ -466,7 +459,11 @@ counting_measurer :: proc(c: ^Counting_Measurer) -> layout.Measurer {
 			c.widths += 1
 			return layout.fixed_measurer(&c.fixed).width(&c.fixed, text, style)
 		},
-		fit = inner.fit,
+		fit = proc(data: rawptr, text: string, style: tokens.Text_Style, width: f32) -> int {
+			c := (^Counting_Measurer)(data)
+			c.fitted_bytes += len(text)
+			return layout.fixed_measurer(&c.fixed).fit(&c.fixed, text, style, width)
+		},
 		metrics = inner.metrics,
 	}
 }
@@ -488,9 +485,497 @@ a_click_in_a_long_request_measures_a_few_times_not_once_per_character :: proc(t:
 	g := composer.geometry(&v.c, WIDTH)
 
 	counting.widths = 0
-	got := composer.offset_at(&v.c, g.text_x + 70)
-	// The field is scrolled to its end, so 70 points in is the scroll plus 70, and every character is 7 wide.
-	want := int((v.c.scroll + 70) / ADVANCE + 0.5)
+	got := composer.offset_at(&v.c, g.text_x + 70, g.text_top)
+	// 4000 characters wrap into 87 lines of 46. The first visible line is 81; x=70 selects column 10.
+	want := 3736
 	testing.expect_value(t, got, want)
 	testing.expectf(t, counting.widths <= 64, "a click on 4000 characters measured text %d times", counting.widths)
+}
+
+@(test)
+soft_wrap_caret_affinity_survives_navigation_click_drag_and_ime_queries :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	composer.set_focused(&v.c, true)
+	type(&v.rig, strings.concatenate({strings.repeat("a", 40, context.temp_allocator), " ", strings.repeat("b", 10, context.temp_allocator), " ", strings.repeat("c", 40, context.temp_allocator)}, context.temp_allocator))
+	paint(&v)
+	g := composer.geometry(&v.c, WIDTH)
+	composer.run_command(&v.c, .Move_Up)
+	testing.expect_value(t, textfield.caret(&v.c.field), 52)
+	testing.expect_value(t, composer.range_rect(&v.c, {52, 52}).y, g.text_top + LINE)
+	paint(&v)
+	carets := quads(&v, .Text)
+	if testing.expect_value(t, len(carets), 1) {
+		testing.expect_value(t, carets[0].rect.y, g.text_top + LINE)
+	}
+	composer.run_command(&v.c, .Move_Up)
+	testing.expect_value(t, textfield.caret(&v.c.field), 40)
+	composer.run_command(&v.c, .Select_Down)
+	testing.expect_value(t, textfield.selection(&v.c.field), textfield.Range{40, 52})
+	composer.run_command(&v.c, .Select_Down)
+	testing.expect_value(t, textfield.selection(&v.c.field), textfield.Range{40, 92})
+	composer.click(&v.c, g.text_x + 1000, g.text_top)
+	testing.expect_value(t, textfield.caret(&v.c.field), 41)
+	testing.expect_value(t, composer.first_rect_utf16(&v.c, {41, 41}).y, g.text_top)
+	testing.expect_value(t, composer.first_rect_utf16(&v.c, {41, 42}).y, g.text_top + LINE)
+	composer.drag(&v.c, g.text_x + 1000, g.text_top + LINE)
+	testing.expect_value(t, textfield.selection(&v.c.field), textfield.Range{41, 52})
+	testing.expect_value(t, composer.range_rect(&v.c, {52, 52}).y, g.text_top + LINE)
+	composer.run_command(&v.c, .Move_Down)
+	testing.expect_value(t, textfield.caret(&v.c.field), 63)
+	composer.run_command(&v.c, .Move_Left)
+	testing.expect_value(t, composer.range_rect(&v.c, {62, 62}).y, g.text_top + 2 * LINE)
+}
+
+@(test)
+edits_that_keep_the_caret_preserve_its_visual_wrap_side :: proc(t: ^testing.T) {
+	Case :: struct { action: string, select_forward: bool, length: int }
+	for item in ([?]Case{
+		{"deleteForward:", false, 99},
+		{"deleteToEndOfLine:", false, 100},
+		{"deleteToEndOfParagraph:", false, 46},
+		{"deleteBackward:", true, 96},
+		{"deleteWordBackward:", true, 96},
+		{"deleteToBeginningOfLine:", true, 96},
+		{"deleteToBeginningOfParagraph:", true, 96},
+		{"delete-document-start", true, 96},
+		{"cut", true, 96},
+		{"insert", false, 100},
+		{"mark", false, 100},
+		{"cancel", false, 100},
+	}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.set_focused(&v.c, true)
+		composer.paste_text(&v.c, strings.repeat("x", 100, context.temp_allocator))
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		if item.select_forward {
+			composer.click(&v.c, g.text_x + 4 * ADVANCE, g.text_top + LINE)
+			composer.drag(&v.c, g.text_x + 1000, g.text_top)
+		} else {
+			composer.click(&v.c, g.text_x + 1000, g.text_top)
+		}
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		switch item.action {
+		case "delete-document-start":
+			composer.run_command(&v.c, .Delete_To_Start)
+		case "cut":
+			cut := composer.cut_text(&v.c)
+			testing.expect_value(t, cut, "xxxx")
+			delete(cut)
+		case "insert":
+			composer.insert_text_utf16(&v.c, "", nil)
+		case "mark", "cancel":
+			composer.set_marked_text_utf16(&v.c, "z" if item.action == "cancel" else "", {0, 0})
+			if item.action == "cancel" { composer.cancel_marked_text(&v.c) }
+		case:
+			command, ok := composer.command_for_selector(item.action)
+			if testing.expect(t, ok) { composer.run_command(&v.c, command) }
+		}
+		testing.expect_value(t, textfield.display(&v.c.field), strings.repeat("x", item.length, context.temp_allocator))
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		paint(&v)
+		testing.expect_value(t, v.c.scroll, 0)
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {46, 46}).y, g.text_top)
+		carets := quads(&v, .Text)
+		if testing.expect_value(t, len(carets), 1) {
+			testing.expect_value(t, carets[0].rect.x, g.text_x + 46 * ADVANCE)
+			testing.expect_value(t, carets[0].rect.y, g.text_top)
+		}
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 0)
+	}
+}
+
+@(test)
+rejected_insertions_preserve_wrap_affinity_at_the_size_limit :: proc(t: ^testing.T) {
+	for marked in ([?]bool{false, true}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.paste_text(&v.c, strings.repeat("x", textfield.MAX_BYTES, context.temp_allocator))
+		paint(&v)
+		composer.scroll_text(&v.c, -100000)
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		if marked {
+			composer.set_marked_text_utf16(&v.c, "z", {1, 1})
+		} else {
+			composer.paste_text(&v.c, "z")
+		}
+		paint(&v)
+		testing.expect_value(t, len(textfield.display(&v.c.field)), textfield.MAX_BYTES)
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		testing.expect(t, !textfield.has_marked(&v.c.field))
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {46, 46}).y, g.text_top)
+		composer.run_command(&v.c, .Move_Line_Start)
+		testing.expect_value(t, textfield.caret(&v.c.field), 0)
+	}
+}
+
+@(test)
+accepted_insertions_clear_affinity_when_the_caret_moves :: proc(t: ^testing.T) {
+	for marked in ([?]bool{false, true}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.paste_text(&v.c, strings.repeat("x", 100, context.temp_allocator))
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		text := strings.repeat("z", 46, context.temp_allocator)
+		if marked {
+			composer.set_marked_text_utf16(&v.c, text, {46, 46})
+		} else {
+			composer.insert_text_utf16(&v.c, text, nil)
+		}
+		paint(&v)
+		testing.expect_value(t, textfield.caret(&v.c.field), 92)
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {92, 92}).y, g.text_top + 2 * LINE)
+		testing.expect_value(t, textfield.display(&v.c.field), strings.concatenate({strings.repeat("x", 46, context.temp_allocator), text, strings.repeat("x", 54, context.temp_allocator)}, context.temp_allocator))
+		if marked {
+			composer.cancel_marked_text(&v.c)
+			paint(&v)
+			testing.expect_value(t, textfield.display(&v.c.field), strings.repeat("x", 100, context.temp_allocator))
+			testing.expect_value(t, textfield.caret(&v.c.field), 46)
+			testing.expect_value(t, composer.first_rect_utf16(&v.c, {46, 46}).y, g.text_top + LINE)
+		}
+	}
+}
+
+@(test)
+negative_coordinates_navigate_above_the_scrolled_viewport :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	v.fixed.metrics = {ascent = 20, descent = 4}
+	type(&v.rig, "0\n1\n2\n3\n4\n5\n6\n7\n8\n9")
+	paint(&v)
+	g := composer.geometry(&v.c, WIDTH)
+	composer.click(&v.c, g.text_x, g.text_top)
+	testing.expect_value(t, textfield.caret(&v.c.field), 8)
+	testing.expect_value(t, composer.offset_at(&v.c, g.text_x, g.text_top - g.line_height), 6)
+	composer.run_command(&v.c, .Move_Up)
+	testing.expect_value(t, textfield.caret(&v.c.field), 6)
+	paint(&v)
+	testing.expect_value(t, v.c.scroll, 3 * g.line_height)
+}
+
+@(test)
+line_paragraph_and_document_commands_respect_their_boundaries :: proc(t: ^testing.T) {
+	Case :: struct { selector: string, caret: int, selected: string, text: string }
+	text := strings.concatenate({"abc\r\n", strings.repeat("x", 70, context.temp_allocator), "\rdef"}, context.temp_allocator)
+	cases := [?]Case {
+		{"moveToBeginningOfLine:", 51, "", text},
+		{"moveToLeftEndOfLine:", 51, "", text},
+		{"moveToEndOfLine:", 75, "", text},
+		{"moveToRightEndOfLine:", 75, "", text},
+		{"moveToBeginningOfParagraph:", 5, "", text},
+		{"moveToEndOfParagraph:", 75, "", text},
+		{"moveToBeginningOfDocument:", 0, "", text},
+		{"moveToEndOfDocument:", 79, "", text},
+		{"moveToBeginningOfLineAndModifySelection:", 51, "xxxxxxxxx", text},
+		{"moveToEndOfLineAndModifySelection:", 75, "xxxxxxxxxxxxxxx", text},
+		{"moveToBeginningOfParagraphAndModifySelection:", 5, strings.repeat("x", 55, context.temp_allocator), text},
+		{"moveToEndOfParagraphAndModifySelection:", 75, "xxxxxxxxxxxxxxx", text},
+		{"moveToBeginningOfDocumentAndModifySelection:", 0, text[:60], text},
+		{"moveToEndOfDocumentAndModifySelection:", 79, text[60:], text},
+		{"deleteToBeginningOfLine:", 51, "", strings.concatenate({text[:51], text[60:]}, context.temp_allocator)},
+		{"deleteToEndOfLine:", 60, "", strings.concatenate({text[:60], text[75:]}, context.temp_allocator)},
+		{"deleteToBeginningOfParagraph:", 5, "", strings.concatenate({text[:5], text[60:]}, context.temp_allocator)},
+		{"deleteToEndOfParagraph:", 60, "", strings.concatenate({text[:60], text[75:]}, context.temp_allocator)},
+	}
+	for item in cases {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		type(&v.rig, text)
+		paint(&v)
+		textfield.set_caret_at(&v.c.field, 60)
+		command, ok := composer.command_for_selector(item.selector)
+		if !testing.expectf(t, ok, "%s", item.selector) { continue }
+		composer.run_command(&v.c, command)
+		testing.expect_value(t, textfield.caret(&v.c.field), item.caret)
+		testing.expect_value(t, composer.selected_text(&v.c), item.selected)
+		testing.expect_value(t, textfield.display(&v.c.field), item.text)
+	}
+}
+
+@(test)
+line_deletion_keeps_other_lines_and_waits_for_composition_and_running_turns :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	type(&v.rig, "abc\ndef")
+	paint(&v)
+	command, _ := composer.command_for_selector("deleteToBeginningOfLine:")
+	composer.run_command(&v.c, command)
+	testing.expect_value(t, textfield.display(&v.c.field), "abc\n")
+	composer.run_command(&v.c, command)
+	testing.expect_value(t, textfield.display(&v.c.field), "abc\n")
+	composer.set_marked_text(&v.c, "日本", {6, 6})
+	composer.run_command(&v.c, command)
+	testing.expect_value(t, textfield.display(&v.c.field), "abc\n日本")
+	testing.expect(t, textfield.has_marked(&v.c.field))
+	composer.unmark_text(&v.c)
+	composer.run_command(&v.c, .Select_All)
+	composer.run_command(&v.c, command)
+	testing.expect_value(t, textfield.display(&v.c.field), "")
+	type(&v.rig, "abc\ndef")
+	_ = composer.submit(&v.c)
+	composer.run_command(&v.c, command)
+	testing.expect_value(t, textfield.display(&v.c.field), "abc\ndef")
+}
+
+@(test)
+maximum_multiline_paste_stays_usable_and_can_be_stopped :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	type(&v.rig, strings.repeat("a\n", 32768, context.temp_allocator))
+	paint(&v)
+	testing.expect_value(t, composer.height(&v.c), 6 * LINE + 2 * tokens.FIELD_PADDING_Y + tokens.FIELD_STATUS_GAP + LINE + 2 * tokens.FIELD_INSET)
+	composer.run_command(&v.c, .Move_Up)
+	testing.expect_value(t, textfield.caret(&v.c.field), 65534)
+	testing.expect(t, composer.submit(&v.c))
+	paint(&v)
+	button := composer.stop_rect(&v.c)
+	testing.expect(t, composer.press_stop(&v.c, button.x + button.w / 2, button.y + button.h / 2))
+	testing.expect_value(t, v.stops, 1)
+}
+
+@(test)
+quit_warning_fits_beside_stop_in_every_busy_state :: proc(t: ^testing.T) {
+	// Quit must explain the refusal in full at the standard popover width, even with Stop beside it.
+	for state in ([?]composer.State{.Sending, .Running, .Stopping}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		type(&v.rig, "request")
+		_ = composer.submit(&v.c)
+		if state != .Sending { composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED}) }
+		if state == .Stopping { _ = composer.stop(&v.c) }
+		composer.quit_refused(&v.c)
+		paint(&v)
+		run, ok := status_run(&v)
+		if testing.expect(t, ok) {
+			testing.expect_value(t, run.text, "Wait for the turn before quitting")
+			testing.expect(t, !run.ellipsis)
+			testing.expect(t, run.x + run.width <= composer.stop_rect(&v.c).x - tokens.GAP)
+		}
+		testing.expect_value(t, composer.state(&v.c), state)
+	}
+}
+
+@(test)
+busy_status_draws_only_status_and_stop_labels :: proc(t: ^testing.T) {
+	for state in ([?]composer.State{.Sending, .Running, .Stopping}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		type(&v.rig, "request")
+		_ = composer.submit(&v.c)
+		if state != .Sending { composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED}) }
+		if state == .Stopping { _ = composer.stop(&v.c) }
+		paint(&v)
+		labels := 0
+		for run in runs(&v) {
+			if run.style == .Label {
+				labels += 1
+				testing.expect(t, run.text == composer.status(&v.c).text || run.text == "Stop")
+			}
+		}
+		testing.expect_value(t, labels, 2)
+	}
+}
+
+@(test)
+selection_starting_at_a_soft_wrap_does_not_highlight_the_preceding_row :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	type(&v.rig, strings.repeat("x", 70, context.temp_allocator))
+	paint(&v)
+	g := composer.geometry(&v.c, WIDTH)
+	composer.click(&v.c, g.text_x, g.text_top + LINE)
+	composer.run_command(&v.c, .Select_Right)
+	paint(&v)
+	highlights := quads(&v, .Selection)
+	if testing.expect_value(t, len(highlights), 1) {
+		testing.expect_value(t, highlights[0].rect.y, g.text_top + LINE)
+	}
+}
+
+@(test)
+layout_measurement_work_is_bounded_for_maximum_pastes :: proc(t: ^testing.T) {
+	for text in ([?]string{strings.repeat("x", 65536, context.temp_allocator), strings.repeat("a\n", 32768, context.temp_allocator), strings.repeat("a\u2028", 16384, context.temp_allocator), strings.repeat("a\u2029", 16384, context.temp_allocator)}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		counting := Counting_Measurer{fixed = v.fixed}
+		composer.set_measurer(&v.c, counting_measurer(&counting))
+		type(&v.rig, text)
+		paint(&v)
+		testing.expectf(t, counting.fitted_bytes <= 4 * len(text), "layout measured %d bytes for %d input bytes", counting.fitted_bytes, len(text))
+	}
+}
+
+@(test)
+retained_breaks_share_visual_rows_and_atomic_caret_geometry :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\r", "\n", "\r\n", "\u2028", "\u2029"}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.set_focused(&v.c, true)
+		text := strings.concatenate({"abc", separator, "def"}, context.temp_allocator)
+		type(&v.rig, text)
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		testing.expect_value(t, g.field.h, 2 * LINE + 2 * tokens.FIELD_PADDING_Y)
+		body := make([dynamic]string, context.temp_allocator)
+		for run in runs(&v) {
+			if run.style == .Body { append(&body, run.text) }
+		}
+		if testing.expect_value(t, len(body), 2) {
+			testing.expect_value(t, body[0], "abc")
+			testing.expect_value(t, body[1], "def")
+		}
+		next := 3 + len(separator)
+		testing.expect_value(t, composer.range_rect(&v.c, {3, 3}).y, g.text_top)
+		testing.expect_value(t, composer.range_rect(&v.c, {next, next}).y, g.text_top + LINE)
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {3, 3}).y, g.text_top)
+		next_utf16 := 5 if separator == "\r\n" else 4
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {next_utf16, next_utf16}).y, g.text_top + LINE)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		testing.expect_value(t, textfield.caret(&v.c.field), 3)
+		composer.run_command(&v.c, .Move_Right)
+		testing.expect_value(t, textfield.caret(&v.c.field), next)
+		composer.run_command(&v.c, .Move_Left)
+		testing.expect_value(t, textfield.caret(&v.c.field), 3)
+		composer.run_command(&v.c, .Move_Down)
+		testing.expect_value(t, textfield.caret(&v.c.field), len(text))
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 3)
+		composer.drag(&v.c, g.text_x, g.text_top + LINE)
+		testing.expect_value(t, composer.selected_text(&v.c), separator)
+		paint(&v)
+		highlights := quads(&v, .Selection)
+		if testing.expect_value(t, len(highlights), 1) {
+			testing.expect_value(t, highlights[0].rect.y, g.text_top)
+		}
+		composer.run_command(&v.c, .Delete_Backward)
+		testing.expect_value(t, textfield.display(&v.c.field), "abcdef")
+		paint(&v)
+		testing.expect_value(t, composer.geometry(&v.c, WIDTH).field.h, LINE + 2 * tokens.FIELD_PADDING_Y)
+	}
+}
+
+@(test)
+paragraph_commands_distinguish_line_and_paragraph_separators :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\r", "\n", "\r\n", "\u2028", "\u2029"}) {
+		text := strings.concatenate({"abc", separator, "def"}, context.temp_allocator)
+		prefix := strings.concatenate({"abc", separator}, context.temp_allocator)
+		paragraph_start := 0 if separator == "\u2028" else len(prefix)
+		paragraph_end := len(text) if separator == "\u2028" else 3
+		Case :: struct { selector: string, from: int, to: int, selected: string, text: string }
+		cases := [?]Case {
+			{"moveToBeginningOfParagraph:", len(text), paragraph_start, "", text},
+			{"moveToEndOfParagraph:", 0, paragraph_end, "", text},
+			{"moveToBeginningOfParagraphAndModifySelection:", len(text), paragraph_start, text[paragraph_start:], text},
+			{"moveToEndOfParagraphAndModifySelection:", 0, paragraph_end, text[:paragraph_end], text},
+			{"deleteToBeginningOfParagraph:", len(text), paragraph_start, "", text[:paragraph_start]},
+			{"deleteToEndOfParagraph:", 0, 0, "", text[paragraph_end:]},
+			{"moveToBeginningOfLine:", len(text), len(prefix), "", text},
+			{"moveToEndOfLine:", 0, 3, "", text},
+			{"moveToBeginningOfParagraph:", 0, 0, "", text},
+			{"moveToEndOfParagraph:", len(text), len(text), "", text},
+			{"deleteToBeginningOfParagraph:", paragraph_start, paragraph_start, "", text},
+			{"deleteToEndOfParagraph:", paragraph_end, paragraph_end, "", text},
+		}
+		for item in cases {
+			v: View_Rig
+			view_setup(&v)
+			defer view_teardown(&v)
+			type(&v.rig, text)
+			paint(&v)
+			textfield.set_caret_at(&v.c.field, item.from)
+			command, ok := composer.command_for_selector(item.selector)
+			if !testing.expect(t, ok) { continue }
+			composer.run_command(&v.c, command)
+			testing.expect_value(t, textfield.caret(&v.c.field), item.to)
+			testing.expect_value(t, composer.selected_text(&v.c), item.selected)
+			testing.expect_value(t, textfield.display(&v.c.field), item.text)
+		}
+	}
+}
+
+@(test)
+consecutive_and_trailing_breaks_grow_and_scroll_without_changing_the_request :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\r", "\n", "\r\n", "\u2028", "\u2029"}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		text := strings.concatenate({separator, "abc", separator, separator}, context.temp_allocator)
+		type(&v.rig, text)
+		paint(&v)
+		testing.expect_value(t, composer.geometry(&v.c, WIDTH).field.h, 4 * LINE + 2 * tokens.FIELD_PADDING_Y)
+		composer.run_command(&v.c, .Select_Up)
+		testing.expect_value(t, composer.selected_text(&v.c), separator)
+		composer.run_command(&v.c, .Select_All)
+		text = strings.concatenate({"first", strings.repeat(separator, 8, context.temp_allocator), "last"}, context.temp_allocator)
+		composer.paste_text(&v.c, text)
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		testing.expect_value(t, g.field.h, 6 * LINE + 2 * tokens.FIELD_PADDING_Y)
+		testing.expect_value(t, v.c.scroll, 3 * LINE)
+		testing.expect_value(t, composer.range_rect(&v.c, {len(text), len(text)}).y, g.text_top + 5 * LINE)
+		composer.scroll_text(&v.c, -10000)
+		paint(&v)
+		testing.expect_value(t, v.c.scroll, 0)
+		first, ok := text_run(&v)
+		if testing.expect(t, ok) { testing.expect_value(t, first.text, "first") }
+		testing.expect(t, composer.submit(&v.c))
+		testing.expect_value(t, v.sent[0], text)
+	}
+}
+
+@(test)
+soft_wrap_affinity_survives_both_unicode_hard_breaks :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\u2028", "\u2029"}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		type(&v.rig, strings.concatenate({strings.repeat("a", 60, context.temp_allocator), separator, "end"}, context.temp_allocator))
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		testing.expect_value(t, composer.range_rect(&v.c, {46, 46}).y, g.text_top)
+		composer.run_command(&v.c, .Move_Down)
+		testing.expect_value(t, textfield.caret(&v.c.field), 60)
+		testing.expect_value(t, composer.range_rect(&v.c, {60, 60}).y, g.text_top + LINE)
+		composer.run_command(&v.c, .Move_Down)
+		testing.expect_value(t, textfield.caret(&v.c.field), 66)
+		testing.expect_value(t, composer.range_rect(&v.c, {66, 66}).y, g.text_top + 2 * LINE)
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 60)
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+	}
+}
+
+@(test)
+empty_paragraph_commands_stay_empty :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	for command in ([?]composer.Command{.Move_Paragraph_Start, .Move_Paragraph_End, .Select_Paragraph_Start, .Select_Paragraph_End, .Delete_Paragraph_Start, .Delete_Paragraph_End}) {
+		composer.run_command(&v.c, command)
+		testing.expect_value(t, textfield.display(&v.c.field), "")
+		testing.expect_value(t, textfield.caret(&v.c.field), 0)
+	}
 }

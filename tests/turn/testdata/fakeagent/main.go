@@ -12,6 +12,7 @@
 //	text <message>           send a text update
 //	tool <message>           send a tool update
 //	session <file>           write the session id the request carried to file
+//	prompt <file>            write the exact request text to file
 //	pid <file>               write this process's id to file
 //	signal <file>            create file, telling the test the script reached this line
 //	wait <file>              block until file exists
@@ -70,6 +71,8 @@ func main() {
 			send(map[string]string{"update": verb, "text": arg})
 		case "session":
 			must(os.WriteFile(arg, []byte(req.Session), 0o644))
+		case "prompt":
+			must(os.WriteFile(arg, []byte(req.Prompt), 0o644))
 		case "pid":
 			must(os.WriteFile(arg, []byte(strconv.Itoa(os.Getpid())), 0o644))
 		case "signal":

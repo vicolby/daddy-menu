@@ -13,6 +13,7 @@ Rig :: struct {
 	// connected is whether the next send reaches the core.
 	connected: bool,
 	changed: int,
+	stops: int,
 }
 
 setup :: proc(r: ^Rig) {
@@ -23,6 +24,13 @@ setup :: proc(r: ^Rig) {
 			r := (^Rig)(data)
 			if r.connected {
 				append(&r.sent, strings.clone(text))
+			}
+			return r.connected
+		},
+		stop = proc(data: rawptr) -> bool {
+			r := (^Rig)(data)
+			if r.connected {
+				r.stops += 1
 			}
 			return r.connected
 		},
@@ -99,13 +107,13 @@ an_empty_or_blank_composer_submits_nothing :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_submit_trims_the_text_it_sends :: proc(t: ^testing.T) {
+a_submit_preserves_the_text_it_sends :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)
 	defer teardown(&r)
 	type(&r, "  add a clock \n")
 	testing.expect(t, composer.submit(&r.c))
-	testing.expect_value(t, r.sent[0], "add a clock")
+	testing.expect_value(t, r.sent[0], "  add a clock \n")
 }
 
 @(test)
@@ -532,7 +540,7 @@ a_selection_can_be_cut_and_pasted_over :: proc(t: ^testing.T) {
 	testing.expect_value(t, composer.selected_text(&r.c), "hello world")
 	composer.run_command(&r.c, .Delete_Backward)
 	composer.insert_text(&r.c, "pasted\ntext")
-	testing.expect_value(t, textfield.display(&r.c.field), "pasted text")
+	testing.expect_value(t, textfield.display(&r.c.field), "pasted\ntext")
 }
 
 @(test)
@@ -583,4 +591,44 @@ an_undone_failed_turn_still_says_it_failed_without_the_changes_it_took_back :: p
 	status_is(t, &r, "Failed: the agent failed: boom - partial changes: clock", .Failed)
 	testing.expect(t, composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
 	status_is(t, &r, "Failed: the agent failed: boom", .Failed)
+}
+
+@(test)
+a_stop_waits_for_the_core_and_ignores_late_running_updates :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	testing.expect(t, !composer.stop(&r.c))
+	type(&r, "build a clock")
+	_ = composer.submit(&r.c)
+	testing.expect(t, composer.stop(&r.c))
+	testing.expect(t, !composer.stop(&r.c))
+	testing.expect_value(t, r.stops, 1)
+	testing.expect(t, !composer.editable(&r.c))
+	accepted(&r)
+	composer.apply(&r.c, wire.Turn_Status{state = wire.TURN_WORKING, detail = "late activity"})
+	status_is(t, &r, "Stopping…", .Running)
+	testing.expect_value(t, composer.state(&r.c), composer.State.Stopping)
+	composer.apply(&r.c, wire.Turn_Result{outcome = wire.OUTCOME_STOPPED})
+	status_is(t, &r, "Stopped", .Stopped)
+	testing.expect(t, composer.editable(&r.c))
+	testing.expect_value(t, textfield.display(&r.c.field), "build a clock")
+}
+
+@(test)
+a_stop_that_cannot_reach_the_core_stays_retryable :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	type(&r, "build a clock")
+	_ = composer.submit(&r.c)
+	r.connected = false
+	testing.expect(t, !composer.stop(&r.c))
+	testing.expect_value(t, composer.state(&r.c), composer.State.Sending)
+	r.connected = true
+	testing.expect(t, composer.stop(&r.c))
+	testing.expect_value(t, r.stops, 1)
+	composer.core_lost(&r.c)
+	testing.expect(t, composer.editable(&r.c))
+	status_is(t, &r, "Failed: the core stopped before the turn finished", .Failed)
 }

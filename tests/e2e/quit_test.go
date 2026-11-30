@@ -59,7 +59,7 @@ func TestQuitPreservesRunningAndPendingChangesUntilResolved(t *testing.T) {
 			if reply := d.do("quit"); reply != "ok refused" {
 				t.Fatalf("Quit during a running change: %q", reply)
 			}
-			requireDrawn(t, d, "Wait for the turn to finish before quitting")
+			requireDrawn(t, d, "Wait for the turn before quitting", "Stop")
 			if err := os.WriteFile(release, nil, 0o644); err != nil {
 				t.Fatal(err)
 			}

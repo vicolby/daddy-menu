@@ -111,8 +111,8 @@ the_composer_draws_what_the_turn_messages_changed :: proc(t: ^testing.T) {
 	retained.set_visible(&r.store, true)
 	retained.set_top(&r.store, {
 		data = &r.c,
-		height = proc(data: rawptr) -> f32 {
-			return composer.height((^composer.Composer)(data))
+		height = proc(data: rawptr, width: f32) -> f32 {
+			return composer.height((^composer.Composer)(data), width)
 		},
 		emit = composer.emit_region,
 	})

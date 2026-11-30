@@ -6,7 +6,7 @@ import "../textfield"
 
 // The platform text input protocol, as the composer sees it. A platform text input client speaks UTF-16 ranges of the
 // whole text, which includes the text of a composition in progress, and key presses as selector names. This file is
-// the translation, so the AppKit adapter holds only the calls and none of the text rules, and tests need no window.
+// the range and selector translation; native Return modifiers are handled in platform/text.odin before dispatch.
 
 // selected_range_utf16 is the selection in UTF-16 units, or the caret as an empty range.
 selected_range_utf16 :: proc(c: ^Composer) -> textfield.Range {
@@ -57,9 +57,9 @@ first_rect_utf16 :: proc(c: ^Composer, r: textfield.Range) -> layout.Rect {
 	return range_rect(c, textfield.range_from_utf16(&c.field, r))
 }
 
-// index_at_utf16 is the UTF-16 index of the character boundary nearest to x, a point in the popover.
-index_at_utf16 :: proc(c: ^Composer, x: f32) -> int {
-	return textfield.to_utf16(&c.field, offset_at(c, x))
+// index_at_utf16 is the UTF-16 index of the character boundary nearest to (x, y), a point in the popover.
+index_at_utf16 :: proc(c: ^Composer, x, y: f32) -> int {
+	return textfield.to_utf16(&c.field, offset_at(c, x, y))
 }
 
 @(private)
@@ -71,19 +71,27 @@ bytes_of :: proc(c: ^Composer, r: Maybe(textfield.Range)) -> Maybe(textfield.Ran
 }
 
 // command_for_selector is the command a text input client's selector name asks for, and false for a selector the
-// composer has no use for. A one-line field takes up and down as the start and end of its line.
+// composer has no use for. Up and down navigate visual lines.
 command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 	switch selector {
-	case "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:":
+	case "insertNewline:":
 		return .Submit, true
+	case "insertLineBreak:", "insertNewlineIgnoringFieldEditor:":
+		return .Newline, true
 	case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
 		return .Delete_Backward, true
 	case "deleteForward:":
 		return .Delete_Forward, true
 	case "deleteWordBackward:":
 		return .Delete_Word_Backward, true
-	case "deleteToBeginningOfLine:", "deleteToBeginningOfParagraph:":
-		return .Delete_To_Start, true
+	case "deleteToBeginningOfLine:":
+		return .Delete_Line_Start, true
+	case "deleteToEndOfLine:":
+		return .Delete_Line_End, true
+	case "deleteToBeginningOfParagraph:":
+		return .Delete_Paragraph_Start, true
+	case "deleteToEndOfParagraph:":
+		return .Delete_Paragraph_End, true
 	case "moveLeft:", "moveBackward:":
 		return .Move_Left, true
 	case "moveRight:", "moveForward:":
@@ -92,9 +100,17 @@ command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 		return .Move_Word_Left, true
 	case "moveWordRight:", "moveWordForward:":
 		return .Move_Word_Right, true
-	case "moveToBeginningOfLine:", "moveToBeginningOfParagraph:", "moveToLeftEndOfLine:", "moveUp:", "moveToBeginningOfDocument:":
+	case "moveToBeginningOfLine:", "moveToLeftEndOfLine:":
+		return .Move_Line_Start, true
+	case "moveToBeginningOfParagraph:":
+		return .Move_Paragraph_Start, true
+	case "moveToBeginningOfDocument:":
 		return .Move_Home, true
-	case "moveToEndOfLine:", "moveToEndOfParagraph:", "moveToRightEndOfLine:", "moveDown:", "moveToEndOfDocument:":
+	case "moveToEndOfLine:", "moveToRightEndOfLine:":
+		return .Move_Line_End, true
+	case "moveToEndOfParagraph:":
+		return .Move_Paragraph_End, true
+	case "moveToEndOfDocument:":
 		return .Move_End, true
 	case "moveLeftAndModifySelection:", "moveBackwardAndModifySelection:":
 		return .Select_Left, true
@@ -104,10 +120,26 @@ command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 		return .Select_Word_Left, true
 	case "moveWordRightAndModifySelection:", "moveWordForwardAndModifySelection:":
 		return .Select_Word_Right, true
-	case "moveToBeginningOfLineAndModifySelection:", "moveToBeginningOfParagraphAndModifySelection:", "moveToLeftEndOfLineAndModifySelection:", "moveUpAndModifySelection:", "moveToBeginningOfDocumentAndModifySelection:":
+	case "moveToBeginningOfLineAndModifySelection:", "moveToLeftEndOfLineAndModifySelection:":
+		return .Select_Line_Start, true
+	case "moveToBeginningOfParagraphAndModifySelection:":
+		return .Select_Paragraph_Start, true
+	case "moveToBeginningOfDocumentAndModifySelection:":
 		return .Select_Home, true
-	case "moveToEndOfLineAndModifySelection:", "moveToEndOfParagraphAndModifySelection:", "moveToRightEndOfLineAndModifySelection:", "moveDownAndModifySelection:", "moveToEndOfDocumentAndModifySelection:":
+	case "moveToEndOfLineAndModifySelection:", "moveToRightEndOfLineAndModifySelection:":
+		return .Select_Line_End, true
+	case "moveToEndOfParagraphAndModifySelection:":
+		return .Select_Paragraph_End, true
+	case "moveToEndOfDocumentAndModifySelection:":
 		return .Select_End, true
+	case "moveUp:":
+		return .Move_Up, true
+	case "moveDown:":
+		return .Move_Down, true
+	case "moveUpAndModifySelection:":
+		return .Select_Up, true
+	case "moveDownAndModifySelection:":
+		return .Select_Down, true
 	case "selectAll:":
 		return .Select_All, true
 	}

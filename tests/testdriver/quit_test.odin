@@ -19,7 +19,7 @@ quit_waits_for_the_turn_and_for_an_unresolved_change :: proc(t: ^testing.T) {
 			testing.expect_value(t, say_to(&r, "quit").head, "ok refused")
 			testing.expect(t, !r.d.quit_requested)
 			testing.expect(t, popover.is_visible(&r.p))
-			testing.expect(t, drawn_text(&r, "Wait for the turn to finish before quitting"))
+			testing.expect(t, drawn_text(&r, "Wait for the turn before quitting"))
 			core_says(&r, wire.Turn_Status{state = state})
 		}
 		core_says(&r, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, can_keep = true, can_undo = true})

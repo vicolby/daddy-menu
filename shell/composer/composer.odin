@@ -2,11 +2,10 @@
 // the truth about the turn it starts. The shell owns it, so the extensions never see a keystroke, and it is pure: the
 // platform's text input and the test driver both drive it through the same procs, and it draws through the draw list.
 //
-// Its interface is the committed text, focus, and submit. It hides the caret and selection (package textfield), the
+// Its interface is the committed text, focus, submit, and stop. It hides the caret and selection (package textfield), the
 // marked text of an input method, the key commands, and the turn's state from the core's answers.
 //
-// A turn goes Idle, then Sending once the text has gone to the core, then Running once the core accepted it, then back
-// to Idle with an outcome. While it is Sending or Running the field cannot be edited and a submit does nothing, so the
+// While a turn is in flight, including cancellation, the field cannot be edited and a submit does nothing, so the
 // one turn the core allows at a time is also the one the composer allows. Turn progress and outcomes come from the
 // core's reports; local submit and Quit notices describe shell state. The status line never says a turn changed
 // something the core did not report.
@@ -40,6 +39,8 @@ State :: enum {
 	Sending,
 	// Running is a turn the core accepted, which has not ended.
 	Running,
+	// Stopping stays locked until the core reports the agent has exited.
+	Stopping,
 }
 
 // Tone is what the status line is about, and so the color of its dot.
@@ -56,6 +57,8 @@ Tone :: enum {
 	Not_Started,
 	// Failed is a turn that did not finish.
 	Failed,
+	// Stopped is a turn the user canceled.
+	Stopped,
 }
 
 // Status is the line under the field. The text aliases the composer and is valid until it next changes.
@@ -69,6 +72,8 @@ Host :: struct {
 	data:    rawptr,
 	// send gives the core the text of a submit and reports whether it went. A false means no wire carried it.
 	send:    proc(data: rawptr, text: string) -> bool,
+	// stop asks the core to cancel the running turn.
+	stop:    proc(data: rawptr) -> bool,
 	// changed says that something the composer draws changed, so the window needs a frame.
 	changed: proc(data: rawptr),
 }
@@ -76,18 +81,35 @@ Host :: struct {
 // Command is a key's meaning to a text field, which the platform maps its own key bindings to.
 Command :: enum {
 	Submit,
+	Newline,
 	Delete_Backward,
 	Delete_Forward,
 	Delete_Word_Backward,
 	Delete_To_Start,
+	Delete_Line_Start,
+	Delete_Line_End,
+	Delete_Paragraph_Start,
+	Delete_Paragraph_End,
+	Move_Line_Start,
+	Move_Line_End,
+	Move_Paragraph_Start,
+	Move_Paragraph_End,
+	Select_Line_Start,
+	Select_Line_End,
+	Select_Paragraph_Start,
+	Select_Paragraph_End,
 	Move_Left,
 	Move_Right,
+	Move_Up,
+	Move_Down,
 	Move_Word_Left,
 	Move_Word_Right,
 	Move_Home,
 	Move_End,
 	Select_Left,
 	Select_Right,
+	Select_Up,
+	Select_Down,
 	Select_Word_Left,
 	Select_Word_Right,
 	Select_Home,
@@ -107,9 +129,13 @@ Composer :: struct {
 	// took its partial changes back.
 	failure:     string,
 	focused:     bool,
-	// scroll is how far the text is shifted left to keep the caret in view, and width the popover width last drawn.
+	// scroll is the vertical offset; manual_scroll lets wheel scrolling read text without moving the caret.
 	scroll:      f32,
+	manual_scroll: bool,
+	// preferred_x retains the desired column across short visual lines.
+	preferred_x: Maybe(f32),
 	width:       f32,
+	upstream:    bool,
 }
 
 init :: proc(c: ^Composer, host: Host) {
@@ -136,7 +162,7 @@ status :: proc(c: ^Composer) -> Status {
 }
 
 quit_refused :: proc(c: ^Composer) {
-	set_status(c, .Running, "Wait for the turn to finish before quitting")
+	set_status(c, .Running, "Wait for the turn before quitting")
 	changed(c)
 }
 
@@ -173,7 +199,7 @@ submit :: proc(c: ^Composer) -> bool {
 	}
 	text := textfield.committed(&c.field)
 	defer delete(text)
-	if c.host.send == nil || !c.host.send(c.host.data, strings.trim_space(text)) {
+	if c.host.send == nil || !c.host.send(c.host.data, text) {
 		set_status(c, .Not_Started, "Not started: the core is not connected")
 		changed(c)
 		return false
@@ -184,13 +210,31 @@ submit :: proc(c: ^Composer) -> bool {
 	return true
 }
 
+// stop sends at most one cancellation request and keeps the composer locked until the result.
+stop :: proc(c: ^Composer) -> bool {
+	if c.state != .Sending && c.state != .Running {
+		return false
+	}
+	if c.host.stop == nil || !c.host.stop(c.host.data) {
+		return false
+	}
+	c.state = .Stopping
+	set_status(c, .Running, "Stopping…")
+	changed(c)
+	return true
+}
+
 // insert_text commits text, as typing and pasting and an input method's final text do. replace, if given, is the byte
 // range it replaces, and otherwise it replaces the composition or the selection.
 insert_text :: proc(c: ^Composer, text: string, replace: Maybe(textfield.Range) = nil) {
 	if !editable(c) {
 		return
 	}
+	c.manual_scroll = false
+	c.preferred_x = nil
+	caret := textfield.caret(&c.field)
 	textfield.insert(&c.field, text, replace)
+	c.upstream = c.upstream && textfield.caret(&c.field) == caret
 	changed(c)
 }
 
@@ -209,7 +253,11 @@ set_marked_text :: proc(c: ^Composer, text: string, selected: textfield.Range, r
 	if !editable(c) {
 		return
 	}
+	c.manual_scroll = false
+	c.preferred_x = nil
+	caret := textfield.caret(&c.field)
 	textfield.set_marked(&c.field, text, selected, replace)
+	c.upstream = c.upstream && textfield.caret(&c.field) == caret
 	changed(c)
 }
 
@@ -227,15 +275,24 @@ cancel_marked_text :: proc(c: ^Composer) {
 	if !textfield.has_marked(&c.field) {
 		return
 	}
+	caret := textfield.caret(&c.field)
 	textfield.cancel_marked(&c.field)
+	c.upstream = c.upstream && textfield.caret(&c.field) == caret
 	changed(c)
 }
 
-// run_command is a key command. Submit sends; the deletions edit and so wait while a turn is in flight; the moves and
+// run_command is a key command. Submit sends; text edits wait while a turn is in flight; the moves and
 // selections work at any time, so a request in flight can still be selected and copied.
 run_command :: proc(c: ^Composer, command: Command) {
+	c.manual_scroll = false
+	if command != .Move_Up && command != .Move_Down && command != .Select_Up && command != .Select_Down {
+		c.preferred_x = nil
+	}
 	f := &c.field
 	switch command {
+	case .Newline:
+		insert_text(c, "\n")
+		return
 	case .Submit:
 		_ = submit(c)
 		return
@@ -243,6 +300,7 @@ run_command :: proc(c: ^Composer, command: Command) {
 		if !editable(c) {
 			return
 		}
+		caret := textfield.caret(f)
 		#partial switch command {
 		case .Delete_Backward:
 			textfield.delete_backward(f)
@@ -253,31 +311,55 @@ run_command :: proc(c: ^Composer, command: Command) {
 		case .Delete_To_Start:
 			textfield.delete_to_start(f)
 		}
+		c.upstream = c.upstream && textfield.caret(f) == caret
+	case .Move_Up, .Move_Down, .Select_Up, .Select_Down:
+		move_vertical(c, -1 if command == .Move_Up || command == .Select_Up else 1, command == .Select_Up || command == .Select_Down)
+	case .Move_Line_Start, .Select_Line_Start, .Delete_Line_Start:
+		move_boundary(c, .Line_Start, command == .Select_Line_Start, command == .Delete_Line_Start)
+	case .Move_Line_End, .Select_Line_End, .Delete_Line_End:
+		move_boundary(c, .Line_End, command == .Select_Line_End, command == .Delete_Line_End)
+	case .Move_Paragraph_Start, .Select_Paragraph_Start, .Delete_Paragraph_Start:
+		move_boundary(c, .Paragraph_Start, command == .Select_Paragraph_Start, command == .Delete_Paragraph_Start)
+	case .Move_Paragraph_End, .Select_Paragraph_End, .Delete_Paragraph_End:
+		move_boundary(c, .Paragraph_End, command == .Select_Paragraph_End, command == .Delete_Paragraph_End)
 	case .Move_Left:
+		c.upstream = false
 		textfield.move(f, .Left)
 	case .Move_Right:
+		c.upstream = false
 		textfield.move(f, .Right)
 	case .Move_Word_Left:
+		c.upstream = false
 		textfield.move(f, .Word_Left)
 	case .Move_Word_Right:
+		c.upstream = false
 		textfield.move(f, .Word_Right)
 	case .Move_Home:
+		c.upstream = false
 		textfield.move(f, .Home)
 	case .Move_End:
+		c.upstream = false
 		textfield.move(f, .End)
 	case .Select_Left:
+		c.upstream = false
 		textfield.move(f, .Left, extend = true)
 	case .Select_Right:
+		c.upstream = false
 		textfield.move(f, .Right, extend = true)
 	case .Select_Word_Left:
+		c.upstream = false
 		textfield.move(f, .Word_Left, extend = true)
 	case .Select_Word_Right:
+		c.upstream = false
 		textfield.move(f, .Word_Right, extend = true)
 	case .Select_Home:
+		c.upstream = false
 		textfield.move(f, .Home, extend = true)
 	case .Select_End:
+		c.upstream = false
 		textfield.move(f, .End, extend = true)
 	case .Select_All:
+		c.upstream = false
 		textfield.select_all(f)
 	}
 	changed(c)
@@ -294,7 +376,7 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 		return apply_result(c, m)
 	case wire.Change_Action_Result:
 		return apply_action(c, m)
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Turn_Stop, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
 	}
 	return false
 }
@@ -326,15 +408,21 @@ apply_status :: proc(c: ^Composer, m: wire.Turn_Status) -> bool {
 	}
 	switch m.state {
 	case wire.TURN_ACCEPTED:
+		if c.state == .Stopping {
+			return false
+		}
 		c.state = .Running
 		set_status(c, .Running, WORKING)
 	case wire.TURN_WORKING:
+		if c.state == .Stopping {
+			return false
+		}
 		c.state = .Running
 		if m.detail != "" {
 			set_status(c, .Running, m.detail)
 		}
 	case wire.TURN_REJECTED, wire.TURN_REFUSED:
-		if c.state != .Sending {
+		if c.state != .Sending && c.state != .Stopping {
 			return false
 		}
 		c.state = .Idle
@@ -346,16 +434,15 @@ apply_status :: proc(c: ^Composer, m: wire.Turn_Status) -> bool {
 	return true
 }
 
-// apply_action takes the answer to an Undo. The line that says what the last turn did stops being true once Undo has put
-// the workspace back, so it goes, and the Keep/Undo bar says what happened instead. Nothing else about an answer to Keep
-// or Undo is the composer's: a Keep does not change what the turn did, a refused action leaves it on disk, and a turn
-// that is running has no outcome to take back.
+// Undo invalidates claims about changes on disk without erasing whether the turn failed or was stopped.
 @(private)
 apply_action :: proc(c: ^Composer, m: wire.Change_Action_Result) -> bool {
 	if c.state != .Idle || m.action != wire.ACTION_UNDO || !m.ok || c.tone == .None {
 		return false
 	}
-	if c.tone == .Failed {
+	if c.tone == .Stopped {
+		set_status(c, .Stopped, "Stopped")
+	} else if c.tone == .Failed {
 		reason := strings.concatenate({": ", c.failure}) if c.failure != "" else ""
 		defer delete(reason)
 		set_status(c, .Failed, "Failed", reason)
@@ -378,12 +465,20 @@ apply_result :: proc(c: ^Composer, m: wire.Turn_Result) -> bool {
 	case wire.OUTCOME_CHANGED:
 		// The request is done, so the field is ready for the next.
 		textfield.clear(&c.field)
+		c.upstream = false
+		c.preferred_x = nil
 		c.scroll = 0
 		if names == "" {
 			set_status(c, .Changed, "Changed the workspace")
 		} else {
 			set_status(c, .Changed, "Changed ", names)
 		}
+	case wire.OUTCOME_STOPPED:
+		partial := strings.concatenate({" - partial changes: ", names}) if names != "" else ""
+		defer delete(partial)
+		reason := strings.concatenate({": ", m.detail}) if m.detail != "" else ""
+		defer delete(reason)
+		set_status(c, .Stopped, "Stopped", reason, partial)
 	case wire.OUTCOME_CHANGED_NOTHING:
 		set_status(c, .Nothing, "Changed nothing")
 	case:

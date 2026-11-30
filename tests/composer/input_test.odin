@@ -126,10 +126,10 @@ a_point_maps_to_a_utf16_character_index :: proc(t: ^testing.T) {
 	type(&v.rig, "a😀b")
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)
-	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x), 0)
-	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x + ADVANCE), 1)
-	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x + 2 * ADVANCE), 3)
-	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x + 900), 4)
+	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x, g.text_top), 0)
+	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x + ADVANCE, g.text_top), 1)
+	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x + 2 * ADVANCE, g.text_top), 3)
+	testing.expect_value(t, composer.index_at_utf16(&v.c, g.text_x + 900, g.text_top), 4)
 }
 
 @(test)
@@ -140,13 +140,13 @@ selectors_map_to_commands :: proc(t: ^testing.T) {
 	}
 	cases := [?]Case {
 		{"insertNewline:", .Submit},
-		{"insertLineBreak:", .Submit},
+		{"insertLineBreak:", .Newline},
 		{"deleteBackward:", .Delete_Backward},
 		{"deleteBackwardByDecomposingPreviousCharacter:", .Delete_Backward},
 		{"deleteForward:", .Delete_Forward},
 		{"deleteWordBackward:", .Delete_Word_Backward},
-		{"deleteToBeginningOfLine:", .Delete_To_Start},
-		{"deleteToBeginningOfParagraph:", .Delete_To_Start},
+		{"deleteToBeginningOfLine:", .Delete_Line_Start},
+		{"deleteToBeginningOfParagraph:", .Delete_Paragraph_Start},
 		{"moveLeft:", .Move_Left},
 		{"moveBackward:", .Move_Left},
 		{"moveRight:", .Move_Right},
@@ -155,15 +155,15 @@ selectors_map_to_commands :: proc(t: ^testing.T) {
 		{"moveWordBackward:", .Move_Word_Left},
 		{"moveWordRight:", .Move_Word_Right},
 		{"moveWordForward:", .Move_Word_Right},
-		{"moveToBeginningOfLine:", .Move_Home},
-		{"moveToBeginningOfParagraph:", .Move_Home},
-		{"moveToLeftEndOfLine:", .Move_Home},
-		{"moveUp:", .Move_Home},
+		{"moveToBeginningOfLine:", .Move_Line_Start},
+		{"moveToBeginningOfParagraph:", .Move_Paragraph_Start},
+		{"moveToLeftEndOfLine:", .Move_Line_Start},
+		{"moveUp:", .Move_Up},
 		{"moveToBeginningOfDocument:", .Move_Home},
-		{"moveToEndOfLine:", .Move_End},
-		{"moveToEndOfParagraph:", .Move_End},
-		{"moveToRightEndOfLine:", .Move_End},
-		{"moveDown:", .Move_End},
+		{"moveToEndOfLine:", .Move_Line_End},
+		{"moveToEndOfParagraph:", .Move_Paragraph_End},
+		{"moveToRightEndOfLine:", .Move_Line_End},
+		{"moveDown:", .Move_Down},
 		{"moveToEndOfDocument:", .Move_End},
 		{"moveLeftAndModifySelection:", .Select_Left},
 		{"moveBackwardAndModifySelection:", .Select_Left},
@@ -171,14 +171,14 @@ selectors_map_to_commands :: proc(t: ^testing.T) {
 		{"moveForwardAndModifySelection:", .Select_Right},
 		{"moveWordLeftAndModifySelection:", .Select_Word_Left},
 		{"moveWordRightAndModifySelection:", .Select_Word_Right},
-		{"moveToBeginningOfLineAndModifySelection:", .Select_Home},
-		{"moveToBeginningOfParagraphAndModifySelection:", .Select_Home},
-		{"moveToLeftEndOfLineAndModifySelection:", .Select_Home},
-		{"moveUpAndModifySelection:", .Select_Home},
-		{"moveToEndOfLineAndModifySelection:", .Select_End},
-		{"moveToEndOfParagraphAndModifySelection:", .Select_End},
-		{"moveToRightEndOfLineAndModifySelection:", .Select_End},
-		{"moveDownAndModifySelection:", .Select_End},
+		{"moveToBeginningOfLineAndModifySelection:", .Select_Line_Start},
+		{"moveToBeginningOfParagraphAndModifySelection:", .Select_Paragraph_Start},
+		{"moveToLeftEndOfLineAndModifySelection:", .Select_Line_Start},
+		{"moveUpAndModifySelection:", .Select_Up},
+		{"moveToEndOfLineAndModifySelection:", .Select_Line_End},
+		{"moveToEndOfParagraphAndModifySelection:", .Select_Paragraph_End},
+		{"moveToRightEndOfLineAndModifySelection:", .Select_Line_End},
+		{"moveDownAndModifySelection:", .Select_Down},
 		{"selectAll:", .Select_All},
 	}
 	for c in cases {

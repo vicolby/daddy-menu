@@ -99,6 +99,7 @@ text_view_class :: proc() -> ObjC.Class {
 	add(cls, "mouseDown:", rawptr(text_mouse_down), "v@:@")
 	add(cls, "mouseUp:", rawptr(mouse_up), "v@:@")
 	add(cls, "mouseDragged:", rawptr(text_mouse_dragged), "v@:@")
+	add(cls, "scrollWheel:", rawptr(text_scrolled), "v@:@")
 	add(cls, "insertText:replacementRange:", rawptr(insert_text), "v@:@{_NSRange=QQ}")
 	add(cls, "setMarkedText:selectedRange:replacementRange:", rawptr(set_marked_text), "v@:@{_NSRange=QQ}{_NSRange=QQ}")
 	add(cls, "unmarkText", rawptr(unmark_text), "v@:")
@@ -164,11 +165,20 @@ accepts_first_responder :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> NS.BOOL {
 	return true
 }
 
-// text_key_down gives the key to the input context, which calls back with text, a composition, or a command.
+// AppKit's default bindings do not distinguish Shift+Return from Return, so text_key_down normalizes them here.
+// Marked compositions stay with the input context so Return can confirm them without submitting the request.
 @(private = "file")
 text_key_down :: proc "c" (self: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	context = state.ctx
 	defer free_all(context.temp_allocator)
+	key := intrinsics.objc_send(u16, event, "keyCode")
+	flags := intrinsics.objc_send(NS.UInteger, event, "modifierFlags")
+	if (key == 36 || key == 76) && flags & NS.UInteger((1 << 18) | (1 << 19) | (1 << 20)) == 0 && !has_marked_text(nil, nil) {
+		selector := "insertLineBreak:" if flags & NS.UInteger(1 << 17) != 0 else "insertNewline:"
+		if client().command != nil && client().command(client().data, selector) {
+			return
+		}
+	}
 	input := intrinsics.objc_send(^NS.Object, (^NS.Object)(self), "inputContext")
 	if input != nil && intrinsics.objc_send(NS.BOOL, input, "handleEvent:", event) {
 		return
@@ -342,4 +352,19 @@ do_command :: proc "c" (_: ObjC.id, _: ObjC.SEL, selector: ObjC.SEL) {
 	if name == "cancelOperation:" {
 		hide()
 	}
+}
+
+@(private = "file")
+text_scrolled :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
+	context = state.ctx
+	if state.events.scrolled == nil {
+		return
+	}
+	at := intrinsics.objc_send(NS.Point, event, "locationInWindow")
+	_, height, _ := window_size()
+	delta := f32(intrinsics.objc_send(f64, event, "scrollingDeltaY"))
+	if !intrinsics.objc_send(NS.BOOL, event, "hasPreciseScrollingDeltas") {
+		delta *= 16
+	}
+	state.events.scrolled(state.events.data, f32(at.x), f32(height - f64(at.y)), -delta)
 }

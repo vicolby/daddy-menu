@@ -57,6 +57,20 @@ composer_scenes := [?]Composer_Scene {
 			composer.apply(c, wire.Turn_Status{state = wire.TURN_ACCEPTED})
 			composer.apply(c, wire.Turn_Status{state = wire.TURN_WORKING, detail = "Editing clock/view/main.go"})
 		}},
+	{"composer-stopping", proc(c: ^composer.Composer) {
+			composer.insert_text(c, "Add a clock widget")
+			_ = composer.submit(c)
+			_ = composer.stop(c)
+		}},
+	{"composer-stopped", proc(c: ^composer.Composer) {
+			composer.insert_text(c, "Add a clock widget")
+			_ = composer.submit(c)
+			composer.apply(c, wire.Turn_Result{outcome = wire.OUTCOME_STOPPED})
+		}},
+	{"composer-capped", proc(c: ^composer.Composer) {
+			composer.set_focused(c, true)
+			composer.insert_text(c, "Show several clocks:\nTokyo\nBerlin\nNew York\nLondon\nParis\nManila\nSydney")
+		}},
 	{"composer-changed", proc(c: ^composer.Composer) {
 			composer.set_focused(c, true)
 			composer.insert_text(c, "Add a clock widget")
@@ -102,12 +116,6 @@ every_composer_state_matches_its_reference :: proc(t: ^testing.T) {
 }
 
 expect_composer_reference :: proc(t: ^testing.T, text: ^atlas.Text, scene: Composer_Scene, scale: int, appearance: metal.Appearance) {
-	p: metal.Painter
-	if !testing.expect(t, metal.init(&p, COMPOSER_WIDTH, COMPOSER_HEIGHT, f32(scale), text), "no Metal device, or the shaders do not build") {
-		return
-	}
-	defer metal.destroy(&p)
-	metal.set_appearance(&p, appearance)
 	measurer := layout.core_text_measurer(&text.shaper.styles)
 	store: retained.Store
 	retained.init(&store, measurer, COMPOSER_WIDTH)
@@ -115,19 +123,28 @@ expect_composer_reference :: proc(t: ^testing.T, text: ^atlas.Text, scene: Compo
 	retained.set_visible(&store, true)
 
 	c: composer.Composer
-	composer.init(&c, {data = &store, send = proc(_: rawptr, _: string) -> bool {
-			return true
-		}})
+	composer.init(&c, {
+		data = &store,
+		send = proc(_: rawptr, _: string) -> bool { return true },
+		stop = proc(_: rawptr) -> bool { return true },
+	})
 	defer composer.destroy(&c)
 	composer.set_measurer(&c, measurer)
 	retained.set_top(&store, {
 		data = &c,
-		height = proc(data: rawptr) -> f32 {
-			return composer.height((^composer.Composer)(data))
+		height = proc(data: rawptr, width: f32) -> f32 {
+			return composer.height((^composer.Composer)(data), width)
 		},
 		emit = composer.emit_region,
 	})
 	scene.setup(&c)
+	p: metal.Painter
+	if !testing.expect(t, metal.init(&p, COMPOSER_WIDTH, max(COMPOSER_HEIGHT, composer.height(&c, COMPOSER_WIDTH)), f32(scale), text), "no Metal device, or the shaders do not build") {
+		return
+	}
+	defer metal.destroy(&p)
+	metal.set_appearance(&p, appearance)
+
 	testing.expectf(t, retained.paint(&store, metal.painter(&p), f32(scale)), "%s: nothing painted", scene.name)
 
 	pixels := make([]byte, p.width * p.height * 4)

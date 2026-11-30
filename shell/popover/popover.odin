@@ -112,3 +112,9 @@ undo :: proc(p: ^Popover) -> bool {
 	sync.guard(&p.lock)
 	return p.link.send(p.link.data, wire.Undo{})
 }
+
+// stop cancels the running turn through the core.
+stop :: proc(p: ^Popover) -> bool {
+	sync.guard(&p.lock)
+	return p.link.send(p.link.data, wire.Turn_Stop{})
+}

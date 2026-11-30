@@ -29,6 +29,8 @@ Events :: struct {
 	mouse_released:     proc(data: rawptr, x, y: f32),
 	// mouse_dragged, when set, is the pointer moving with the left button down, after a mouse_pressed.
 	mouse_dragged:      proc(data: rawptr, x, y: f32),
+	// scrolled reports wheel movement in points at a point in the popover.
+	scrolled:           proc(data: rawptr, x, y, delta: f32),
 	// text is the text field the popover's keys and input methods work on.
 	text:               Text_Client,
 }

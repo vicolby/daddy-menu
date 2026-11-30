@@ -1,7 +1,6 @@
 // Package header is the popover's top region: the composer, and the Keep/Undo bar under it. It is the retained store's
 // one Top region, so the widgets below start under both, and it routes a press at a point to the part that owns the point.
-// The composer keeps its height in every state; the bar takes room only while it has something to say, so the widgets
-// move when it appears or goes and at no other time.
+// The composer grows to its line cap; the bar takes room only while it has something to say.
 package header
 
 import "../changebar"
@@ -46,8 +45,9 @@ press_bar :: proc(h: ^Header, x, y: f32) -> bool {
 }
 
 @(private)
-height_of :: proc(data: rawptr) -> f32 {
-	return height((^Header)(data))
+height_of :: proc(data: rawptr, width: f32) -> f32 {
+	h := (^Header)(data)
+	return composer.height(h.composer, width) + changebar.height(h.bar)
 }
 
 @(private)

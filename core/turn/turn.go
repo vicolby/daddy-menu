@@ -39,6 +39,8 @@ type Runner struct {
 
 	mu        sync.Mutex
 	running   bool
+	cancel    context.CancelFunc
+	stopped   bool
 	pending   changesession.Session
 	sessionID string
 }
@@ -57,6 +59,8 @@ func (r *Runner) Handle(ctx context.Context, msg any) bool {
 	switch m := msg.(type) {
 	case wire.TurnSubmit:
 		r.submit(ctx, m.Text)
+	case wire.TurnStop:
+		r.stop()
 	case wire.Keep:
 		r.change(wire.ActionKeep)
 	case wire.Undo:
@@ -71,6 +75,7 @@ func (r *Runner) Handle(ctx context.Context, msg any) bool {
 func (r *Runner) Wait() { r.wg.Wait() }
 
 func (r *Runner) submit(ctx context.Context, text string) {
+	runCtx, cancel := context.WithCancel(ctx)
 	r.mu.Lock()
 	reject := ""
 	switch {
@@ -80,14 +85,20 @@ func (r *Runner) submit(ctx context.Context, text string) {
 		reject = "keep or undo the last turn's changes first"
 	default:
 		r.running = true
+		r.stopped = false
+		r.cancel = cancel
 		r.wg.Add(1)
 	}
 	r.mu.Unlock()
 	if reject != "" {
+		cancel()
 		r.send(wire.TurnStatus{State: wire.TurnRejected, Detail: reject})
 		return
 	}
-	go r.run(ctx, text)
+	go func() {
+		defer cancel()
+		r.run(runCtx, text)
+	}()
 }
 
 func (r *Runner) run(ctx context.Context, text string) {
@@ -97,6 +108,7 @@ func (r *Runner) run(ctx context.Context, text string) {
 	if err != nil {
 		r.mu.Lock()
 		r.running = false
+		r.cancel = nil
 		r.send(wire.TurnStatus{State: wire.TurnRefused, Detail: r.clean.clean(err.Error())})
 		r.mu.Unlock()
 		return
@@ -138,10 +150,29 @@ func (r *Runner) run(ctx context.Context, text string) {
 	if end.SessionID != "" {
 		r.sessionID = end.SessionID
 	}
+	if r.stopped {
+		result.Outcome = wire.OutcomeStopped
+		result.Detail = ""
+		if changesErr != nil {
+			result.Detail = "could not read the changes: " + r.clean.clean(changesErr.Error())
+		}
+	}
 	result.CanKeep, result.CanUndo = open, open
+	r.cancel = nil
 	r.running = false
 	r.send(result)
 	r.mu.Unlock()
+}
+
+// stop requests cancellation without dropping the change session or unlocking the next turn.
+// The agent must exit and be reaped before run reports the final diff.
+func (r *Runner) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running && r.cancel != nil {
+		r.stopped = true
+		r.cancel()
+	}
 }
 
 func (r *Runner) failureDetail(end agent.End) string {

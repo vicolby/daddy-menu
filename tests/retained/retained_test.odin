@@ -233,6 +233,52 @@ a_new_tree_with_one_changed_leaf_damages_only_that_leaf :: proc(t: ^testing.T) {
 }
 
 @(test)
+spliced_status_dots_center_on_the_first_text_line :: proc(t: ^testing.T) {
+	for replace_parent in ([?]bool{false, true}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+
+		for kind, step in ([?]abi.Node_Kind{.Text, .Status, .Text, .Status, .Status}) {
+			before := f.store.counters
+			parent_kind: abi.Node_Kind = .Column if replace_parent && step % 2 == 1 else .Box
+			text := "c\nd" if step == 4 else "a\nb"
+			put(t, &f, "a", encode({
+				{key = 1, kind = .Column, parent = -1},
+				{key = 2, kind = .Text, parent = 0, text = "Above"},
+				{key = 3, kind = parent_kind, parent = 0},
+				{key = 4, kind = kind, parent = 2, text = text, state = u32(abi.Status_State.Stale)},
+				{key = 5, kind = .Status, parent = 0, text = "Unchanged"},
+			}))
+			testing.expect(t, paint(&f))
+			if step > 0 {
+				testing.expect_value(t, f.store.counters.full_layouts, before.full_layouts)
+				testing.expect_value(t, f.store.counters.subtree_layouts - before.subtree_layouts, 1)
+			}
+
+			bounds := rect_of(t, &f, "a", 4)
+			testing.expect_value(t, bounds, layout.Rect{0, 18, WIDTH, 20})
+			dots, lines := 0, 0
+			for op in f.rec.last.list.ops {
+				if quad, ok := op.(draw.Quad); ok && quad.fill == .Status_Stale {
+					dots += 1
+					testing.expect_value(t, quad.rect, layout.Rect{0, 19, 8, 8})
+				}
+				if run, ok := op.(draw.Glyph_Run); ok && run.clip == bounds {
+					testing.expect_value(t, run.x, f32(14) if kind == .Status else f32(0))
+					testing.expect_value(t, run.baseline, f32(26 + lines * 10))
+					testing.expect_value(t, run.text, text[lines * 2:][:1])
+					testing.expect(t, !run.ellipsis)
+					lines += 1
+				}
+			}
+			testing.expect_value(t, dots, 1 if kind == .Status else 0)
+			testing.expect_value(t, lines, 2)
+		}
+	}
+}
+
+@(test)
 a_subtree_layout_matches_laying_the_whole_tree_out :: proc(t: ^testing.T) {
 	spliced, whole: Fixture
 	setup(&spliced)

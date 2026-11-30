@@ -223,6 +223,7 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 			origin := base.nodes[root].rect
 			nodes[i].rect = {sn.rect.x + origin.x, sn.rect.y + origin.y, sn.rect.w, sn.rect.h}
 			nodes[i].run_count = sn.run_count
+			nodes[i].lead = sn.lead
 			for run in sub.runs[sn.first_run:][:sn.run_count] {
 				moved := run
 				moved.node = i

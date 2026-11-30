@@ -1,10 +1,9 @@
 #!/bin/bash
-# Packages an app bundle into a compressed DMG: the same `hdiutil create -srcfolder` image as always, made reliable.
+# Packages an app bundle into a compressed DMG.
 # Usage: release/make-dmg.sh <app-bundle> <volume-name> <out.dmg>
-# `hdiutil create -srcfolder` attaches a scratch image as /Volumes/<volume-name> and detaches it again. That intermittently
-# fails with "Resource busy" (issue 92), most often when another create of the same volume name overlaps, or a leaked scratch
-# attach from an earlier failed try still holds the name. So the scratch image lives in a private directory, and a failed try
-# detaches whatever it left attached there, says why it is retrying, and tries again, at most MAX_TRIES times.
+# A private TMPDIR scopes scratch-image cleanup to this invocation, so concurrent packaging
+# does not detach another invocation's images. Bounded retries allow transient "Resource busy"
+# failures to recover without retrying persistent failures indefinitely.
 set -euo pipefail
 if [ "$#" -ne 3 ]; then echo "usage: $0 <app-bundle> <volume-name> <out.dmg>" >&2; exit 2; fi
 SRC=$1 NAME=$2 OUT=$3

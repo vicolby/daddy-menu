@@ -39,6 +39,7 @@ lines :: proc(c: ^Composer, width: f32) -> [dynamic]Line {
 	bounds := textfield.boundaries(&c.field)
 	defer delete(bounds)
 	start := 0
+	boundary := 0
 	for {
 		end := start
 		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
@@ -46,32 +47,28 @@ lines :: proc(c: ^Composer, width: f32) -> [dynamic]Line {
 		}
 		pos := start
 		for pos < end {
-			n := c.m.fit(c.m.data, text[pos:end], .Body, max(width - tokens.CARET_WIDTH, 0))
-			next := pos
-			for b in bounds {
-				if b > pos + n {
+			for boundary < len(bounds) && bounds[boundary] <= pos {
+				boundary += 1
+			}
+			limit := min(boundary + 31, len(bounds) - 1)
+			n: int
+			for {
+				fit_end := min(bounds[limit], end)
+				n = c.m.fit(c.m.data, text[pos:fit_end], .Body, max(width - tokens.CARET_WIDTH, 0))
+				if n < fit_end - pos || fit_end == end {
 					break
 				}
-				if b > pos {
-					next = b
-				}
+				limit = min(boundary + 2 * (limit - boundary + 1) - 1, len(bounds) - 1)
 			}
-			if next == pos {
-				for b in bounds {
-					if b > pos {
-						next = min(b, end)
-						break
-					}
-				}
+			last := boundary
+			for last + 1 < len(bounds) && bounds[last + 1] <= min(pos + n, end) {
+				last += 1
 			}
-			// Prefer a word boundary without dropping spaces from the editing model.
+			next := min(bounds[last], end)
 			if next < end {
-				for i := len(bounds) - 1; i >= 0; i -= 1 {
+				for i := last; i >= boundary; i -= 1 {
 					b := bounds[i]
-					if b <= pos {
-						break
-					}
-					if b <= next && text[b - 1] == ' ' {
+					if text[b - 1] == ' ' {
 						next = b
 						break
 					}
@@ -95,25 +92,28 @@ lines :: proc(c: ^Composer, width: f32) -> [dynamic]Line {
 }
 
 geometry :: proc(c: ^Composer, width: f32) -> Geometry {
+	g, rows := arrange(c, width)
+	delete(rows)
+	return g
+}
+
+@(private)
+arrange :: proc(c: ^Composer, width: f32) -> (g: Geometry, rows: [dynamic]Line) {
 	body := c.m.metrics(c.m.data, .Body)
 	label := c.m.metrics(c.m.data, .Label)
 	line := body.ascent + body.descent + body.leading
-	g: Geometry
 	g.field = {tokens.FIELD_INSET, tokens.FIELD_INSET, max(width - 2 * tokens.FIELD_INSET, 0), line + 2 * tokens.FIELD_PADDING_Y}
 	g.text_x = g.field.x + tokens.FIELD_PADDING_X
 	g.text_top = g.field.y + tokens.FIELD_PADDING_Y
 	g.baseline = g.text_top + body.ascent
 	g.line_height = line
 	g.inner_width = max(g.field.w - 2 * tokens.FIELD_PADDING_X, 0)
-	if width > 0 {
-		rows := lines(c, g.inner_width)
-		g.field.h = f32(min(len(rows), MAX_LINES)) * line + 2 * tokens.FIELD_PADDING_Y
-		delete(rows)
-	}
+	rows = lines(c, g.inner_width)
+	g.field.h = f32(min(len(rows), MAX_LINES)) * line + 2 * tokens.FIELD_PADDING_Y
 	g.status = {g.text_x, g.field.y + g.field.h + tokens.FIELD_STATUS_GAP, g.inner_width, label.ascent + label.descent + label.leading}
 	g.status_ascent = label.ascent
 	g.height = g.status.y + g.status.h + tokens.FIELD_INSET
-	return g
+	return
 }
 
 height :: proc(c: ^Composer, width: f32 = -1) -> f32 {
@@ -121,9 +121,9 @@ height :: proc(c: ^Composer, width: f32 = -1) -> f32 {
 }
 
 @(private)
-line_at :: proc(rows: []Line, offset: int) -> int {
+line_at :: proc(rows: []Line, offset: int, upstream := false) -> int {
 	for row, i in rows {
-		if offset < row.end || i == len(rows) - 1 || offset < rows[i + 1].start {
+		if offset < row.end || upstream && offset == row.end || i == len(rows) - 1 || offset < rows[i + 1].start {
 			return i
 		}
 	}
@@ -139,12 +139,11 @@ x_at :: proc(c: ^Composer, row: Line, offset: int, x: f32) -> f32 {
 // emit draws only visible lines. Wheel scrolling leaves the caret in place; editing reveals it again.
 emit :: proc(c: ^Composer, width: f32, list: ^draw.Draw_List) {
 	c.width = width
-	g := geometry(c, width)
+	g, rows := arrange(c, width)
 	text := textfield.display(&c.field)
-	rows := lines(c, g.inner_width)
 	defer delete(rows)
 	caret := textfield.caret(&c.field)
-	caret_row := line_at(rows[:], caret)
+	caret_row := line_at(rows[:], caret, c.upstream)
 	visible := g.field.h - 2 * tokens.FIELD_PADDING_Y
 	top := f32(caret_row) * g.line_height
 	if !c.manual_scroll {
@@ -172,11 +171,11 @@ emit :: proc(c: ^Composer, width: f32, list: ^draw.Draw_List) {
 			continue
 		}
 		line := text[row.start:row.end]
-		if textfield.has_selection(&c.field) && sel.end > row.start && sel.start <= row.end {
+		if textfield.has_selection(&c.field) && sel.end > row.start && (sel.start < row.end || sel.start <= row.end && i + 1 < len(rows) && rows[i + 1].start > row.end) {
 			x0, x1 := x_at(c, row, sel.start, g.text_x), x_at(c, row, sel.end, g.text_x)
 			append(&list.ops, draw.Quad{rect = {x0, y, max(x1 - x0, tokens.CARET_WIDTH), g.line_height}, fill = .Selection, clip = clip})
 		}
-		if marked, has := c.field.marked.?; has && marked.end > row.start && marked.start <= row.end {
+		if marked, has := c.field.marked.?; has && marked.end > row.start && marked.start < row.end {
 			x0, x1 := x_at(c, row, marked.start, g.text_x), x_at(c, row, marked.end, g.text_x)
 			append(&list.ops, draw.Quad{rect = {x0, y + g.baseline - g.text_top + 1, x1 - x0, tokens.MARKED_UNDERLINE}, fill = .Text, clip = clip})
 		}
@@ -221,12 +220,10 @@ emit_status :: proc(c: ^Composer, g: Geometry, list: ^draw.Draw_List) {
 		fill   = dot_fill(line.tone),
 		radius = tokens.STATUS_RADIUS,
 	})
-	button := stop_rect(c)
-	locked_width := c.m.width(c.m.data, "Locked", .Label)
-	locked_x := button.x - tokens.GAP - locked_width
+	button := stop_rect_in(c, g)
 	room := max(g.status.w - tokens.STATUS_DOT - tokens.STATUS_GAP, 0)
 	if !editable(c) {
-		room = max(locked_x - tokens.GAP - g.status.x - tokens.STATUS_DOT - tokens.STATUS_GAP, 0)
+		room = max(button.x - tokens.GAP - g.status.x - tokens.STATUS_DOT - tokens.STATUS_GAP, 0)
 	}
 	text, ellipsis := line.text, false
 	shown := c.m.width(c.m.data, text, .Label)
@@ -247,10 +244,6 @@ emit_status :: proc(c: ^Composer, g: Geometry, list: ^draw.Draw_List) {
 		clip     = g.status,
 	})
 	if !editable(c) {
-		append(&list.ops, draw.Glyph_Run {
-			text = "Locked", style = .Label, x = locked_x, baseline = g.status.y + g.status_ascent,
-			width = locked_width, fill = .Text_Secondary, clip = g.status,
-		})
 		append(&list.ops, draw.Quad{rect = button, fill = .Badge, radius = tokens.BUTTON_RADIUS})
 		append(&list.ops, draw.Glyph_Run {
 			text     = "Stop",
@@ -280,20 +273,32 @@ dot_fill :: proc(tone: Tone) -> draw.Fill {
 }
 
 // offset_at maps a point to a grapheme on the visual line under it.
-offset_at :: proc(c: ^Composer, x: f32, y: f32 = -1) -> int {
-	g := geometry(c, c.width)
-	rows := lines(c, g.inner_width)
+offset_at :: proc(c: ^Composer, x, y: f32) -> int {
+	g, rows := arrange(c, c.width)
 	defer delete(rows)
-	point_y := g.text_top if y < 0 else y
-	row_index := clamp(int(math.floor((point_y - g.text_top + c.scroll) / g.line_height)), 0, len(rows) - 1)
-	row := rows[row_index]
+	offset, _ := hit_test(c, g, rows[:], x, y)
+	return offset
+}
+
+@(private)
+hit_test :: proc(c: ^Composer, g: Geometry, rows: []Line, x, y: f32) -> (offset: int, upstream: bool) {
+	row_index := clamp(int(math.floor((y - g.text_top + c.scroll) / g.line_height)), 0, len(rows) - 1)
+	return hit_row(c, g, rows, row_index, x)
+}
+
+@(private)
+hit_row :: proc(c: ^Composer, g: Geometry, rows: []Line, index: int, x: f32) -> (offset: int, upstream: bool) {
+	row := rows[index]
 	bounds := textfield.boundaries(&c.field)
 	defer delete(bounds)
 	best := row.start
 	distance := max(f32)
 	for b in bounds {
-		if b < row.start || b > row.end {
+		if b < row.start {
 			continue
+		}
+		if b > row.end {
+			break
 		}
 		at := x_at(c, row, b, g.text_x)
 		d := abs(at - x)
@@ -301,35 +306,45 @@ offset_at :: proc(c: ^Composer, x: f32, y: f32 = -1) -> int {
 			best, distance = b, d
 		}
 	}
-	return best
+	return best, best == row.end && index + 1 < len(rows) && rows[index + 1].start == best
 }
 
 // range_rect returns the first visual line of a range for the input method's candidate window.
 range_rect :: proc(c: ^Composer, r: textfield.Range) -> layout.Rect {
-	g := geometry(c, c.width)
-	rows := lines(c, g.inner_width)
+	g, rows := arrange(c, c.width)
 	defer delete(rows)
-	i := line_at(rows[:], r.start)
+	i := line_at(rows[:], r.start, c.upstream && r.start == r.end && r.start == textfield.caret(&c.field))
 	row := rows[i]
 	from := x_at(c, row, r.start, g.text_x)
 	to := x_at(c, row, r.end, g.text_x)
 	return {from, g.text_top + f32(i) * g.line_height - c.scroll, max(to - from, 0), g.line_height}
 }
 
-click :: proc(c: ^Composer, x: f32, y: f32 = -1) {
+click :: proc(c: ^Composer, x, y: f32) {
 	c.manual_scroll = false
 	c.preferred_x = nil
 	if textfield.has_marked(&c.field) {
 		textfield.unmark(&c.field)
 	}
-	textfield.set_caret_at(&c.field, offset_at(c, x, y))
+	g, rows := arrange(c, c.width)
+	defer delete(rows)
+	offset, upstream := hit_test(c, g, rows[:], x, y)
+	textfield.set_caret_at(&c.field, offset)
+	c.upstream = upstream
 	changed(c)
 }
 
-drag :: proc(c: ^Composer, x: f32, y: f32 = -1) {
+drag :: proc(c: ^Composer, x, y: f32) {
 	c.manual_scroll = false
 	c.preferred_x = nil
-	textfield.set_caret_at(&c.field, offset_at(c, x, y), extend = true)
+	if textfield.has_marked(&c.field) {
+		return
+	}
+	g, rows := arrange(c, c.width)
+	defer delete(rows)
+	offset, upstream := hit_test(c, g, rows[:], x, y)
+	textfield.set_caret_at(&c.field, offset, extend = true)
+	c.upstream = upstream
 	changed(c)
 }
 
@@ -338,7 +353,11 @@ stop_rect :: proc(c: ^Composer) -> layout.Rect {
 	if editable(c) {
 		return {}
 	}
-	g := geometry(c, c.width)
+	return stop_rect_in(c, geometry(c, c.width))
+}
+
+@(private)
+stop_rect_in :: proc(c: ^Composer, g: Geometry) -> layout.Rect {
 	width := c.m.width(c.m.data, "Stop", .Label) + 2 * tokens.BUTTON_PADDING_X
 	return {g.text_x + g.inner_width - width, g.status.y - tokens.BUTTON_PADDING_Y, width, g.status.h + 2 * tokens.BUTTON_PADDING_Y}
 }
@@ -354,8 +373,7 @@ press_stop :: proc(c: ^Composer, x, y: f32) -> bool {
 
 // scroll_text scrolls in points without changing the selection or the request.
 scroll_text :: proc(c: ^Composer, delta: f32) {
-	g := geometry(c, c.width)
-	rows := lines(c, g.inner_width)
+	g, rows := arrange(c, c.width)
 	defer delete(rows)
 	visible := g.field.h - 2 * tokens.FIELD_PADDING_Y
 	next := clamp(c.scroll + delta, 0, max(f32(len(rows)) * g.line_height - visible, 0))
@@ -378,17 +396,61 @@ move_vertical :: proc(c: ^Composer, direction: int, extend: bool) {
 	if textfield.has_marked(&c.field) {
 		return
 	}
-	g := geometry(c, c.width)
+	g, rows := arrange(c, c.width)
+	defer delete(rows)
 	caret := textfield.caret(&c.field)
-	rect := range_rect(c, {caret, caret})
+	index := line_at(rows[:], caret, c.upstream)
 	if _, has := c.preferred_x.?; !has {
-		c.preferred_x = rect.x
+		c.preferred_x = x_at(c, rows[index], caret, g.text_x)
 	}
 	x, _ := c.preferred_x.?
-	target_y := rect.y + f32(direction) * g.line_height
-	target := offset_at(c, x, target_y)
-	if target_y + c.scroll < g.text_top {
-		target = 0
+	target, upstream := hit_row(c, g, rows[:], clamp(index + direction, 0, len(rows) - 1), x)
+	if index + direction < 0 {
+		target, upstream = 0, false
+	} else if index + direction >= len(rows) {
+		target, upstream = len(textfield.display(&c.field)), false
 	}
 	textfield.set_caret_at(&c.field, target, extend = extend)
+	c.upstream = upstream
+}
+
+@(private)
+Boundary :: enum { Line_Start, Line_End, Paragraph_Start, Paragraph_End }
+
+@(private)
+move_boundary :: proc(c: ^Composer, boundary: Boundary, extend: bool, erase := false) {
+	if textfield.has_marked(&c.field) || erase && !editable(c) {
+		return
+	}
+	if erase && textfield.has_selection(&c.field) {
+		textfield.delete_backward(&c.field)
+		c.upstream = false
+		return
+	}
+	text := textfield.display(&c.field)
+	target := textfield.caret(&c.field)
+	upstream := false
+	switch boundary {
+	case .Line_Start, .Line_End:
+		_, rows := arrange(c, c.width)
+		defer delete(rows)
+		index := line_at(rows[:], target, c.upstream)
+		row := rows[index]
+		target = row.start if boundary == .Line_Start else row.end
+		upstream = boundary == .Line_End && index + 1 < len(rows) && rows[index + 1].start == target
+	case .Paragraph_Start:
+		for target > 0 && text[target - 1] != '\n' && text[target - 1] != '\r' {
+			target -= 1
+		}
+	case .Paragraph_End:
+		for target < len(text) && text[target] != '\n' && text[target] != '\r' {
+			target += 1
+		}
+	}
+	textfield.set_caret_at(&c.field, target, extend = extend || erase)
+	if erase && textfield.has_selection(&c.field) {
+		textfield.delete_backward(&c.field)
+		upstream = false
+	}
+	c.upstream = upstream
 }

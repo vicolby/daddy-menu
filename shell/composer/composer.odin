@@ -87,6 +87,18 @@ Command :: enum {
 	Delete_Forward,
 	Delete_Word_Backward,
 	Delete_To_Start,
+	Delete_Line_Start,
+	Delete_Line_End,
+	Delete_Paragraph_Start,
+	Delete_Paragraph_End,
+	Move_Line_Start,
+	Move_Line_End,
+	Move_Paragraph_Start,
+	Move_Paragraph_End,
+	Select_Line_Start,
+	Select_Line_End,
+	Select_Paragraph_Start,
+	Select_Paragraph_End,
 	Move_Left,
 	Move_Right,
 	Move_Up,
@@ -124,6 +136,7 @@ Composer :: struct {
 	// preferred_x retains the desired column across short visual lines.
 	preferred_x: Maybe(f32),
 	width:       f32,
+	upstream:    bool,
 }
 
 init :: proc(c: ^Composer, host: Host) {
@@ -220,6 +233,7 @@ insert_text :: proc(c: ^Composer, text: string, replace: Maybe(textfield.Range) 
 	}
 	c.manual_scroll = false
 	c.preferred_x = nil
+	c.upstream = false
 	textfield.insert(&c.field, text, replace)
 	changed(c)
 }
@@ -241,6 +255,7 @@ set_marked_text :: proc(c: ^Composer, text: string, selected: textfield.Range, r
 	}
 	c.manual_scroll = false
 	c.preferred_x = nil
+	c.upstream = false
 	textfield.set_marked(&c.field, text, selected, replace)
 	changed(c)
 }
@@ -259,6 +274,7 @@ cancel_marked_text :: proc(c: ^Composer) {
 	if !textfield.has_marked(&c.field) {
 		return
 	}
+	c.upstream = false
 	textfield.cancel_marked(&c.field)
 	changed(c)
 }
@@ -282,6 +298,7 @@ run_command :: proc(c: ^Composer, command: Command) {
 		if !editable(c) {
 			return
 		}
+		c.upstream = false
 		#partial switch command {
 		case .Delete_Backward:
 			textfield.delete_backward(f)
@@ -294,31 +311,52 @@ run_command :: proc(c: ^Composer, command: Command) {
 		}
 	case .Move_Up, .Move_Down, .Select_Up, .Select_Down:
 		move_vertical(c, -1 if command == .Move_Up || command == .Select_Up else 1, command == .Select_Up || command == .Select_Down)
+	case .Move_Line_Start, .Select_Line_Start, .Delete_Line_Start:
+		move_boundary(c, .Line_Start, command == .Select_Line_Start, command == .Delete_Line_Start)
+	case .Move_Line_End, .Select_Line_End, .Delete_Line_End:
+		move_boundary(c, .Line_End, command == .Select_Line_End, command == .Delete_Line_End)
+	case .Move_Paragraph_Start, .Select_Paragraph_Start, .Delete_Paragraph_Start:
+		move_boundary(c, .Paragraph_Start, command == .Select_Paragraph_Start, command == .Delete_Paragraph_Start)
+	case .Move_Paragraph_End, .Select_Paragraph_End, .Delete_Paragraph_End:
+		move_boundary(c, .Paragraph_End, command == .Select_Paragraph_End, command == .Delete_Paragraph_End)
 	case .Move_Left:
+		c.upstream = false
 		textfield.move(f, .Left)
 	case .Move_Right:
+		c.upstream = false
 		textfield.move(f, .Right)
 	case .Move_Word_Left:
+		c.upstream = false
 		textfield.move(f, .Word_Left)
 	case .Move_Word_Right:
+		c.upstream = false
 		textfield.move(f, .Word_Right)
 	case .Move_Home:
+		c.upstream = false
 		textfield.move(f, .Home)
 	case .Move_End:
+		c.upstream = false
 		textfield.move(f, .End)
 	case .Select_Left:
+		c.upstream = false
 		textfield.move(f, .Left, extend = true)
 	case .Select_Right:
+		c.upstream = false
 		textfield.move(f, .Right, extend = true)
 	case .Select_Word_Left:
+		c.upstream = false
 		textfield.move(f, .Word_Left, extend = true)
 	case .Select_Word_Right:
+		c.upstream = false
 		textfield.move(f, .Word_Right, extend = true)
 	case .Select_Home:
+		c.upstream = false
 		textfield.move(f, .Home, extend = true)
 	case .Select_End:
+		c.upstream = false
 		textfield.move(f, .End, extend = true)
 	case .Select_All:
+		c.upstream = false
 		textfield.select_all(f)
 	}
 	changed(c)
@@ -427,6 +465,8 @@ apply_result :: proc(c: ^Composer, m: wire.Turn_Result) -> bool {
 	case wire.OUTCOME_CHANGED:
 		// The request is done, so the field is ready for the next.
 		textfield.clear(&c.field)
+		c.upstream = false
+		c.preferred_x = nil
 		c.scroll = 0
 		if names == "" {
 			set_status(c, .Changed, "Changed the workspace")

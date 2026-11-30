@@ -170,6 +170,14 @@ accepts_first_responder :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> NS.BOOL {
 text_key_down :: proc "c" (self: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	context = state.ctx
 	defer free_all(context.temp_allocator)
+	key := intrinsics.objc_send(u16, event, "keyCode")
+	flags := intrinsics.objc_send(NS.UInteger, event, "modifierFlags")
+	if (key == 36 || key == 76) && flags & NS.UInteger((1 << 18) | (1 << 19) | (1 << 20)) == 0 && !has_marked_text(nil, nil) {
+		selector := "insertLineBreak:" if flags & NS.UInteger(1 << 17) != 0 else "insertNewline:"
+		if client().command != nil && client().command(client().data, selector) {
+			return
+		}
+	}
 	input := intrinsics.objc_send(^NS.Object, (^NS.Object)(self), "inputContext")
 	if input != nil && intrinsics.objc_send(NS.BOOL, input, "handleEvent:", event) {
 		return

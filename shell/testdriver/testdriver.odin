@@ -528,7 +528,7 @@ press_key :: proc(d: ^Driver, args: string, allocator := context.allocator) -> R
 // is_edit is whether command changes the text, which a turn in flight does not allow.
 is_edit :: proc(command: composer.Command) -> bool {
 	#partial switch command {
-	case .Delete_Backward, .Delete_Forward, .Delete_Word_Backward, .Delete_To_Start:
+	case .Newline, .Delete_Backward, .Delete_Forward, .Delete_Word_Backward, .Delete_To_Start, .Delete_Line_Start, .Delete_Line_End, .Delete_Paragraph_Start, .Delete_Paragraph_End:
 		return true
 	}
 	return false

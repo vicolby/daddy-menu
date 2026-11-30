@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -303,7 +304,7 @@ func TestTheComposerWrapsAndGrowsThenScrollsAtSixLines(t *testing.T) {
 	}
 }
 
-func TestTheComposerPreservesPastedLinesAndShiftEnterThenEnterSubmitsUnchanged(t *testing.T) {
+func TestTheComposerPreservesPastedLinesAndLineBreakThenSubmitsUnchanged(t *testing.T) {
 	d := startComposer(t)
 	path := filepath.Join(shortTemp(t), "prompt")
 	text := "  prompt " + path + "\r\ntext first\n\ntext second  "
@@ -313,13 +314,12 @@ func TestTheComposerPreservesPastedLinesAndShiftEnterThenEnterSubmitsUnchanged(t
 	if line := composerLine(d); !strings.Contains(line, "text="+strconv.Quote(text)) {
 		t.Fatalf("paste changed text: %s", line)
 	}
-	// AppKit's Shift+Enter binding emits insertLineBreak:, ordinary Enter insertNewline:.
 	if reply := d.do("selector insertLineBreak:"); reply != "ok" {
-		t.Fatalf("Shift+Enter: %s", reply)
+		t.Fatalf("line break: %s", reply)
 	}
 	text += "\n"
 	if line := composerLine(d); !strings.Contains(line, "state=idle") || !strings.Contains(line, "text="+strconv.Quote(text)) {
-		t.Fatalf("Shift+Enter did not insert a newline: %s", line)
+		t.Fatalf("line-break command did not insert a newline: %s", line)
 	}
 	if reply := d.do("selector insertNewline:"); reply != "ok" {
 		t.Fatalf("Enter: %s", reply)
@@ -346,10 +346,10 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 	waitWidget(t, d, "clock", "clock ", clockText)
 	waitComposer(t, d, "state=running")
 	frame := fullFrame(t, d)
-	if !strings.Contains(frame, `"Locked"`) || !strings.Contains(frame, `"Stop"`) {
-		t.Fatalf("busy composer has no lock and Stop control:\n%s", frame)
+	if strings.Contains(frame, `"Locked"`) || !strings.Contains(frame, `"Stop"`) {
+		t.Fatalf("busy composer should show Stop alone:\n%s", frame)
 	}
-	for _, op := range strings.Split(strings.Split(frame, `"Locked"`)[0], "\n") {
+	for _, op := range strings.Split(frame, "\n") {
 		if strings.Contains(op, " Body ") && !strings.HasSuffix(op, "fill=Text") {
 			t.Fatalf("running request is dimmed: %s", op)
 		}
@@ -452,5 +452,47 @@ func TestComposerWrappingKeepsGraphemesWhole(t *testing.T) {
 	}
 	if len(body) < 2 || body[0] != first || body[1] != "z" {
 		t.Fatalf("wrapping split a grapheme:\n%s", frame)
+	}
+}
+
+func TestNativeComposerReturnKeys(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "odin", "run", "./testdata/composer-native", "-vet", "-strict-style", "-out:"+filepath.Join(t.TempDir(), "composer-native"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native composer Return keys: %v\n%s", err, out)
+	}
+}
+
+func TestComposerLineCommandsKeepUnrelatedLines(t *testing.T) {
+	d := startComposer(t)
+	d.do("paste " + strconv.Quote("abc\ndef"))
+	d.do("selector deleteToBeginningOfLine:")
+	if line := composerLine(d); !strings.Contains(line, `text="abc\n"`) {
+		t.Fatalf("line deletion removed unrelated text: %s", line)
+	}
+	d.do("type def")
+	d.do("selector moveToBeginningOfLine:")
+	if line := composerLine(d); !strings.Contains(line, "caret=4 selection=4,4") {
+		t.Fatalf("line movement crossed a newline: %s", line)
+	}
+	d.do("selector moveToEndOfLineAndModifySelection:")
+	if line := composerLine(d); !strings.Contains(line, "selection=4,7") {
+		t.Fatalf("line selection crossed a newline: %s", line)
+	}
+}
+
+func TestComposerMaximumPasteRemainsResponsive(t *testing.T) {
+	d := startComposer(t)
+	start := time.Now()
+	if reply := d.do("paste " + strconv.Quote(strings.Repeat("a\n", 32768))); reply != "ok" {
+		t.Fatalf("maximum paste: %s", reply)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("maximum paste blocked input for %v", elapsed)
+	}
+	d.do("key move-home")
+	if line := composerLine(d); !strings.Contains(line, "caret=0 selection=0,0") {
+		t.Fatal("maximum paste prevented navigation to the start")
 	}
 }

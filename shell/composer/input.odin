@@ -58,7 +58,7 @@ first_rect_utf16 :: proc(c: ^Composer, r: textfield.Range) -> layout.Rect {
 }
 
 // index_at_utf16 is the UTF-16 index of the character boundary nearest to x, a point in the popover.
-index_at_utf16 :: proc(c: ^Composer, x: f32, y: f32 = -1) -> int {
+index_at_utf16 :: proc(c: ^Composer, x, y: f32) -> int {
 	return textfield.to_utf16(&c.field, offset_at(c, x, y))
 }
 
@@ -84,8 +84,14 @@ command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 		return .Delete_Forward, true
 	case "deleteWordBackward:":
 		return .Delete_Word_Backward, true
-	case "deleteToBeginningOfLine:", "deleteToBeginningOfParagraph:":
-		return .Delete_To_Start, true
+	case "deleteToBeginningOfLine:":
+		return .Delete_Line_Start, true
+	case "deleteToEndOfLine:":
+		return .Delete_Line_End, true
+	case "deleteToBeginningOfParagraph:":
+		return .Delete_Paragraph_Start, true
+	case "deleteToEndOfParagraph:":
+		return .Delete_Paragraph_End, true
 	case "moveLeft:", "moveBackward:":
 		return .Move_Left, true
 	case "moveRight:", "moveForward:":
@@ -94,9 +100,17 @@ command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 		return .Move_Word_Left, true
 	case "moveWordRight:", "moveWordForward:":
 		return .Move_Word_Right, true
-	case "moveToBeginningOfLine:", "moveToBeginningOfParagraph:", "moveToLeftEndOfLine:", "moveToBeginningOfDocument:":
+	case "moveToBeginningOfLine:", "moveToLeftEndOfLine:":
+		return .Move_Line_Start, true
+	case "moveToBeginningOfParagraph:":
+		return .Move_Paragraph_Start, true
+	case "moveToBeginningOfDocument:":
 		return .Move_Home, true
-	case "moveToEndOfLine:", "moveToEndOfParagraph:", "moveToRightEndOfLine:", "moveToEndOfDocument:":
+	case "moveToEndOfLine:", "moveToRightEndOfLine:":
+		return .Move_Line_End, true
+	case "moveToEndOfParagraph:":
+		return .Move_Paragraph_End, true
+	case "moveToEndOfDocument:":
 		return .Move_End, true
 	case "moveLeftAndModifySelection:", "moveBackwardAndModifySelection:":
 		return .Select_Left, true
@@ -106,9 +120,17 @@ command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
 		return .Select_Word_Left, true
 	case "moveWordRightAndModifySelection:", "moveWordForwardAndModifySelection:":
 		return .Select_Word_Right, true
-	case "moveToBeginningOfLineAndModifySelection:", "moveToBeginningOfParagraphAndModifySelection:", "moveToLeftEndOfLineAndModifySelection:", "moveToBeginningOfDocumentAndModifySelection:":
+	case "moveToBeginningOfLineAndModifySelection:", "moveToLeftEndOfLineAndModifySelection:":
+		return .Select_Line_Start, true
+	case "moveToBeginningOfParagraphAndModifySelection:":
+		return .Select_Paragraph_Start, true
+	case "moveToBeginningOfDocumentAndModifySelection:":
 		return .Select_Home, true
-	case "moveToEndOfLineAndModifySelection:", "moveToEndOfParagraphAndModifySelection:", "moveToRightEndOfLineAndModifySelection:", "moveToEndOfDocumentAndModifySelection:":
+	case "moveToEndOfLineAndModifySelection:", "moveToRightEndOfLineAndModifySelection:":
+		return .Select_Line_End, true
+	case "moveToEndOfParagraphAndModifySelection:":
+		return .Select_Paragraph_End, true
+	case "moveToEndOfDocumentAndModifySelection:":
 		return .Select_End, true
 	case "moveUp:":
 		return .Move_Up, true

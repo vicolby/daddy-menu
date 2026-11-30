@@ -10,6 +10,7 @@ import "core:sync"
 import "core:sys/posix"
 import "core:testing"
 import "core:thread"
+import abi "../../shell/abi"
 import "../../shell/popover"
 import "../../shell/retained"
 import "../../shell/session"
@@ -128,6 +129,43 @@ redraw_paints_a_node_an_incremental_frame_left_in_place :: proc(t: ^testing.T) {
 	full := strings.join(say(&r, "draw-list").body, "\n", context.temp_allocator)
 	testing.expect(t, strings.contains(full, `"kept"`), full)
 	testing.expect(t, strings.contains(full, `"new"`), full)
+}
+
+status_tree :: proc(text: string) -> string {
+	data := treegen.encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Status, parent = 0, text = text, state = u32(abi.Status_State.Stale)},
+		{key = 3, kind = .Button, parent = 0, text = "Go", handler = 7},
+	})
+	defer delete(data)
+	return string(hex.encode(data, context.temp_allocator))
+}
+
+@(test)
+a_long_status_is_drawn_whole_on_several_lines_and_pushes_its_siblings_down :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	message := "Refresh failed (Claude usage answered HTTP 429); wait a few minutes, then refresh again or sign in once more"
+	say(&r, "open-popover")
+	testing.expect_value(t, say(&r, strings.concatenate({"put-tree w ", status_tree(message)}, context.temp_allocator)).head, "ok stored")
+	drawn := say(&r, "draw-list").body
+
+	words := make([dynamic]string, context.temp_allocator)
+	baselines := make(map[string]bool, context.temp_allocator)
+	for line in drawn {
+		if !strings.has_prefix(line, "glyphs ") || strings.contains(line, `"Go"`) {
+			continue
+		}
+		testing.expectf(t, !strings.contains(line, "ellipsis=true"), "cut off: %s", line)
+		fields := strings.split(line, " ", context.temp_allocator)
+		baselines[fields[2]] = true
+		quoted := line[strings.index_byte(line, '"') + 1:strings.last_index_byte(line, '"')]
+		append(&words, quoted)
+	}
+	testing.expect_value(t, strings.join(words[:], " ", context.temp_allocator), message)
+	testing.expect(t, len(baselines) > 1, "the message should take more than one line")
 }
 
 @(test)

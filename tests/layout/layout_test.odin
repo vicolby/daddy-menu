@@ -321,7 +321,6 @@ labels_truncate_with_an_ellipsis :: proc(t: ^testing.T) {
 	col := add(&b, .Column, -1)
 	badge := add(&b, .Badge, col, "hello world")
 	button := add(&b, .Button, col, "ab cdef")
-	status := add(&b, .Status, col, "two\nlines")
 	card := add(&b, .Card, col, "a long title")
 	out := lay(t, &b, 60)
 	defer layout.destroy(out)
@@ -332,12 +331,87 @@ labels_truncate_with_an_ellipsis :: proc(t: ^testing.T) {
 	// Button: 40 inside the padding; the cut lands after a space, which is dropped.
 	button_y := out.nodes[button].rect.y
 	expect_run(t, runs_of(out, button)[0], "ab", tokens.BUTTON_PADDING_X, button_y + tokens.BUTTON_PADDING_Y, ellipsis = true)
-	// Status: a label keeps its first line and marks the rest as cut.
-	status_y := out.nodes[status].rect.y
-	expect_run(t, runs_of(out, status)[0], "two", tokens.STATUS_DOT + tokens.STATUS_GAP, status_y, ellipsis = true)
 	// Card: the title is one line inside the padding, and the cut drops a space too.
 	card_y := out.nodes[card].rect.y
 	expect_run(t, runs_of(out, card)[0], "a", tokens.CARD_PADDING, card_y + tokens.CARD_PADDING, ellipsis = true)
+	expect_sane(t, out)
+}
+
+@(test)
+status_text_wraps_beside_its_dot :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	status := add(&b, .Status, col, "aaa bbb ccc\nddd")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	// 100 less the dot and its gap leaves 86, room for eight code points, so "aaa bbb ccc" breaks after "bbb".
+	x := tokens.STATUS_DOT + tokens.STATUS_GAP
+	runs := runs_of(out, status)
+	testing.expect_value(t, len(runs), 3)
+	expect_run(t, runs[0], "aaa bbb", x, 0)
+	expect_run(t, runs[1], "ccc", x, LINE)
+	expect_run(t, runs[2], "ddd", x, 2 * LINE)
+	for run in runs {
+		testing.expect(t, !run.ellipsis)
+	}
+	expect_rect(t, out.nodes[status].rect, {0, 0, 100, 3 * LINE})
+	testing.expect_value(t, out.nodes[status].lead, max(tokens.STATUS_DOT, LINE))
+	expect_sane(t, out)
+}
+
+@(test)
+very_long_status_text_keeps_every_word_and_grows :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	message := "Refresh failed (Claude usage answered HTTP 429); try again in a few minutes or sign in again if it keeps failing"
+	status := add(&b, .Status, col, message)
+	unbroken := add(&b, .Status, col, strings.repeat("x", 300, context.temp_allocator))
+	out := lay(t, &b, 150)
+	defer layout.destroy(out)
+
+	width := 150 - tokens.STATUS_DOT - tokens.STATUS_GAP
+	joined: [dynamic]string
+	defer delete(joined)
+	for run in runs_of(out, status) {
+		testing.expect(t, !run.ellipsis)
+		testing.expect(t, run.width <= width)
+		append(&joined, run.text)
+	}
+	testing.expect_value(t, strings.join(joined[:], " ", context.temp_allocator), message)
+	testing.expect_value(t, out.nodes[status].rect.h, f32(len(joined)) * LINE)
+	testing.expect(t, len(joined) > 1)
+
+	chars := 0
+	for run in runs_of(out, unbroken) {
+		testing.expect(t, !run.ellipsis)
+		testing.expect(t, run.width <= width)
+		chars += len(run.text)
+	}
+	testing.expect_value(t, chars, 300)
+	testing.expect(t, out.nodes[unbroken].rect.h > 10 * LINE)
+	testing.expect_value(t, out.nodes[unbroken].rect.y, out.nodes[status].rect.y + out.nodes[status].rect.h + tokens.GAP)
+	expect_sane(t, out)
+}
+
+@(test)
+status_in_a_row_shrinks_and_wraps :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	status := add(&b, .Status, row, "aaaa bbbb cccc dddd")
+	add(&b, .Badge, row, "ok")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	badge_w := 2 * ADVANCE + 2 * tokens.BADGE_PADDING_X
+	status_w := 100 - tokens.GAP - badge_w
+	expect_rect(t, out.nodes[status].rect, {0, 0, status_w, 4 * LINE})
+	runs := runs_of(out, status)
+	testing.expect_value(t, len(runs), 4)
+	expect_run(t, runs[3], "dddd", tokens.STATUS_DOT + tokens.STATUS_GAP, 3 * LINE)
 	expect_sane(t, out)
 }
 

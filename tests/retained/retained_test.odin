@@ -969,11 +969,13 @@ a_restarting_core_keeps_every_tree_under_a_restarting_banner :: proc(t: ^testing
 	testing.expect_value(t, sum.host, nil)
 	texts := texts_of(t, &f)
 	defer delete(texts)
-	testing.expect_value(t, len(texts), 4)
+	// The banner's status line wraps in the popover's width, so its detail arrives as several runs.
+	testing.expect(t, len(texts) >= 4)
+	last := len(texts)
 	testing.expect_value(t, texts[0], kit.CORE_RESTARTING)
-	testing.expect(t, strings.has_prefix(texts[1], "Showing"))
-	testing.expect_value(t, texts[2], "Alpha real")
-	testing.expect_value(t, texts[3], "Zulu real")
+	testing.expect_value(t, strings.join(texts[1:last - 2], " ", context.temp_allocator), kit.CORE_RESTARTING_DETAIL)
+	testing.expect_value(t, texts[last - 2], "Alpha real")
+	testing.expect_value(t, texts[last - 1], "Zulu real")
 
 	// A second restart changes nothing the banner says.
 	session.push_core_change(&inbox, .Restarting, "core exited before listening")

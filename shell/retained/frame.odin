@@ -408,7 +408,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 		if !touches(rect, damage) {
 			continue
 		}
-		kit.emit(view, node, rect, list)
+		kit.emit(view, node, rect, placed.lead, list)
 		for run in tree.runs[placed.first_run:][:placed.run_count] {
 			append(&list.ops, draw.Glyph_Run {
 				text     = run.text,

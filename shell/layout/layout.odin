@@ -3,7 +3,7 @@
 //
 // Box and column stack their children, box with no gap; a row places them side by side.
 // Children of a stack take its full width. A row gives each child its preferred width, shares what is left among the
-// children that grow (containers and progress), and when space runs short shrinks text and containers before labels.
+// children that grow (containers and progress), and when space runs short shrinks text, statuses, and containers before labels.
 // Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
 // the height of its lines; card titles and badge and button labels stay on one line and end in an ellipsis when cut short.
 // Children of a leaf kind take no space and carry no runs.

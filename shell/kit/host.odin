@@ -70,9 +70,8 @@ CORE_DOWN :: "Core is down"
 // RECOVERY is how a person brings a down core back. The supervisor has stopped trying, so only a new shell does.
 RECOVERY :: "Quit Daddy Menu and open it again to start the core"
 
-// banner_tree encodes the banner of a core state: a card titled by the state. A restarting core gets one status line. A
-// down core gets the recovery text, then reason, why the supervisor gave up, as text lines that wrap, since a status
-// line would cut the recovery text short. The result is the caller's.
+// banner_tree encodes the banner of a core state: a card titled by the state. A restarting core gets one status node.
+// A down core gets the recovery text, then reason, why the supervisor gave up, as text nodes. The result is the caller's.
 banner_tree :: proc(banner: Core_Banner, reason: string, allocator := context.allocator) -> []byte {
 	Line :: struct {
 		kind:  abi.Node_Kind,

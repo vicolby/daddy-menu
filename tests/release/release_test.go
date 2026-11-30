@@ -74,7 +74,7 @@ func TestVerificationRefusesADevBundle(t *testing.T) {
 	dev := filepath.Join(dir, "Daddy Menu.app")
 	mustRun(t, "make", "bundle", "BUNDLE="+dev)
 	dmg := filepath.Join(dir, "dev.dmg")
-	mustRun(t, "hdiutil", "create", "-volname", "Daddy Menu", "-srcfolder", dev, "-ov", "-format", "UDZO", dmg)
+	mustRun(t, "release/make-dmg.sh", dev, "Daddy Menu", dmg)
 	out, err := run(t, "make", "verify-release", "VERSION="+version, "RELEASE_DMG="+dmg)
 	if err == nil {
 		t.Fatalf("a dev bundle passed release verification:\n%s", out)
@@ -307,5 +307,147 @@ func TestReleaseWorkflowUsesTheTapSecret(t *testing.T) {
 	}
 	if tapToken != "${{ secrets.HOMEBREW_TAP_TOKEN }}" {
 		t.Errorf("the tap token comes from %q", tapToken)
+	}
+}
+
+// hdiutil create intermittently fails with "Resource busy" (issue 92). Packaging retries a bounded number of times,
+// says why, and gives up with the hdiutil error when it keeps failing.
+func TestDMGPackagingRetriesABusyCreateBoundedly(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "Daddy Menu.app")
+	if err := os.MkdirAll(filepath.Join(app, "Contents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "Contents", "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fails the first FAILS creates, counted in a file, then behaves.
+	shim := `#!/bin/bash
+case "$1" in
+create)
+  n=$(cat "$DMG_ATTEMPTS" 2>/dev/null || echo 0)
+  echo $((n+1)) > "$DMG_ATTEMPTS"
+  if [ "$n" -lt "$FAILS" ]; then
+    echo 'hdiutil: create failed - Resource busy' >&2
+    echo 'hdiutil: test diagnostic is deprecated' >&2
+    exit 1
+  fi
+  printf 'fixture image\n' > "${!#}" ;;
+info) exit 0 ;;
+*) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "hdiutil"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DMG_ATTEMPTS", filepath.Join(dir, "n"))
+	dmg := filepath.Join(dir, "out.dmg")
+
+	t.Setenv("FAILS", "3")
+	out := mustRun(t, "release/make-dmg.sh", app, "Daddy Menu", dmg)
+	if !strings.Contains(out, "Resource busy") || !strings.Contains(out, "retrying") || !strings.Contains(out, "hdiutil: test diagnostic is deprecated") {
+		t.Fatalf("the retry did not say why:\n%s", out)
+	}
+	if image, err := os.ReadFile(dmg); err != nil || string(image) != "fixture image\n" {
+		t.Fatalf("packaging output = %q, err=%v; want the successful create's image", image, err)
+	}
+	if attempts, err := os.ReadFile(filepath.Join(dir, "n")); err != nil || string(attempts) != "4\n" {
+		t.Fatalf("create attempts = %q, err=%v; want recovery on attempt 4", attempts, err)
+	}
+
+	if err := os.Remove(filepath.Join(dir, "n")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAILS", "99")
+	out, err := run(t, "release/make-dmg.sh", app, "Daddy Menu", filepath.Join(dir, "never.dmg"))
+	if err == nil || !strings.Contains(out, "giving up") || !strings.Contains(out, "Resource busy") || !strings.Contains(out, "hdiutil: test diagnostic is deprecated") {
+		t.Fatalf("a create that keeps failing must stop after the bound and report why: err=%v\n%s", err, out)
+	}
+	if attempts, err := os.ReadFile(filepath.Join(dir, "n")); err != nil || string(attempts) != "4\n" {
+		t.Fatalf("create attempts = %q, err=%v; want the fixed budget of 4", attempts, err)
+	}
+}
+
+func TestVerificationDetachesRejectedImages(t *testing.T) {
+	for _, image := range []string{"missing-app", "missing-shell"} {
+		t.Run(image, func(t *testing.T) {
+			for _, state := range []struct {
+				name       string
+				busy       string
+				wantNormal int
+				wantForced bool
+			}{
+				{"immediate", "0", 1, false},
+				{"delayed", "2", 3, false},
+				{"exhausted", "99", 5, true},
+			} {
+				t.Run(state.name, func(t *testing.T) {
+					dir := t.TempDir()
+					bin := filepath.Join(dir, "bin")
+					if err := os.Mkdir(bin, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					for name, script := range map[string]string{
+						"hdiutil": `#!/bin/sh
+case "$1" in
+attach)
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = -mountpoint ]; then
+      if [ "$IMAGE_CONTENTS" = missing-shell ]; then mkdir "$2/Daddy Menu.app"; fi
+      exit 0
+    fi
+    shift
+  done
+  exit 1 ;;
+detach)
+  case " $* " in
+    *" -force "*) echo force >> "$DETACH_LOG"; exit 0 ;;
+  esac
+  echo normal >> "$DETACH_LOG"
+  if [ "$(wc -l < "$DETACH_LOG")" -le "$BUSY_DETACHES" ]; then exit 1; fi
+  exit 0 ;;
+*) exit 1 ;;
+esac
+`,
+						"pkill": "#!/bin/sh\nexit 0\n",
+						"sleep": "#!/bin/sh\nexit 0\n",
+					} {
+						if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					log := filepath.Join(dir, "detach.log")
+					t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+					t.Setenv("TMPDIR", dir)
+					t.Setenv("DETACH_LOG", log)
+					t.Setenv("BUSY_DETACHES", state.busy)
+					t.Setenv("IMAGE_CONTENTS", image)
+					dmg := filepath.Join(dir, "fixture.dmg")
+					if err := os.WriteFile(dmg, nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					out, err := run(t, "release/verify.sh", dmg, version, bundleID, "26.0")
+					wantFailure := "the DMG holds no Daddy Menu.app"
+					if image == "missing-shell" {
+						wantFailure = "no shell executable"
+					}
+					if err == nil || !strings.Contains(out, wantFailure) {
+						t.Fatalf("verify-release = %v\n%s\nwant %q", err, out, wantFailure)
+					}
+					want := strings.Repeat("normal\n", state.wantNormal)
+					if state.wantForced {
+						want += "force\n"
+					}
+					if got, err := os.ReadFile(log); err != nil || string(got) != want {
+						t.Fatalf("detach calls = %q, err=%v; want %q", got, err, want)
+					}
+				})
+			}
+		})
 	}
 }

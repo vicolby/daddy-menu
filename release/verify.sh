@@ -21,11 +21,15 @@ MOUNT="$WORK/mnt"
 SHELL_PID=
 mkdir -p "$MOUNT"
 cleanup() {
+  local detached=false
   if [ -n "$SHELL_PID" ]; then kill "$SHELL_PID" 2>/dev/null || true; wait "$SHELL_PID" 2>/dev/null || true; fi
   pkill -f "$MOUNT/" 2>/dev/null || true
   # A just-killed shell or Spotlight can still hold the volume for a moment: retry the detach, bounded, then force it.
-  for _ in 1 2 3 4 5; do hdiutil detach "$MOUNT" -quiet 2>/dev/null && break; sleep 1; done || true
-  [ -d "$MOUNT/Daddy Menu.app" ] && hdiutil detach "$MOUNT" -force -quiet 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    if hdiutil detach "$MOUNT" -quiet 2>/dev/null; then detached=true; break; fi
+    sleep 1
+  done
+  [ "$detached" = true ] || hdiutil detach "$MOUNT" -force -quiet 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT

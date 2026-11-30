@@ -8,7 +8,7 @@
 set -euo pipefail
 if [ "$#" -ne 3 ]; then echo "usage: $0 <app-bundle> <volume-name> <out.dmg>" >&2; exit 2; fi
 SRC=$1 NAME=$2 OUT=$3
-MAX_TRIES=${DMG_MAX_TRIES:-4}
+MAX_TRIES=4
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/dm-dmg.XXXXXX")
 WORK=$(cd "$WORK" && pwd -P)
 
@@ -28,7 +28,6 @@ while :; do
   if err=$(TMPDIR="$WORK" hdiutil create -volname "$NAME" -srcfolder "$SRC" -ov -format UDZO "$OUT" 2>&1 >/dev/null); then
     exit 0
   fi
-  err=$(grep -v "is deprecated" <<<"$err" || true)
   if [ "$try" -ge "$MAX_TRIES" ]; then
     echo "make-dmg: hdiutil create failed on try $try of $MAX_TRIES, giving up: $err" >&2
     exit 1

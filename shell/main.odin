@@ -143,6 +143,9 @@ main :: proc() {
 		tray_clicked = proc(data: rawptr) {
 			popover.tray_clicked(&(^Core)(data).popover)
 		},
+		quit = proc(data: rawptr) {
+			quit((^Core)(data))
+		},
 		visibility_changed = proc(data: rawptr, visible: bool) {
 			core := (^Core)(data)
 			metal.set_visible(&core.painter, visible)
@@ -187,6 +190,22 @@ main :: proc() {
 		},
 		text = text_client(&core),
 	})
+}
+
+// quit asks to end the shell and the core. The status item's Quit and Cmd+Q in the focused popover both come here.
+quit :: proc(core: ^Core) {
+	if !session.request_quit(&core.inbox, &core.store, &core.composer, &core.bar, &core.popover) {
+		return
+	}
+	stop(core)
+	os.exit(0)
+}
+
+// stop ends the core for good, with the wire closed first so it leaves on its own, and removes the socket it listened on.
+stop :: proc(core: ^Core) {
+	supervisor.shutdown(&core.supervisor)
+	_ = os.remove(core.socket)
+	_ = os.remove(core.dir)
 }
 
 // paint draws the next frame of the retained store into the popover, if it is open.
@@ -323,6 +342,8 @@ text_client :: proc(core: ^Core) -> platform.Text_Client {
 				}
 			case "v":
 				composer.paste_text(c, platform.pasteboard_text(context.temp_allocator))
+			case "q":
+				quit((^Core)(data))
 			case:
 				return false
 			}

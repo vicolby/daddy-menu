@@ -2,9 +2,9 @@
 // offers Keep and Undo. The shell owns it, and it is pure: the platform's mouse and the test driver both drive it through
 // the same procs, and it draws through the draw list.
 //
-// Its interface is two messages in and two buttons out. What it shows comes only from the core's turn result, which is
-// derived from the change session's diff on disk, and from the core's answer to a Keep or an Undo. It never receives the
-// agent's words, so it cannot report them. It hides the row layout, the button states, and the wording.
+// Its change list comes only from the core's turn result, derived from the change session's diff on disk. Notices report
+// the core's answer to Keep or Undo, or local action and Quit refusals. It never receives the agent's words, so it cannot
+// report them. It hides the row layout, the button states, and the wording.
 //
 // A bar is None until a turn leaves something on disk to decide about. Then it is Pending, naming each created, updated
 // and removed extension, layout and file, and offering the buttons the core says are available. Undo is offered whenever
@@ -110,6 +110,11 @@ set_measurer :: proc(b: ^Bar, m: layout.Measurer) {
 
 phase :: proc(b: ^Bar) -> Phase {
 	return b.phase
+}
+
+quit_refused :: proc(b: ^Bar) {
+	set_notice(b, .Failed, "Keep or Undo the changes before quitting")
+	changed(b)
 }
 
 // lines are the rows the bar shows, which alias the bar and are valid until it next changes.

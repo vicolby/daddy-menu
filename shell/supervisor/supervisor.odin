@@ -16,6 +16,9 @@ STABLE_AFTER :: 60 * time.Second
 CONNECT_TIMEOUT :: 5 * time.Second
 CONNECT_RETRY :: 5 * time.Millisecond
 HANDSHAKE_TIMEOUT :: 5 * time.Second
+// SHUTDOWN_GRACE is how long shutdown lets the core leave after the wire closes before it stops it.
+SHUTDOWN_GRACE :: 2 * time.Second
+SHUTDOWN_POLL :: 20 * time.Millisecond
 
 // Clock is time as a dependency.
 Clock :: struct {
@@ -57,7 +60,7 @@ State_Kind :: enum {
 // State is what the supervisor can truthfully say about the core.
 // Connected carries version and pid.
 // Restarting carries attempt, delay, and reason.
-// Down is terminal and carries reason. It is reported when a restart would wait the backoff cap, and when the core is refused.
+// Down is terminal and carries reason. It is reported when a restart would wait the backoff cap, the core is refused, or shutdown is called.
 // reason is valid until the next call to next.
 State :: struct {
 	kind:    State_Kind,
@@ -75,7 +78,7 @@ Event :: union {
 }
 
 // Supervisor is driven by one thread calling next.
-// send may be called from any other thread: lock orders it against the wire opening and closing.
+// send and shutdown may be called from any other thread: lock orders wire opening and closing and every spawner operation.
 Supervisor :: struct {
 	lock:            sync.Mutex,
 	clock:           Clock,
@@ -89,6 +92,8 @@ Supervisor :: struct {
 	connected_at:    time.Duration,
 	backoff_initial: time.Duration,
 	backoff_cap:     time.Duration,
+	// stopped is set by shutdown, after which no core is spawned or restarted.
+	stopped:         bool,
 	reason_buf:      [256]byte,
 }
 
@@ -110,18 +115,54 @@ set_backoff :: proc(s: ^Supervisor, initial, cap: time.Duration) {
 	s.backoff_cap = cap
 }
 
+// shutdown ends the core for good, for a shell that is quitting. It closes the wire, which the core takes as the shell
+// leaving, waits up to SHUTDOWN_GRACE for it to go, then stops it if it has not. It is safe to call from any thread, and
+// after it next only reports Down: nothing is spawned or restarted again.
+shutdown :: proc(s: ^Supervisor) {
+	sync.guard(&s.lock)
+	s.stopped = true
+	if s.conn.procedure != nil {
+		io.close(s.conn)
+		s.conn = {}
+	}
+	if s.pid != 0 {
+		deadline := s.clock.now(s.clock.data) + SHUTDOWN_GRACE
+		for !s.spawner.exited(s.spawner.data, s.pid) {
+			if s.clock.now(s.clock.data) >= deadline {
+				s.spawner.stop(s.spawner.data, s.pid)
+				break
+			}
+			s.clock.sleep(s.clock.data, SHUTDOWN_POLL)
+		}
+		s.pid = 0
+	}
+	s.state = State {
+		kind   = .Down,
+		reason = "the shell is quitting",
+	}
+}
+
 // next blocks until the next message or change of state and returns it.
 // It starts the core on the first call, waits out each backoff, and restarts the core when the wire drops.
 // Once it returns a Down state it keeps returning that state and does nothing else.
 next :: proc(s: ^Supervisor) -> Event {
-	switch s.state.kind {
+	state: State
+	conn: io.Stream
+	{
+		sync.guard(&s.lock)
+		if s.stopped {
+			return s.state
+		}
+		state, conn = s.state, s.conn
+	}
+	switch state.kind {
 	case .Starting:
 		return start(s)
 	case .Restarting:
-		s.clock.sleep(s.clock.data, s.state.delay)
+		s.clock.sleep(s.clock.data, state.delay)
 		return start(s)
 	case .Connected:
-		msg, err := wire.read(s.conn)
+		msg, err := wire.read(conn)
 		if err.kind == .None {
 			hostcounters.wire_received()
 			return msg
@@ -129,7 +170,7 @@ next :: proc(s: ^Supervisor) -> Event {
 		return restart(s, "wire to the core closed" if err.kind == .Closed else "core sent a bad frame")
 	case .Down:
 	}
-	return s.state
+	return state
 }
 
 // send writes one typed message to the core. It is safe to call from any thread.
@@ -155,13 +196,24 @@ Dial_Outcome :: enum {
 
 @(private)
 start :: proc(s: ^Supervisor) -> State {
-	pid, spawned := s.spawner.spawn(s.spawner.data, s.socket_path)
+	spawned: bool
+	{
+		sync.guard(&s.lock)
+		if s.stopped {
+			return s.state
+		}
+		pid: int
+		pid, spawned = s.spawner.spawn(s.spawner.data, s.socket_path)
+		if spawned {
+			s.pid = pid
+		}
+	}
 	if !spawned {
 		return restart(s, "could not spawn the core")
 	}
-	s.pid = pid
 
-	switch dial(s) {
+	conn, outcome := dial(s)
+	switch outcome {
 	case .Connected:
 	case .Exited:
 		return restart(s, "core exited before listening")
@@ -169,16 +221,16 @@ start :: proc(s: ^Supervisor) -> State {
 		return restart(s, "core did not start listening")
 	}
 
-	s.sockets.set_read_timeout(s.sockets.data, s.conn, HANDSHAKE_TIMEOUT)
+	s.sockets.set_read_timeout(s.sockets.data, conn, HANDSHAKE_TIMEOUT)
 	local := wire.Hello {
 		protocol_major = wire.PROTOCOL_MAJOR,
 		protocol_minor = wire.PROTOCOL_MINOR,
 		role           = wire.ROLE_SHELL,
 	}
-	if err := wire.write(s.conn, local); err.kind != .None {
+	if err := wire.write(conn, local); err.kind != .None {
 		return restart(s, "core closed the wire during the handshake")
 	}
-	msg, err := wire.read(s.conn)
+	msg, err := wire.read(conn)
 	if err.kind != .None {
 		return restart(s, "core did not finish the handshake")
 	}
@@ -189,6 +241,9 @@ start :: proc(s: ^Supervisor) -> State {
 	version, refusal := negotiate(local, peer, s.reason_buf[:])
 	if refusal != "" {
 		sync.guard(&s.lock)
+		if s.stopped {
+			return s.state
+		}
 		release(s)
 		s.state = State {
 			kind   = .Down,
@@ -196,9 +251,11 @@ start :: proc(s: ^Supervisor) -> State {
 		}
 		return s.state
 	}
-	s.sockets.set_read_timeout(s.sockets.data, s.conn, 0)
-
 	sync.guard(&s.lock)
+	if s.stopped {
+		return s.state
+	}
+	s.sockets.set_read_timeout(s.sockets.data, conn, 0)
 	s.state = State {
 		kind    = .Connected,
 		version = version,
@@ -211,19 +268,28 @@ start :: proc(s: ^Supervisor) -> State {
 
 // dial waits for the spawned core to listen. The retry is only ever running during a start.
 @(private)
-dial :: proc(s: ^Supervisor) -> Dial_Outcome {
+dial :: proc(s: ^Supervisor) -> (io.Stream, Dial_Outcome) {
 	deadline := s.clock.now(s.clock.data) + CONNECT_TIMEOUT
 	for {
 		conn, ok := s.sockets.dial(s.sockets.data, s.socket_path)
-		if ok {
-			s.conn = conn
-			return .Connected
-		}
-		if s.spawner.exited(s.spawner.data, s.pid) {
-			return .Exited
+		{
+			sync.guard(&s.lock)
+			if s.stopped {
+				if ok {
+					io.close(conn)
+				}
+				return {}, .Exited
+			}
+			if ok {
+				s.conn = conn
+				return conn, .Connected
+			}
+			if s.spawner.exited(s.spawner.data, s.pid) {
+				return {}, .Exited
+			}
 		}
 		if s.clock.now(s.clock.data) >= deadline {
-			return .Timed_Out
+			return {}, .Timed_Out
 		}
 		s.clock.sleep(s.clock.data, CONNECT_RETRY)
 	}
@@ -260,6 +326,10 @@ negotiate :: proc(local, peer: wire.Hello, buf: []byte) -> (version: Version, re
 @(private)
 restart :: proc(s: ^Supervisor, reason: string) -> State {
 	sync.guard(&s.lock)
+	if s.stopped {
+		release(s)
+		return State{kind = .Down, reason = "the shell is quitting"}
+	}
 	was_stable := s.state.kind == .Connected && s.clock.now(s.clock.data) - s.connected_at >= STABLE_AFTER
 	release(s)
 	attempt := 1 if was_stable else s.state.attempt + 1

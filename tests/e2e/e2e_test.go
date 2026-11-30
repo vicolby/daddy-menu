@@ -989,3 +989,89 @@ func TestTheTestDriverRasterizesNoGlyphWhenThePopoverReopens(t *testing.T) {
 		t.Fatal("the reopened popover did not draw from the atlas")
 	}
 }
+
+// processGone reports whether no process has pid, waiting for the kernel to reap it.
+func processGone(pid int) bool {
+	deadline := time.Now().Add(hangGuard)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+func corePID(t *testing.T, l *logs) int {
+	t.Helper()
+	m := l.waitFor(`shell: connected to core pid=(\d+)`)
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func TestQuitEndsTheShellAndTheCoreWithNoOrphan(t *testing.T) {
+	cmd, l, d := startDriver(t)
+	pid := corePID(t, l)
+	waitForStarter(t, d)
+	if reply := d.do("quit"); reply != "ok" {
+		t.Fatalf("quit answered %q", reply)
+	}
+	l.waitEnd(hangGuard)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the shell did not exit cleanly: %v", err)
+	}
+	if !processGone(pid) {
+		t.Fatalf("core pid %d outlived the shell", pid)
+	}
+	// The core left because the shell closed the wire, not because something killed it.
+	if !containsLine(l.seen, `core: shell gone, exiting`) {
+		t.Fatalf("the core did not exit on its own, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
+}
+
+func TestQuitWhileTheCoreIsRestartingStartsNoNewCore(t *testing.T) {
+	cmd, l, d := startDriver(t, coreRestartBackoff)
+	waitForStarter(t, d)
+	killCore(t, l)
+	waitCoreState(t, d, "restarting")
+	if reply := d.do("quit"); reply != "ok" {
+		t.Fatalf("quit answered %q", reply)
+	}
+	l.waitEnd(hangGuard)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the shell did not exit cleanly: %v", err)
+	}
+	// The restart wait was 1.5s; a core spawned after the quit would log a second connection.
+	time.Sleep(2 * time.Second)
+	connections := 0
+	for _, line := range l.seen {
+		if strings.Contains(line, "shell: connected to core") {
+			connections++
+		}
+	}
+	if connections != 1 {
+		t.Fatalf("saw %d connections, want 1:\n%s", connections, strings.Join(l.seen, "\n"))
+	}
+}
+
+func TestQuitWorksWhenTheCoreIsDown(t *testing.T) {
+	cmd, l, d := startDriver(t, "DM_TEST_BACKOFF_MS=10,80")
+	waitForStarter(t, d)
+	for {
+		killCore(t, l)
+		if restartAttempt(l.seen) >= 4 {
+			break
+		}
+	}
+	waitCoreState(t, d, "down")
+	if reply := d.do("quit"); reply != "ok" {
+		t.Fatalf("quit answered %q", reply)
+	}
+	l.waitEnd(hangGuard)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the shell did not exit cleanly: %v", err)
+	}
+}

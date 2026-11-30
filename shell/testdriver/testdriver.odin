@@ -41,6 +41,8 @@
 //	changebar                     the Keep/Undo bar's phase, buttons (hidden, enabled, or disabled) and rows, as one line
 //	press <keep|undo>             press that button of the bar at its center, as a click does: "ok sent", "ok ignored" when
 //	                              the button is shown but off, and an error when the bar does not show it
+//	quit                          choose Quit, as the status item's menu and Cmd+Q do: "ok refused" while a turn or change is
+//	                              unresolved, or "ok", after which the shell closes the wire and waits for the core to exit
 //	events                        the clicks and typed text that were accepted, in order
 package testdriver
 
@@ -89,6 +91,8 @@ Driver :: struct {
 	header:       header.Header,
 	// frame_wanted is the popover asking its window for a frame, which the driver paints once the command is done.
 	frame_wanted: bool,
+	// quit_requested is the quit command, which ends run once its reply is printed.
+	quit_requested: bool,
 }
 
 // init makes a driver of p. Text is measured at a fixed advance, so layouts are exact on every machine.
@@ -185,6 +189,9 @@ run :: proc(d: ^Driver) -> bufio.Scanner_Error {
 		paint_wanted(d)
 		print(reply)
 		free_all(context.temp_allocator)
+		if d.quit_requested {
+			return nil
+		}
 	}
 	return bufio.scanner_error(&scanner)
 }
@@ -318,6 +325,9 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		return changebar_line(d, allocator)
 	case "press":
 		return press_button(d, rest, allocator)
+	case "quit":
+		d.quit_requested = session.request_quit(d.inbox, &d.store, &d.composer, &d.bar, d.popover)
+		return {head = "ok" if d.quit_requested else "ok refused"}
 	case "events":
 		return {head = fmt.aprintf("ok %d", len(d.events), allocator = allocator), body = d.events[:]}
 	}

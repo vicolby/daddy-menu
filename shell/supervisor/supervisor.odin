@@ -146,20 +146,23 @@ shutdown :: proc(s: ^Supervisor) {
 // It starts the core on the first call, waits out each backoff, and restarts the core when the wire drops.
 // Once it returns a Down state it keeps returning that state and does nothing else.
 next :: proc(s: ^Supervisor) -> Event {
-	if stopped(s) {
-		return State{kind = .Down, reason = "the shell is quitting"}
+	state: State
+	conn: io.Stream
+	{
+		sync.guard(&s.lock)
+		if s.stopped {
+			return s.state
+		}
+		state, conn = s.state, s.conn
 	}
-	switch s.state.kind {
+	switch state.kind {
 	case .Starting:
 		return start(s)
 	case .Restarting:
-		s.clock.sleep(s.clock.data, s.state.delay)
-		if stopped(s) {
-			return State{kind = .Down, reason = "the shell is quitting"}
-		}
+		s.clock.sleep(s.clock.data, state.delay)
 		return start(s)
 	case .Connected:
-		msg, err := wire.read(s.conn)
+		msg, err := wire.read(conn)
 		if err.kind == .None {
 			hostcounters.wire_received()
 			return msg
@@ -167,7 +170,7 @@ next :: proc(s: ^Supervisor) -> Event {
 		return restart(s, "wire to the core closed" if err.kind == .Closed else "core sent a bad frame")
 	case .Down:
 	}
-	return s.state
+	return state
 }
 
 // send writes one typed message to the core. It is safe to call from any thread.
@@ -192,35 +195,25 @@ Dial_Outcome :: enum {
 }
 
 @(private)
-stopped :: proc(s: ^Supervisor) -> bool {
-	sync.guard(&s.lock)
-	return s.stopped
-}
-
-// adopt records pid as the running core, or stops it and reports false when a shutdown has begun.
-@(private)
-adopt :: proc(s: ^Supervisor, pid: int) -> bool {
-	sync.guard(&s.lock)
-	if s.stopped {
-		s.spawner.stop(s.spawner.data, pid)
-		return false
-	}
-	s.pid = pid
-	return true
-}
-
-@(private)
 start :: proc(s: ^Supervisor) -> State {
-	pid, spawned := s.spawner.spawn(s.spawner.data, s.socket_path)
+	spawned: bool
+	{
+		sync.guard(&s.lock)
+		if s.stopped {
+			return s.state
+		}
+		pid: int
+		pid, spawned = s.spawner.spawn(s.spawner.data, s.socket_path)
+		if spawned {
+			s.pid = pid
+		}
+	}
 	if !spawned {
 		return restart(s, "could not spawn the core")
 	}
-	// A shutdown that came while the core was spawning must not leave it running.
-	if !adopt(s, pid) {
-		return State{kind = .Down, reason = "the shell is quitting"}
-	}
 
-	switch dial(s) {
+	conn, outcome := dial(s)
+	switch outcome {
 	case .Connected:
 	case .Exited:
 		return restart(s, "core exited before listening")
@@ -228,16 +221,16 @@ start :: proc(s: ^Supervisor) -> State {
 		return restart(s, "core did not start listening")
 	}
 
-	s.sockets.set_read_timeout(s.sockets.data, s.conn, HANDSHAKE_TIMEOUT)
+	s.sockets.set_read_timeout(s.sockets.data, conn, HANDSHAKE_TIMEOUT)
 	local := wire.Hello {
 		protocol_major = wire.PROTOCOL_MAJOR,
 		protocol_minor = wire.PROTOCOL_MINOR,
 		role           = wire.ROLE_SHELL,
 	}
-	if err := wire.write(s.conn, local); err.kind != .None {
+	if err := wire.write(conn, local); err.kind != .None {
 		return restart(s, "core closed the wire during the handshake")
 	}
-	msg, err := wire.read(s.conn)
+	msg, err := wire.read(conn)
 	if err.kind != .None {
 		return restart(s, "core did not finish the handshake")
 	}
@@ -248,6 +241,9 @@ start :: proc(s: ^Supervisor) -> State {
 	version, refusal := negotiate(local, peer, s.reason_buf[:])
 	if refusal != "" {
 		sync.guard(&s.lock)
+		if s.stopped {
+			return s.state
+		}
 		release(s)
 		s.state = State {
 			kind   = .Down,
@@ -255,9 +251,11 @@ start :: proc(s: ^Supervisor) -> State {
 		}
 		return s.state
 	}
-	s.sockets.set_read_timeout(s.sockets.data, s.conn, 0)
-
 	sync.guard(&s.lock)
+	if s.stopped {
+		return s.state
+	}
+	s.sockets.set_read_timeout(s.sockets.data, conn, 0)
 	s.state = State {
 		kind    = .Connected,
 		version = version,
@@ -270,19 +268,28 @@ start :: proc(s: ^Supervisor) -> State {
 
 // dial waits for the spawned core to listen. The retry is only ever running during a start.
 @(private)
-dial :: proc(s: ^Supervisor) -> Dial_Outcome {
+dial :: proc(s: ^Supervisor) -> (io.Stream, Dial_Outcome) {
 	deadline := s.clock.now(s.clock.data) + CONNECT_TIMEOUT
 	for {
 		conn, ok := s.sockets.dial(s.sockets.data, s.socket_path)
-		if ok {
-			s.conn = conn
-			return .Connected
-		}
-		if s.spawner.exited(s.spawner.data, s.pid) {
-			return .Exited
+		{
+			sync.guard(&s.lock)
+			if s.stopped {
+				if ok {
+					io.close(conn)
+				}
+				return {}, .Exited
+			}
+			if ok {
+				s.conn = conn
+				return conn, .Connected
+			}
+			if s.spawner.exited(s.spawner.data, s.pid) {
+				return {}, .Exited
+			}
 		}
 		if s.clock.now(s.clock.data) >= deadline {
-			return .Timed_Out
+			return {}, .Timed_Out
 		}
 		s.clock.sleep(s.clock.data, CONNECT_RETRY)
 	}

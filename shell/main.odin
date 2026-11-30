@@ -192,8 +192,11 @@ main :: proc() {
 	})
 }
 
-// quit ends the shell and the core. The status item's Quit and Cmd+Q in the focused popover both come here.
-quit :: proc(core: ^Core) -> ! {
+// quit asks to end the shell and the core. The status item's Quit and Cmd+Q in the focused popover both come here.
+quit :: proc(core: ^Core) {
+	if !session.request_quit(&core.inbox, &core.store, &core.composer, &core.bar, &core.popover) {
+		return
+	}
 	stop(core)
 	os.exit(0)
 }

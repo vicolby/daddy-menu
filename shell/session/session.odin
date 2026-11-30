@@ -11,6 +11,7 @@ import "core:strings"
 import "core:sync"
 import "../changebar"
 import "../composer"
+import "../popover"
 import "../retained"
 import wire "../wire"
 
@@ -68,6 +69,19 @@ discard :: proc(item: Item) {
 received :: proc(i: ^Inbox) -> int {
 	sync.guard(&i.lock)
 	return i.received
+}
+
+request_quit :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer, b: ^changebar.Bar, p: ^popover.Popover) -> bool {
+	drain(i, s, c, b)
+	if composer.state(c) != .Idle {
+		composer.quit_refused(c)
+	} else if changebar.phase(b) == .Pending || changebar.phase(b) == .Acting {
+		changebar.quit_refused(b)
+	} else {
+		return true
+	}
+	popover.open(p)
+	return false
 }
 
 // is_widget_message is whether apply handles msg.

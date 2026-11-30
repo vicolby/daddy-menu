@@ -41,8 +41,8 @@
 //	changebar                     the Keep/Undo bar's phase, buttons (hidden, enabled, or disabled) and rows, as one line
 //	press <keep|undo>             press that button of the bar at its center, as a click does: "ok sent", "ok ignored" when
 //	                              the button is shown but off, and an error when the bar does not show it
-//	quit                          choose Quit, as the status item's menu and Cmd+Q do: "ok", after which the driver ends. The
-//	                              shell then closes the wire and waits for the core to leave before it exits
+//	quit                          choose Quit, as the status item's menu and Cmd+Q do: "ok refused" while a turn or change is
+//	                              unresolved, or "ok", after which the shell closes the wire and waits for the core to exit
 //	events                        the clicks and typed text that were accepted, in order
 package testdriver
 
@@ -326,8 +326,8 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 	case "press":
 		return press_button(d, rest, allocator)
 	case "quit":
-		d.quit_requested = true
-		return {head = "ok"}
+		d.quit_requested = session.request_quit(d.inbox, &d.store, &d.composer, &d.bar, d.popover)
+		return {head = "ok" if d.quit_requested else "ok refused"}
 	case "events":
 		return {head = fmt.aprintf("ok %d", len(d.events), allocator = allocator), body = d.events[:]}
 	}

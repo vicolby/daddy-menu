@@ -54,7 +54,7 @@ func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return value
 }
 
-func trayClick() {
+func trayButton() -> AXUIElement {
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
         fail("The live run requires Accessibility and event-posting access")
     }
@@ -71,6 +71,11 @@ func trayClick() {
     guard let button = button else {
         fail("No accessible tray button for shell pid \(pid)")
     }
+    return button
+}
+
+func trayClick() {
+    let button = trayButton()
     // The accessibility action also works when another menu-bar surface covers the button's mouse target.
     if AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
         return
@@ -108,7 +113,52 @@ func trayClick() {
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
 }
 
+func pressKey(_ key: CGKeyCode, flags: CGEventFlags = []) {
+    guard CGPreflightPostEventAccess() else { fail("Event posting is not allowed") }
+    for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!
+        event.flags = flags
+        event.postToPid(pid)
+    }
+    Thread.sleep(forTimeInterval: 0.1)
+}
+
 switch command {
+case "desktop-state":
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    print((session?["CGSSessionScreenIsLocked"] as? Bool == true) ? "locked" : "unlocked")
+case "visible":
+    waitForVisibility(true)
+case "type":
+    guard CommandLine.arguments.count == 4 else { fail("type needs text") }
+    guard CGPreflightPostEventAccess() else { fail("Event posting is not allowed") }
+    let units = Array(CommandLine.arguments[3].utf16)
+    for offset in stride(from: 0, to: units.count, by: 16) {
+        let chunk = Array(units[offset..<min(offset + 16, units.count)])
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+        chunk.withUnsafeBufferPointer { buffer in
+            event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress!)
+        }
+        event.postToPid(pid)
+    }
+    pressKey(36)
+case "cmd-q":
+    pressKey(12, flags: .maskCommand)
+case "menu-quit":
+    let button = trayButton()
+    guard let position = attribute(button, kAXPositionAttribute),
+          let size = attribute(button, kAXSizeAttribute) else { fail("No tray bounds") }
+    var origin = CGPoint.zero
+    var dimensions = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { fail("Invalid tray bounds") }
+    let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
+    for kind in [CGEventType.rightMouseDown, .rightMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .right)!.post(tap: .cghidEventTap)
+    }
+    Thread.sleep(forTimeInterval: 0.2)
+    pressKey(125)
+    pressKey(36)
 case "open":
     if popoverWindowID() == nil {
         trayClick()

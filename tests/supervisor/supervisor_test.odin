@@ -3,33 +3,37 @@ package supervisor_test
 import "core:bytes"
 import "core:fmt"
 import "core:io"
+import "base:intrinsics"
 import "core:testing"
+import "core:thread"
 import "core:time"
 import "../../shell/supervisor"
 import wire "../../shell/wire"
 
 // Fake is a clock, spawner, and socket layer that never waits.
 Fake :: struct {
-	now:             time.Duration,
-	sleeps:          [dynamic]time.Duration,
-	spawns:          int,
-	spawn_fails:     bool,
-	exits_on_start:  bool,
+	now:              time.Duration,
+	sleeps:           [dynamic]time.Duration,
+	spawns:           int,
+	spawn_fails:      bool,
+	exits_on_start:   bool,
 	// exits_on_close is a core that ends once the shell closes the wire, as the real core does.
-	exits_on_close:  bool,
-	dials:           int,
-	dial_fails:      bool,
-	stops:           [dynamic]int,
-	timeouts:        [dynamic]time.Duration,
+	exits_on_close:   bool,
+	dials:            int,
+	dial_fails:       bool,
+	shutdown_on_dial: ^supervisor.Supervisor,
+	stops:            [dynamic]int,
+	timeouts:         [dynamic]time.Duration,
 	// Each connection reads its script and then EOF.
-	script:          []byte,
-	conn:            Conn,
+	script:           []byte,
+	conn:             Conn,
 }
 
 Conn :: struct {
-	r:      bytes.Reader,
-	closed: int,
-	writes: bytes.Buffer,
+	r:                bytes.Reader,
+	closed:           int,
+	writes:           bytes.Buffer,
+	shutdown_on_read: ^supervisor.Supervisor,
 }
 
 fake_clock :: proc(f: ^Fake) -> supervisor.Clock {
@@ -71,6 +75,10 @@ conn_proc :: proc(data: rawptr, mode: io.Stream_Mode, p: []byte, _: i64, _: io.S
 	c := (^Conn)(data)
 	#partial switch mode {
 	case .Read:
+		if c.shutdown_on_read != nil {
+			supervisor.shutdown(c.shutdown_on_read)
+			c.shutdown_on_read = nil
+		}
 		got, read_err := bytes.reader_read(&c.r, p)
 		return i64(got), read_err
 	case .Write:
@@ -91,6 +99,10 @@ fake_sockets :: proc(f: ^Fake) -> supervisor.Sockets {
 		dial = proc(data: rawptr, socket_path: string) -> (io.Stream, bool) {
 			f := (^Fake)(data)
 			f.dials += 1
+			if f.shutdown_on_dial != nil {
+				supervisor.shutdown(f.shutdown_on_dial)
+				f.shutdown_on_dial = nil
+			}
 			if f.dial_fails {
 				return {}, false
 			}
@@ -485,4 +497,92 @@ shutdown_before_the_first_start_spawns_nothing :: proc(t: ^testing.T) {
 	state := next_state(t, &s)
 	testing.expect_value(t, state.kind, supervisor.State_Kind.Down)
 	testing.expect_value(t, f.spawns, 0)
+}
+
+Concurrent_Start :: struct {
+	s:          supervisor.Supervisor,
+	hold_spawn: bool,
+	entered:    bool,
+	busy:       bool,
+	overlapped: bool,
+	running:    bool,
+	result:     supervisor.State,
+}
+
+@(test)
+shutdown_during_dial_or_handshake_never_publishes_a_connection :: proc(t: ^testing.T) {
+	for during_dial in ([2]bool{true, false}) {
+		f := Fake{exits_on_close = true}
+		defer destroy(&f)
+		f.script = script(core_hello())
+		s: supervisor.Supervisor
+		setup(&f, &s)
+		if during_dial {
+			f.shutdown_on_dial = &s
+		} else {
+			f.conn.shutdown_on_read = &s
+		}
+		testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Down)
+		testing.expect_value(t, f.conn.closed, 1)
+		testing.expect_value(t, next_state(t, &s).kind, supervisor.State_Kind.Down)
+		testing.expect_value(t, f.spawns, 1)
+	}
+}
+
+enter_lifecycle :: proc(f: ^Concurrent_Start, hold: bool) {
+	if intrinsics.atomic_exchange(&f.busy, true) {
+		intrinsics.atomic_store(&f.overlapped, true)
+	}
+	if hold && !intrinsics.atomic_exchange(&f.entered, true) {
+		time.sleep(50 * time.Millisecond)
+	}
+}
+
+@(test)
+shutdown_serializes_startup_process_operations :: proc(t: ^testing.T) {
+	for hold_spawn in ([2]bool{true, false}) {
+		f := Concurrent_Start{hold_spawn = hold_spawn}
+		clock := supervisor.real_clock()
+		clock.sleep = proc(_: rawptr, _: time.Duration) {}
+		supervisor.init(&f.s, clock, {
+			data = &f,
+			spawn = proc(data: rawptr, _: string) -> (int, bool) {
+				f := (^Concurrent_Start)(data)
+				enter_lifecycle(f, f.hold_spawn)
+				defer intrinsics.atomic_store(&f.busy, false)
+				intrinsics.atomic_store(&f.running, true)
+				return 1001, true
+			},
+			exited = proc(data: rawptr, _: int) -> bool {
+				f := (^Concurrent_Start)(data)
+				enter_lifecycle(f, !f.hold_spawn)
+				defer intrinsics.atomic_store(&f.busy, false)
+				return !intrinsics.atomic_load(&f.running)
+			},
+			stop = proc(data: rawptr, _: int) {
+				f := (^Concurrent_Start)(data)
+				enter_lifecycle(f, false)
+				defer intrinsics.atomic_store(&f.busy, false)
+				intrinsics.atomic_store(&f.running, false)
+			},
+		}, {
+			dial = proc(_: rawptr, _: string) -> (io.Stream, bool) {return {}, false},
+		}, "/fake/core.sock")
+		worker := thread.create_and_start_with_poly_data(&f, proc(f: ^Concurrent_Start) {
+			f.result = supervisor.next(&f.s).(supervisor.State)
+		})
+		started := time.tick_now()
+		for !intrinsics.atomic_load(&f.entered) && time.tick_since(started) < time.Second {
+			time.sleep(time.Millisecond)
+		}
+		testing.expect(t, intrinsics.atomic_load(&f.entered))
+		supervisor.shutdown(&f.s)
+		testing.expect(t, !intrinsics.atomic_load(&f.busy), "shutdown returned during a lifecycle operation")
+		thread.join(worker)
+		thread.destroy(worker)
+		testing.expect(t, !intrinsics.atomic_load(&f.overlapped), "process lifecycle operations overlapped")
+		testing.expect(t, !intrinsics.atomic_load(&f.running), "shutdown left a core running")
+		testing.expect_value(t, f.result.kind, supervisor.State_Kind.Down)
+		testing.expect_value(t, next_state(t, &f.s).kind, supervisor.State_Kind.Down)
+	}
 }

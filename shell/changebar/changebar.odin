@@ -112,6 +112,11 @@ phase :: proc(b: ^Bar) -> Phase {
 	return b.phase
 }
 
+quit_refused :: proc(b: ^Bar) {
+	set_notice(b, .Failed, "Keep or Undo the changes before quitting")
+	changed(b)
+}
+
 // lines are the rows the bar shows, which alias the bar and are valid until it next changes.
 lines :: proc(b: ^Bar) -> []Row {
 	return b.rows[:]

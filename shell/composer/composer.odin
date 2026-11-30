@@ -135,6 +135,11 @@ status :: proc(c: ^Composer) -> Status {
 	return Status{c.status_text, c.tone}
 }
 
+quit_refused :: proc(c: ^Composer) {
+	set_status(c, .Running, "Wait for the turn to finish before quitting")
+	changed(c)
+}
+
 // editable is whether the text can change, which it cannot while a turn is in flight.
 editable :: proc(c: ^Composer) -> bool {
 	return c.state == .Idle

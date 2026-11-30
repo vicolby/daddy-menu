@@ -15,10 +15,10 @@ bad_hello_golden :: #load("testdata/bad_hello.bin")
 visibility_golden :: #load("testdata/visibility.bin")
 bad_visibility_golden :: #load("testdata/bad_visibility.bin")
 
-legacy_shell_hello :: proc() -> wire.Hello {
+shell_hello :: proc() -> wire.Hello {
 	return wire.Hello {
-		protocol_major = 1,
-		protocol_minor = 0,
+		protocol_major = wire.PROTOCOL_MAJOR,
+		protocol_minor = wire.PROTOCOL_MINOR,
 		role = wire.ROLE_SHELL,
 	}
 }
@@ -49,12 +49,12 @@ schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, wire.ROLE_SHELL == 1)
 	testing.expect(t, wire.ROLE_CORE == 2)
 	testing.expect(t, wire.PROTOCOL_MAJOR == 1)
-	testing.expect(t, wire.PROTOCOL_MINOR == 1)
+	testing.expect(t, wire.PROTOCOL_MINOR == 0)
 }
 
 @(test)
 golden_hello :: proc(t: ^testing.T) {
-	hello := legacy_shell_hello()
+	hello := shell_hello()
 	msg: wire.Message = hello
 	got, werr := write_bytes(msg)
 	defer delete(got)
@@ -184,7 +184,7 @@ read_continues_after_consumed_frame :: proc(t: ^testing.T) {
 	msg, err2 := wire.read(s)
 	testing.expect(t, err2.kind == .None)
 	value, ok := msg.(wire.Hello)
-	testing.expect(t, ok && value == legacy_shell_hello())
+	testing.expect(t, ok && value == shell_hello())
 
 	unknown := make([]byte, len(unknown_kind_golden) + len(hello_golden))
 	defer delete(unknown)
@@ -196,7 +196,7 @@ read_continues_after_consumed_frame :: proc(t: ^testing.T) {
 	msg, err2 = wire.read(s)
 	testing.expect(t, err2.kind == .None)
 	value, ok = msg.(wire.Hello)
-	testing.expect(t, ok && value == legacy_shell_hello())
+	testing.expect(t, ok && value == shell_hello())
 }
 
 @(test)
@@ -206,7 +206,7 @@ back_to_back :: proc(t: ^testing.T) {
 		protocol_minor = 5,
 		role = wire.ROLE_CORE,
 	}
-	a, ea := write_bytes(legacy_shell_hello())
+	a, ea := write_bytes(shell_hello())
 	b, eb := write_bytes(core)
 	defer delete(a)
 	defer delete(b)
@@ -222,7 +222,7 @@ back_to_back :: proc(t: ^testing.T) {
 	_, err3 := wire.read(s)
 	fa, a_ok := first.(wire.Hello)
 	fb, b_ok := second.(wire.Hello)
-	testing.expect(t, err1.kind == .None && a_ok && fa == legacy_shell_hello())
+	testing.expect(t, err1.kind == .None && a_ok && fa == shell_hello())
 	testing.expect(t, err2.kind == .None && b_ok && fb == core)
 	testing.expect(t, err3.kind == .Closed)
 
@@ -467,26 +467,5 @@ malformed_widget_payloads :: proc(t: ^testing.T) {
 		msg, err := read_bytes(c)
 		testing.expect(t, err.kind == .Protocol)
 		wire.destroy(msg)
-	}
-}
-
-@(test)
-button_busy_frame :: proc(t: ^testing.T) {
-	states := [2]bool{false, true}
-	for busy in states {
-		msg := wire.Widget_Busy{extension_id = "a", handler = 7, busy = busy}
-		data, err := write_bytes(msg)
-		defer delete(data)
-		testing.expect(t, err.kind == .None)
-		want := [?]byte{12, 0, 0, 0, 14, 0, 1, 0, 0, 0, 'a', 7, 0, 0, 0, u8(busy)}
-		testing.expect(t, bytes.equal(data, want[:]))
-		decoded, read_err := read_bytes(want[:])
-		defer wire.destroy(decoded)
-		testing.expect(t, read_err.kind == .None)
-		got, ok := decoded.(wire.Widget_Busy)
-		testing.expect(t, ok)
-		testing.expect_value(t, got.extension_id, "a")
-		testing.expect_value(t, got.handler, u32(7))
-		testing.expect_value(t, got.busy, busy)
 	}
 }

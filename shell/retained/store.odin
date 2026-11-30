@@ -60,7 +60,6 @@ Top :: struct {
 Entry :: struct {
 	id:             string,
 	armed, pressed: Maybe(u64),
-	busy:           map[u32]bool,
 	latest:      Held,
 	pending:     bool,
 	base:        Held,
@@ -133,7 +132,6 @@ destroy :: proc(s: ^Store) {
 		release(&e.base)
 		layout.destroy(e.base_layout)
 		delete(e.damage)
-		delete(e.busy)
 		delete(e.id)
 		free(e)
 	}
@@ -215,13 +213,15 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 		append(&s.order, e)
 		sort_order(s)
 	}
+	if e.armed != nil && !button_unchanged(e, view) {
+		if e.pressed != nil {
+			s.force_full = true
+		}
+		e.armed, e.pressed = nil, nil
+	}
 	if e.pending {
 		release(&e.latest)
 	}
-	if e.pressed != nil {
-		s.force_full = true
-	}
-	e.armed, e.pressed = nil, nil
 	e.latest = Held {
 		bytes = owned,
 		view  = view,
@@ -291,7 +291,6 @@ set_host_state :: proc(s: ^Store, widget: string, state: kit.Host_State) -> bool
 set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
 	if state != .Connected {
 		for e in s.order {
-			clear(&e.busy)
 			e.armed, e.pressed = nil, nil
 		}
 	}
@@ -365,7 +364,6 @@ remove :: proc(s: ^Store, widget: string) -> bool {
 	layout.destroy(e.base_layout)
 	delete(e.damage)
 	delete(e.id)
-	delete(e.busy)
 	free(e)
 	invalidate(s)
 	return true

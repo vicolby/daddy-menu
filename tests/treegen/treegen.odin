@@ -11,6 +11,7 @@ Spec :: struct {
 	parent:  int,
 	text:    string,
 	handler: u32,
+	payload: []byte,
 	value:   f32,
 	state:   u32,
 }
@@ -27,6 +28,10 @@ encode :: proc(specs: []Spec) -> []byte {
 			h = mix(h, u64(b))
 		}
 		h = mix(h, u64(s.handler))
+		h = mix(h, u64(len(s.payload)))
+		for b in s.payload {
+			h = mix(h, u64(b))
+		}
 		h = mix(h, u64(transmute(u32)s.value))
 		h = mix(h, u64(s.state))
 		for j in i + 1 ..< len(specs) {
@@ -55,7 +60,8 @@ encode :: proc(specs: []Spec) -> []byte {
 			prop(&props, .Handler, .U32)
 			put_u32(&props, s.handler)
 			prop(&props, .Payload, .Bytes)
-			put_u32(&props, 0)
+			put_u32(&props, u32(len(s.payload)))
+			append(&props, ..s.payload)
 			count += 2
 		case .Progress:
 			prop(&props, .Value, .F32)

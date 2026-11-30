@@ -180,7 +180,7 @@ apply :: proc(b: ^Bar, msg: wire.Message) -> bool {
 		apply_action(b, m)
 		changed(b)
 		return true
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input, wire.Widget_Busy:
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
 	}
 	return false
 }

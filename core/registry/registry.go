@@ -44,7 +44,7 @@ type Config struct {
 	Workspace string
 	// StateDir is the runtime state directory, which holds the module and compilation caches.
 	StateDir string
-	// Out receives widget lists, trees, activity, stopped, and removed messages.
+	// Out receives wire.WidgetList, wire.WidgetTree, wire.WidgetStopped, and wire.WidgetRemoved messages.
 	Out Sender
 	// Log receives each extension's log output and the reasons the registry could not serve a widget.
 	// Nil discards them.
@@ -77,8 +77,7 @@ type Registry struct {
 // widget is one extension the registry runs.
 type widget struct {
 	// mu serializes access to the widget's instance and the fields below.
-	mu            sync.Mutex
-	buttonActions map[uint32]*buttonActivity
+	mu sync.Mutex
 	// inst serves the widget; it is nil while the widget shows an error card or is stopped.
 	inst *exthost.Instance
 	// root is the root hash of the tree last sent, valid once sent is set.
@@ -368,14 +367,6 @@ func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) 
 // While a swap of the widget's view or server module has failed, the tree of the instance still serving carries the
 // failure's notice, so a render of that instance does not clear it.
 func (r *Registry) apply(id string, w *widget, o outcome) error {
-	if w.inst != o.inst {
-		for handler := range w.buttonActions {
-			if err := r.cfg.Out.Send(wire.WidgetBusy{ExtensionID: id, Handler: handler}); err != nil {
-				return err
-			}
-		}
-		w.buttonActions = nil
-	}
 	w.inst, w.tree = o.inst, o.tree
 	if o.inst == nil {
 		w.viewNotice = ""
@@ -485,7 +476,7 @@ func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.
 	}
 	// The invokes are asked for only once the view is known to serve, so a cut-off render runs no server action.
 	if w.inst == issuer && len(res.Invokes) > 0 {
-		r.dispatch(id, w, issuer, res.Invokes, event)
+		r.dispatch(id, w, issuer, res.Invokes)
 	}
 	return nil
 }

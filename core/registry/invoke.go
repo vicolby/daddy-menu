@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/vicolby/daddy-menu/core/exthost"
-	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
@@ -36,15 +35,8 @@ type serverBuild struct {
 	err  error
 }
 
-// buttonActivity groups all invokes issued by presses of one handler in the serving view.
-type buttonActivity struct {
-	handler   uint32
-	remaining int // guarded by the issuing widget's mutex
-}
-
 // invocation is one view's request for a server action, with the view instance that issued it.
 type invocation struct {
-	activity *buttonActivity
 	// from is the widget that issued it, and issuer the view instance that did. The answer is delivered only while
 	// issuer still serves from.
 	from   *widget
@@ -56,22 +48,7 @@ type invocation struct {
 	epoch  uint64
 }
 
-func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instance, invokes []exthost.Invoke, event abi.Event) {
-	var activity *buttonActivity
-	if event.Kind == abi.EventPress {
-		if from.buttonActions == nil {
-			from.buttonActions = make(map[uint32]*buttonActivity)
-		}
-		activity = from.buttonActions[event.Handler]
-		if activity == nil {
-			activity = &buttonActivity{handler: event.Handler}
-			from.buttonActions[event.Handler] = activity
-			if err := r.cfg.Out.Send(wire.WidgetBusy{ExtensionID: fromID, Handler: event.Handler, Busy: true}); err != nil {
-				r.logf("registry: %s: %v", fromID, err)
-			}
-		}
-		activity.remaining += len(invokes)
-	}
+func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instance, invokes []exthost.Invoke) {
 	batches := make(map[string][]invocation)
 	var targets []string
 	for _, inv := range invokes {
@@ -79,7 +56,7 @@ func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instanc
 		if target == "" {
 			target = fromID
 		}
-		call := invocation{activity: activity, from: from, fromID: fromID, issuer: issuer, id: inv.ID, action: inv.Action, input: inv.Input}
+		call := invocation{from: from, fromID: fromID, issuer: issuer, id: inv.ID, action: inv.Action, input: inv.Input}
 		if _, ok := batches[target]; !ok {
 			targets = append(targets, target)
 		}
@@ -360,17 +337,6 @@ func (r *Registry) answer(call invocation, m abi.Message) {
 	if w.retired || w.inst != call.issuer || r.life.Err() != nil {
 		return
 	}
-	defer func() {
-		if a := call.activity; a != nil && w.buttonActions[a.handler] == a {
-			a.remaining--
-			if a.remaining == 0 {
-				delete(w.buttonActions, a.handler)
-				if err := r.cfg.Out.Send(wire.WidgetBusy{ExtensionID: call.fromID, Handler: a.handler}); err != nil {
-					r.logf("registry: %s: %v", call.fromID, err)
-				}
-			}
-		}
-	}()
 	_, err := call.issuer.Call(r.life, exthost.OnMessage, abi.EncodeMessage(m))
 	var missing *exthost.NoExportError
 	var o outcome

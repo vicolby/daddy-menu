@@ -35,7 +35,6 @@ STRUCTURAL := [?]abi.Node_Kind{.Box, .Row, .Column, .Text}
 Button_State :: enum {
 	Normal,
 	Pressed,
-	Busy,
 }
 
 // emit appends the quads of one node, whose layout rect is rect, to list. Its text is drawn from its runs, and fill_of
@@ -53,8 +52,6 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list:
 		case .Normal:
 		case .Pressed:
 			fill = .Button_Pressed
-		case .Busy:
-			fill = .Button_Busy
 		}
 		append(&list.ops, draw.Quad{rect = rect, fill = fill, radius = tokens.BUTTON_RADIUS})
 	case .Progress:

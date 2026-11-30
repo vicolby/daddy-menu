@@ -289,7 +289,7 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 		return apply_result(c, m)
 	case wire.Change_Action_Result:
 		return apply_action(c, m)
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input, wire.Widget_Busy:
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
 	}
 	return false
 }

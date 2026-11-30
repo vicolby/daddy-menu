@@ -1,5 +1,6 @@
 package retained
 
+import abi "../abi"
 import wire "../wire"
 
 // button_down captures a painted button. Only button_up can activate it.
@@ -12,11 +13,10 @@ button_down :: proc(s: ^Store, x, y: f32) {
 	if !ok || hit.kind != .Button {
 		return
 	}
-	handler, takes_input := hit.handler.?
-	e := s.entries[hit.widget]
-	if !takes_input || e.busy[handler] {
+	if hit.handler == nil {
 		return
 	}
+	e := s.entries[hit.widget]
 	e.armed, e.pressed = hit.key, hit.key
 	repaint(s)
 }
@@ -60,27 +60,24 @@ button_up :: proc(s: ^Store, x, y: f32) -> (msg: wire.Input, ok: bool) {
 	}
 	e := s.entries[hit.widget]
 	handler, takes_input := hit.handler.?
-	if !takes_input || e.armed != hit.key || e.busy[handler] {
+	if !takes_input || e.armed != hit.key {
 		return
 	}
 	return wire.Input{extension_id = hit.widget, handler = handler, payload = hit.payload}, true
 }
 
-set_button_busy :: proc(s: ^Store, widget: string, handler: u32, busy: bool) -> bool {
-	e := s.entries[widget] or_return
-	if e.busy[handler] == busy {
-		return false
-	}
-	if busy {
-		e.busy[handler] = true
-	} else {
-		delete_key(&e.busy, handler)
-	}
-	if key, armed := e.armed.?; armed && busy {
-		if hit, found := find(s, widget, key); found && hit.handler == handler {
-			e.armed, e.pressed = nil, nil
+@(private)
+button_unchanged :: proc(e: ^Entry, view: abi.Tree) -> bool {
+	key := e.armed.? or_return
+	for old in current(e).view.nodes {
+		if old.key == key {
+			for node in view.nodes {
+				if node.key == key {
+					return node.kind == .Button && node.hash == old.hash
+				}
+			}
+			break
 		}
 	}
-	repaint(s)
-	return true
+	return false
 }

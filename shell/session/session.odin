@@ -1,4 +1,4 @@
-// Package session carries the core's widget trees and button activity, and the supervisor's state, to the retained store.
+// Package session carries the core's widget messages, and the supervisor's state, to the retained store.
 // The supervisor delivers them on its own thread and the store lives on the thread that paints, so an Inbox is the
 // handoff: the supervisor pushes, and the store's thread drains and applies. The shell and the test driver share it.
 //
@@ -73,7 +73,7 @@ received :: proc(i: ^Inbox) -> int {
 // is_widget_message is whether apply handles msg.
 is_widget_message :: proc(msg: wire.Message) -> bool {
 	#partial switch _ in msg {
-	case wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Widget_Busy:
+	case wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped:
 		return true
 	}
 	return false
@@ -136,8 +136,6 @@ apply :: proc(s: ^retained.Store, msg: wire.Message) -> bool {
 		}
 		retained.set_list(s, ids, prune = retained.core_state(s) != .Connected)
 		return true
-	case wire.Widget_Busy:
-		return retained.set_button_busy(s, m.extension_id, m.handler, m.busy)
 	case wire.Widget_Tree:
 		result, _ := retained.put(s, m.extension_id, m.tree)
 		if result == .Rejected {

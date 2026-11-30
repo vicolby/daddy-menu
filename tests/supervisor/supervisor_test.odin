@@ -287,7 +287,7 @@ a_major_mismatch_is_down_and_never_retried :: proc(t: ^testing.T) {
 
 	state := next_state(t, &s)
 	testing.expect_value(t, state.kind, supervisor.State_Kind.Down)
-	want := fmt.tprintf("protocol mismatch: shell speaks 1.1, core speaks %d.2", wire.PROTOCOL_MAJOR + 1)
+	want := fmt.tprintf("protocol mismatch: shell speaks 1.0, core speaks %d.2", wire.PROTOCOL_MAJOR + 1)
 	testing.expect_value(t, state.reason, want)
 	testing.expect_value(t, f.conn.closed, 1)
 	testing.expect_value(t, len(f.stops), 1)

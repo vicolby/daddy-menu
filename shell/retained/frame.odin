@@ -414,11 +414,6 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 			if e.pressed == node.key {
 				button = .Pressed
 			}
-			for prop in abi.node_props(view, node) {
-				if handler, ok := prop.value.(u32); ok && prop.id == .Handler && e.busy[handler] {
-					button = .Busy
-				}
-			}
 		}
 		kit.emit(view, node, rect, placed.lead, list, button)
 		for run in tree.runs[placed.first_run:][:placed.run_count] {

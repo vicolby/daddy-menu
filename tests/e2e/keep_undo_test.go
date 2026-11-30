@@ -300,7 +300,7 @@ func trackedWorkspace(t *testing.T) (d *driver, workspace, base string) {
 	// other would be missed.
 	l.waitForAll(
 		`core: dev change session: running turns in the tracked-source \(git\) change session`,
-		`shell: connected to core pid=\d+, negotiated protocol 1\.1`,
+		`shell: connected to core pid=\d+, negotiated protocol 1\.0`,
 		`^core: popover visible=false$`,
 	)
 	if reply := d.do("open-popover"); reply != "ok" {

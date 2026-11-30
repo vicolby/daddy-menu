@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
 // Issue 89: feedback follows the pointer, activation happens only on release inside.
@@ -75,92 +78,61 @@ func assertPaintedButtonFill(t *testing.T, d *driver, role string) {
 	if !strings.Contains(list, " "+role+"\n") {
 		t.Fatalf("missing %s in draw list:\n%s", role, list)
 	}
-	if role == "Button" && (strings.Contains(list, " Button_Pressed\n") || strings.Contains(list, " Button_Busy\n")) {
+	if role == "Button" && strings.Contains(list, " Button_Pressed\n") {
 		t.Fatalf("button still active:\n%s", list)
 	}
 }
 
-func TestWidgetButtonBusyUntilAllActionResults(t *testing.T) {
-	started, release := make(chan struct{}, 4), make(chan struct{}, 4)
+func TestWidgetButtonCaptureSurvivesShownResult(t *testing.T) {
+	started, release := make(chan struct{}, 1), make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started <- struct{}{}
 		select {
 		case <-release:
-			fmt.Fprint(w, "slow")
+			fmt.Fprint(w, "shown")
 		case <-r.Context().Done():
 		}
 	}))
 	defer func() { close(release); srv.Close() }()
 	home := shortTemp(t)
-	press := fmt.Sprintf(`ctx.Invoke("fetch", []byte(%q)); ctx.Invoke("fetch", []byte(%q))`, srv.URL, srv.URL)
-	installServerProbe(t, home, "probe", probeView("", press, "", ""), httpProbeServer)
+	shown := fmt.Sprintf(`step++; if step == 1 { ctx.Invoke("fetch", []byte(%q)) }`, srv.URL)
+	installServerProbe(t, home, "probe", probeView(shown, "clicks++", "", ""), httpProbeServer)
 	_, _, d := startDriverIn(t, home)
-	waitProbe(t, d, "msgs=")
+	select {
+	case <-started:
+	case <-time.After(hangGuard):
+		t.Fatal("shown action never reached HTTP")
+	}
 	d.do("open-popover")
-	pressProbe(t, d, "Run")
-	await := func() {
-		t.Helper()
-		select {
-		case <-started:
-		case <-time.After(hangGuard):
-			t.Fatal("action never reached HTTP")
-		}
+	raw, err := hex.DecodeString(d.query("tree-bytes probe")[0])
+	if err != nil {
+		t.Fatal(err)
 	}
-	await()
-	assertButtonFill(t, d, "Button_Busy")
-	before := counterOf(t, d, "wire_sent")
-	pressProbe(t, d, "Run")
-	if got := counterOf(t, d, "wire_sent"); got != before {
-		t.Fatal("busy button sent another input")
+	tree, err := abi.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
 	}
-	release <- struct{}{}
-	await()
-	waitProbe(t, d, "1:ok::slow")
-	assertButtonFill(t, d, "Button_Busy")
-	release <- struct{}{}
-	waitProbe(t, d, "2:ok::slow")
-	waitNormalButtons(t, d)
-	// The button is enabled again after the final result.
-	pressProbe(t, d, "Run")
-	await()
-	assertButtonFill(t, d, "Button_Busy")
-	release <- struct{}{}
-	await()
-	release <- struct{}{}
-	waitProbe(t, d, "4:ok::slow")
-	waitNormalButtons(t, d)
-}
-
-func waitNormalButtons(t *testing.T, d *driver) {
-	t.Helper()
-	deadline := time.Now().Add(hangGuard)
-	for time.Now().Before(deadline) {
-		d.do("redraw")
-		list := strings.Join(d.query("draw-list"), "\n") + "\n"
-		if !strings.Contains(list, " Button_Busy\n") {
-			assertButtonFill(t, d, "Button")
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("button stayed busy after the result")
-}
-
-func TestWidgetButtonBusyClearsOnActionFailureAndTimeout(t *testing.T) {
-	for _, action := range []string{"fail", "hang"} {
-		t.Run(action, func(t *testing.T) {
-			home := shortTemp(t)
-			installServerProbe(t, home, "probe", probeView("", fmt.Sprintf(`ctx.Invoke(%q, nil)`, action), "", ""), serverProbeServer)
-			_, l, d := startDriverIn(t, home)
-			waitProbe(t, d, "msgs=")
-			d.do("open-popover")
-			pressProbe(t, d, "Run")
-			if action == "hang" {
-				l.waitFor("hang started")
-				assertButtonFill(t, d, "Button_Busy")
+	target := ""
+	for _, node := range tree.Nodes {
+		for _, prop := range node.Props {
+			if node.Kind == abi.KindButton && prop.ID == abi.PropText && prop.Str == "Run" {
+				target = "probe " + strconv.FormatUint(node.Key, 10)
 			}
-			waitProbe(t, d, "1:err:")
-			waitNormalButtons(t, d)
-		})
+		}
 	}
+	if target == "" {
+		t.Fatal("Run button missing")
+	}
+	if got := d.do("pointer-down " + target); got != "ok" {
+		t.Fatal(got)
+	}
+	assertPaintedButtonFill(t, d, "Button_Pressed")
+	release <- struct{}{}
+	waitProbe(t, d, "1:ok::shown")
+	assertButtonFill(t, d, "Button_Pressed")
+	if got := d.do("pointer-up " + target); got != "ok" {
+		t.Fatal(got)
+	}
+	waitProbe(t, d, "probe clicks=1 msgs=1:ok::shown")
+	assertButtonFill(t, d, "Button")
 }

@@ -109,14 +109,14 @@ func TestMajorMismatchIsRefusedOnBothSides(t *testing.T) {
 	if !errors.As(clientErr, &refused) {
 		t.Fatalf("client err %v", clientErr)
 	}
-	if want := "protocol mismatch: shell speaks 2.1, core speaks 1.1"; clientErr.Error() != want {
+	if want := "protocol mismatch: shell speaks 2.0, core speaks 1.0"; clientErr.Error() != want {
 		t.Fatalf("client err %q", clientErr)
 	}
 	r := <-results
 	if !errors.As(r.err, &refused) {
 		t.Fatalf("core err %v", r.err)
 	}
-	if want := "protocol mismatch: core speaks 1.1, shell speaks 2.1"; r.err.Error() != want {
+	if want := "protocol mismatch: core speaks 1.0, shell speaks 2.0"; r.err.Error() != want {
 		t.Fatalf("core err %q", r.err)
 	}
 	if r.srv != nil {

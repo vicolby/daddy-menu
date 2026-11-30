@@ -210,7 +210,7 @@ func TestCoreExitsWhenTheClientCloses(t *testing.T) {
 	if want := (wire.Version{Major: wire.ProtocolMajor, Minor: wire.ProtocolMinor}); version != want {
 		t.Fatalf("version %v", version)
 	}
-	l.waitFor(`negotiated protocol 1\.1`)
+	l.waitFor(`negotiated protocol 1\.0`)
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestCoreRefusesAMajorMismatch(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Fatalf("err %v", err)
 	}
-	l.waitFor(`protocol mismatch: core speaks 1\.1, shell speaks 2\.1`)
+	l.waitFor(`protocol mismatch: core speaks 1\.0, shell speaks 2\.0`)
 	l.waitEnd(hangGuard)
 	var exit *exec.ExitError
 	if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
@@ -291,12 +291,12 @@ func TestCoreRejectsAMissingSocketFlag(t *testing.T) {
 
 func TestShellStartsTheCoreAndTheCoreExitsWhenTheShellIsKilled(t *testing.T) {
 	cmd, l := startShell(t, binaries(t))
-	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.1`)
+	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
 	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	l.waitEnd(2 * time.Second)
-	for _, want := range []string{`core: negotiated protocol 1\.1`, `core: shell gone, exiting`} {
+	for _, want := range []string{`core: negotiated protocol 1\.0`, `core: shell gone, exiting`} {
 		if !containsLine(l.seen, want) {
 			t.Fatalf("no line %q, saw:\n%s", want, strings.Join(l.seen, "\n"))
 		}
@@ -377,7 +377,7 @@ func TestCoreExitsWhenTheLifetimePipeCloses(t *testing.T) {
 					t.Fatal(err)
 				}
 				if stage == "connected" {
-					l.waitFor(`negotiated protocol 1\.1`)
+					l.waitFor(`negotiated protocol 1\.0`)
 				}
 			}
 			if err := w.Close(); err != nil {
@@ -496,7 +496,7 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 		t.Fatalf("build badcore: %v\n%s", err, out)
 	}
 	cmd, l := startShell(t, dir)
-	l.waitFor(`shell: core down: protocol mismatch: shell speaks 1\.1, core speaks 9\.3`)
+	l.waitFor(`shell: core down: protocol mismatch: shell speaks 1\.0, core speaks 9\.3`)
 	refusedAt := len(l.seen)
 	// The shell stays up, so the popover can say how to recover.
 	time.Sleep(200 * time.Millisecond)
@@ -710,7 +710,7 @@ func (d *driver) query(command string) []string {
 
 func TestTheBundleTellsTheCoreEachTimeThePopoverOpensAndCloses(t *testing.T) {
 	_, l, d := startDriver(t)
-	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.1`)
+	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
 	l.waitFor(`^core: popover visible=false$`)
 	for _, step := range []struct {
 		command string

@@ -447,13 +447,14 @@ move_boundary :: proc(c: ^Composer, boundary: Boundary, extend: bool, erase := f
 	if textfield.has_marked(&c.field) || erase && !editable(c) {
 		return
 	}
+	caret := textfield.caret(&c.field)
 	if erase && textfield.has_selection(&c.field) {
 		textfield.delete_backward(&c.field)
-		c.upstream = false
+		c.upstream = c.upstream && textfield.caret(&c.field) == caret
 		return
 	}
 	text := textfield.display(&c.field)
-	target := textfield.caret(&c.field)
+	target := caret
 	upstream := false
 	switch boundary {
 	case .Line_Start, .Line_End:
@@ -485,7 +486,9 @@ move_boundary :: proc(c: ^Composer, boundary: Boundary, extend: bool, erase := f
 	textfield.set_caret_at(&c.field, target, extend = extend || erase)
 	if erase && textfield.has_selection(&c.field) {
 		textfield.delete_backward(&c.field)
-		upstream = false
+	}
+	if erase {
+		upstream = c.upstream && textfield.caret(&c.field) == caret
 	}
 	c.upstream = upstream
 }

@@ -529,6 +529,125 @@ soft_wrap_caret_affinity_survives_navigation_click_drag_and_ime_queries :: proc(
 }
 
 @(test)
+edits_that_keep_the_caret_preserve_its_visual_wrap_side :: proc(t: ^testing.T) {
+	Case :: struct { action: string, select_forward: bool, length: int }
+	for item in ([?]Case{
+		{"deleteForward:", false, 99},
+		{"deleteToEndOfLine:", false, 100},
+		{"deleteToEndOfParagraph:", false, 46},
+		{"deleteBackward:", true, 96},
+		{"deleteWordBackward:", true, 96},
+		{"deleteToBeginningOfLine:", true, 96},
+		{"deleteToBeginningOfParagraph:", true, 96},
+		{"delete-document-start", true, 96},
+		{"cut", true, 96},
+		{"insert", false, 100},
+		{"mark", false, 100},
+		{"cancel", false, 100},
+	}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.set_focused(&v.c, true)
+		composer.paste_text(&v.c, strings.repeat("x", 100, context.temp_allocator))
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		if item.select_forward {
+			composer.click(&v.c, g.text_x + 4 * ADVANCE, g.text_top + LINE)
+			composer.drag(&v.c, g.text_x + 1000, g.text_top)
+		} else {
+			composer.click(&v.c, g.text_x + 1000, g.text_top)
+		}
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		switch item.action {
+		case "delete-document-start":
+			composer.run_command(&v.c, .Delete_To_Start)
+		case "cut":
+			cut := composer.cut_text(&v.c)
+			testing.expect_value(t, cut, "xxxx")
+			delete(cut)
+		case "insert":
+			composer.insert_text_utf16(&v.c, "", nil)
+		case "mark", "cancel":
+			composer.set_marked_text_utf16(&v.c, "z" if item.action == "cancel" else "", {0, 0})
+			if item.action == "cancel" { composer.cancel_marked_text(&v.c) }
+		case:
+			command, ok := composer.command_for_selector(item.action)
+			if testing.expect(t, ok) { composer.run_command(&v.c, command) }
+		}
+		testing.expect_value(t, textfield.display(&v.c.field), strings.repeat("x", item.length, context.temp_allocator))
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		paint(&v)
+		testing.expect_value(t, v.c.scroll, 0)
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {46, 46}).y, g.text_top)
+		carets := quads(&v, .Text)
+		if testing.expect_value(t, len(carets), 1) {
+			testing.expect_value(t, carets[0].rect.x, g.text_x + 46 * ADVANCE)
+			testing.expect_value(t, carets[0].rect.y, g.text_top)
+		}
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 0)
+	}
+}
+
+@(test)
+rejected_insertions_preserve_wrap_affinity_at_the_size_limit :: proc(t: ^testing.T) {
+	for marked in ([?]bool{false, true}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.paste_text(&v.c, strings.repeat("x", textfield.MAX_BYTES, context.temp_allocator))
+		paint(&v)
+		composer.scroll_text(&v.c, -100000)
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		if marked {
+			composer.set_marked_text_utf16(&v.c, "z", {1, 1})
+		} else {
+			composer.paste_text(&v.c, "z")
+		}
+		paint(&v)
+		testing.expect_value(t, len(textfield.display(&v.c.field)), textfield.MAX_BYTES)
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		testing.expect(t, !textfield.has_marked(&v.c.field))
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {46, 46}).y, g.text_top)
+		composer.run_command(&v.c, .Move_Line_Start)
+		testing.expect_value(t, textfield.caret(&v.c.field), 0)
+	}
+}
+
+@(test)
+accepted_insertions_clear_affinity_when_the_caret_moves :: proc(t: ^testing.T) {
+	for marked in ([?]bool{false, true}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.paste_text(&v.c, strings.repeat("x", 100, context.temp_allocator))
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		text := strings.repeat("z", 46, context.temp_allocator)
+		if marked {
+			composer.set_marked_text_utf16(&v.c, text, {46, 46})
+		} else {
+			composer.insert_text_utf16(&v.c, text, nil)
+		}
+		paint(&v)
+		testing.expect_value(t, textfield.caret(&v.c.field), 92)
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {92, 92}).y, g.text_top + 2 * LINE)
+		testing.expect_value(t, textfield.display(&v.c.field), strings.concatenate({strings.repeat("x", 46, context.temp_allocator), text, strings.repeat("x", 54, context.temp_allocator)}, context.temp_allocator))
+		if marked {
+			composer.cancel_marked_text(&v.c)
+			paint(&v)
+			testing.expect_value(t, textfield.display(&v.c.field), strings.repeat("x", 100, context.temp_allocator))
+			testing.expect_value(t, textfield.caret(&v.c.field), 46)
+			testing.expect_value(t, composer.first_rect_utf16(&v.c, {46, 46}).y, g.text_top + LINE)
+		}
+	}
+}
+
+@(test)
 negative_coordinates_navigate_above_the_scrolled_viewport :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)

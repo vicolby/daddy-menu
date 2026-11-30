@@ -232,8 +232,9 @@ insert_text :: proc(c: ^Composer, text: string, replace: Maybe(textfield.Range) 
 	}
 	c.manual_scroll = false
 	c.preferred_x = nil
-	c.upstream = false
+	caret := textfield.caret(&c.field)
 	textfield.insert(&c.field, text, replace)
+	c.upstream = c.upstream && textfield.caret(&c.field) == caret
 	changed(c)
 }
 
@@ -254,8 +255,9 @@ set_marked_text :: proc(c: ^Composer, text: string, selected: textfield.Range, r
 	}
 	c.manual_scroll = false
 	c.preferred_x = nil
-	c.upstream = false
+	caret := textfield.caret(&c.field)
 	textfield.set_marked(&c.field, text, selected, replace)
+	c.upstream = c.upstream && textfield.caret(&c.field) == caret
 	changed(c)
 }
 
@@ -273,8 +275,9 @@ cancel_marked_text :: proc(c: ^Composer) {
 	if !textfield.has_marked(&c.field) {
 		return
 	}
-	c.upstream = false
+	caret := textfield.caret(&c.field)
 	textfield.cancel_marked(&c.field)
+	c.upstream = c.upstream && textfield.caret(&c.field) == caret
 	changed(c)
 }
 
@@ -297,7 +300,7 @@ run_command :: proc(c: ^Composer, command: Command) {
 		if !editable(c) {
 			return
 		}
-		c.upstream = false
+		caret := textfield.caret(f)
 		#partial switch command {
 		case .Delete_Backward:
 			textfield.delete_backward(f)
@@ -308,6 +311,7 @@ run_command :: proc(c: ^Composer, command: Command) {
 		case .Delete_To_Start:
 			textfield.delete_to_start(f)
 		}
+		c.upstream = c.upstream && textfield.caret(f) == caret
 	case .Move_Up, .Move_Down, .Select_Up, .Select_Down:
 		move_vertical(c, -1 if command == .Move_Up || command == .Select_Up else 1, command == .Select_Up || command == .Select_Down)
 	case .Move_Line_Start, .Select_Line_Start, .Delete_Line_Start:

@@ -1,6 +1,7 @@
 package composer
 
 import "core:math"
+import "core:unicode/utf8"
 import "../draw"
 import "../layout"
 import "../textfield"
@@ -33,6 +34,27 @@ Line :: struct {
 }
 
 @(private)
+Text_Break :: enum { None, Line, Paragraph }
+
+@(private)
+break_at :: proc(text: string, offset: int) -> (kind: Text_Break, width: int) {
+	r, size := utf8.decode_rune_in_string(text[offset:])
+	width = size
+	switch r {
+	case '\r':
+		kind = .Paragraph
+		if offset + width < len(text) && text[offset + width] == '\n' {
+			width += 1
+		}
+	case '\n', '\u2029':
+		kind = .Paragraph
+	case '\u2028':
+		kind = .Line
+	}
+	return
+}
+
+@(private)
 lines :: proc(c: ^Composer, width: f32) -> [dynamic]Line {
 	text := textfield.display(&c.field)
 	out := make([dynamic]Line)
@@ -42,8 +64,14 @@ lines :: proc(c: ^Composer, width: f32) -> [dynamic]Line {
 	boundary := 0
 	for {
 		end := start
-		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
-			end += 1
+		break_width := 0
+		for end < len(text) {
+			kind, width := break_at(text, end)
+			if kind != .None {
+				break_width = width
+				break
+			}
+			end += width
 		}
 		pos := start
 		for pos < end {
@@ -83,10 +111,7 @@ lines :: proc(c: ^Composer, width: f32) -> [dynamic]Line {
 		if end == len(text) {
 			break
 		}
-		start = end + 1
-		if text[end] == '\r' && start < len(text) && text[start] == '\n' {
-			start += 1
-		}
+		start = end + break_width
 	}
 	return out
 }
@@ -439,12 +464,22 @@ move_boundary :: proc(c: ^Composer, boundary: Boundary, extend: bool, erase := f
 		target = row.start if boundary == .Line_Start else row.end
 		upstream = boundary == .Line_End && index + 1 < len(rows) && rows[index + 1].start == target
 	case .Paragraph_Start:
-		for target > 0 && text[target - 1] != '\n' && text[target - 1] != '\r' {
-			target -= 1
+		start := 0
+		for offset := 0; offset < target; {
+			kind, width := break_at(text, offset)
+			offset += width
+			if kind == .Paragraph {
+				start = offset
+			}
 		}
+		target = start
 	case .Paragraph_End:
-		for target < len(text) && text[target] != '\n' && text[target] != '\r' {
-			target += 1
+		for target < len(text) {
+			kind, width := break_at(text, target)
+			if kind == .Paragraph {
+				break
+			}
+			target += width
 		}
 	}
 	textfield.set_caret_at(&c.field, target, extend = extend || erase)

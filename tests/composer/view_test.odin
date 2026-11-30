@@ -670,7 +670,7 @@ selection_starting_at_a_soft_wrap_does_not_highlight_the_preceding_row :: proc(t
 
 @(test)
 layout_measurement_work_is_bounded_for_maximum_pastes :: proc(t: ^testing.T) {
-	for text in ([?]string{strings.repeat("x", 65536, context.temp_allocator), strings.repeat("a\n", 32768, context.temp_allocator)}) {
+	for text in ([?]string{strings.repeat("x", 65536, context.temp_allocator), strings.repeat("a\n", 32768, context.temp_allocator), strings.repeat("a\u2028", 16384, context.temp_allocator), strings.repeat("a\u2029", 16384, context.temp_allocator)}) {
 		v: View_Rig
 		view_setup(&v)
 		defer view_teardown(&v)
@@ -679,5 +679,161 @@ layout_measurement_work_is_bounded_for_maximum_pastes :: proc(t: ^testing.T) {
 		type(&v.rig, text)
 		paint(&v)
 		testing.expectf(t, counting.fitted_bytes <= 4 * len(text), "layout measured %d bytes for %d input bytes", counting.fitted_bytes, len(text))
+	}
+}
+
+@(test)
+retained_breaks_share_visual_rows_and_atomic_caret_geometry :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\r", "\n", "\r\n", "\u2028", "\u2029"}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		composer.set_focused(&v.c, true)
+		text := strings.concatenate({"abc", separator, "def"}, context.temp_allocator)
+		type(&v.rig, text)
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		testing.expect_value(t, g.field.h, 2 * LINE + 2 * tokens.FIELD_PADDING_Y)
+		body := make([dynamic]string, context.temp_allocator)
+		for run in runs(&v) {
+			if run.style == .Body { append(&body, run.text) }
+		}
+		if testing.expect_value(t, len(body), 2) {
+			testing.expect_value(t, body[0], "abc")
+			testing.expect_value(t, body[1], "def")
+		}
+		next := 3 + len(separator)
+		testing.expect_value(t, composer.range_rect(&v.c, {3, 3}).y, g.text_top)
+		testing.expect_value(t, composer.range_rect(&v.c, {next, next}).y, g.text_top + LINE)
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {3, 3}).y, g.text_top)
+		next_utf16 := 5 if separator == "\r\n" else 4
+		testing.expect_value(t, composer.first_rect_utf16(&v.c, {next_utf16, next_utf16}).y, g.text_top + LINE)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		testing.expect_value(t, textfield.caret(&v.c.field), 3)
+		composer.run_command(&v.c, .Move_Right)
+		testing.expect_value(t, textfield.caret(&v.c.field), next)
+		composer.run_command(&v.c, .Move_Left)
+		testing.expect_value(t, textfield.caret(&v.c.field), 3)
+		composer.run_command(&v.c, .Move_Down)
+		testing.expect_value(t, textfield.caret(&v.c.field), len(text))
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 3)
+		composer.drag(&v.c, g.text_x, g.text_top + LINE)
+		testing.expect_value(t, composer.selected_text(&v.c), separator)
+		paint(&v)
+		highlights := quads(&v, .Selection)
+		if testing.expect_value(t, len(highlights), 1) {
+			testing.expect_value(t, highlights[0].rect.y, g.text_top)
+		}
+		composer.run_command(&v.c, .Delete_Backward)
+		testing.expect_value(t, textfield.display(&v.c.field), "abcdef")
+		paint(&v)
+		testing.expect_value(t, composer.geometry(&v.c, WIDTH).field.h, LINE + 2 * tokens.FIELD_PADDING_Y)
+	}
+}
+
+@(test)
+paragraph_commands_distinguish_line_and_paragraph_separators :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\r", "\n", "\r\n", "\u2028", "\u2029"}) {
+		text := strings.concatenate({"abc", separator, "def"}, context.temp_allocator)
+		prefix := strings.concatenate({"abc", separator}, context.temp_allocator)
+		paragraph_start := 0 if separator == "\u2028" else len(prefix)
+		paragraph_end := len(text) if separator == "\u2028" else 3
+		Case :: struct { selector: string, from: int, to: int, selected: string, text: string }
+		cases := [?]Case {
+			{"moveToBeginningOfParagraph:", len(text), paragraph_start, "", text},
+			{"moveToEndOfParagraph:", 0, paragraph_end, "", text},
+			{"moveToBeginningOfParagraphAndModifySelection:", len(text), paragraph_start, text[paragraph_start:], text},
+			{"moveToEndOfParagraphAndModifySelection:", 0, paragraph_end, text[:paragraph_end], text},
+			{"deleteToBeginningOfParagraph:", len(text), paragraph_start, "", text[:paragraph_start]},
+			{"deleteToEndOfParagraph:", 0, 0, "", text[paragraph_end:]},
+			{"moveToBeginningOfLine:", len(text), len(prefix), "", text},
+			{"moveToEndOfLine:", 0, 3, "", text},
+			{"moveToBeginningOfParagraph:", 0, 0, "", text},
+			{"moveToEndOfParagraph:", len(text), len(text), "", text},
+			{"deleteToBeginningOfParagraph:", paragraph_start, paragraph_start, "", text},
+			{"deleteToEndOfParagraph:", paragraph_end, paragraph_end, "", text},
+		}
+		for item in cases {
+			v: View_Rig
+			view_setup(&v)
+			defer view_teardown(&v)
+			type(&v.rig, text)
+			paint(&v)
+			textfield.set_caret_at(&v.c.field, item.from)
+			command, ok := composer.command_for_selector(item.selector)
+			if !testing.expect(t, ok) { continue }
+			composer.run_command(&v.c, command)
+			testing.expect_value(t, textfield.caret(&v.c.field), item.to)
+			testing.expect_value(t, composer.selected_text(&v.c), item.selected)
+			testing.expect_value(t, textfield.display(&v.c.field), item.text)
+		}
+	}
+}
+
+@(test)
+consecutive_and_trailing_breaks_grow_and_scroll_without_changing_the_request :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\r", "\n", "\r\n", "\u2028", "\u2029"}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		text := strings.concatenate({separator, "abc", separator, separator}, context.temp_allocator)
+		type(&v.rig, text)
+		paint(&v)
+		testing.expect_value(t, composer.geometry(&v.c, WIDTH).field.h, 4 * LINE + 2 * tokens.FIELD_PADDING_Y)
+		composer.run_command(&v.c, .Select_Up)
+		testing.expect_value(t, composer.selected_text(&v.c), separator)
+		composer.run_command(&v.c, .Select_All)
+		text = strings.concatenate({"first", strings.repeat(separator, 8, context.temp_allocator), "last"}, context.temp_allocator)
+		composer.paste_text(&v.c, text)
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		testing.expect_value(t, g.field.h, 6 * LINE + 2 * tokens.FIELD_PADDING_Y)
+		testing.expect_value(t, v.c.scroll, 3 * LINE)
+		testing.expect_value(t, composer.range_rect(&v.c, {len(text), len(text)}).y, g.text_top + 5 * LINE)
+		composer.scroll_text(&v.c, -10000)
+		paint(&v)
+		testing.expect_value(t, v.c.scroll, 0)
+		first, ok := text_run(&v)
+		if testing.expect(t, ok) { testing.expect_value(t, first.text, "first") }
+		testing.expect(t, composer.submit(&v.c))
+		testing.expect_value(t, v.sent[0], text)
+	}
+}
+
+@(test)
+soft_wrap_affinity_survives_both_unicode_hard_breaks :: proc(t: ^testing.T) {
+	for separator in ([?]string{"\u2028", "\u2029"}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		type(&v.rig, strings.concatenate({strings.repeat("a", 60, context.temp_allocator), separator, "end"}, context.temp_allocator))
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		composer.click(&v.c, g.text_x + 1000, g.text_top)
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+		testing.expect_value(t, composer.range_rect(&v.c, {46, 46}).y, g.text_top)
+		composer.run_command(&v.c, .Move_Down)
+		testing.expect_value(t, textfield.caret(&v.c.field), 60)
+		testing.expect_value(t, composer.range_rect(&v.c, {60, 60}).y, g.text_top + LINE)
+		composer.run_command(&v.c, .Move_Down)
+		testing.expect_value(t, textfield.caret(&v.c.field), 66)
+		testing.expect_value(t, composer.range_rect(&v.c, {66, 66}).y, g.text_top + 2 * LINE)
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 60)
+		composer.run_command(&v.c, .Move_Up)
+		testing.expect_value(t, textfield.caret(&v.c.field), 46)
+	}
+}
+
+@(test)
+empty_paragraph_commands_stay_empty :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	for command in ([?]composer.Command{.Move_Paragraph_Start, .Move_Paragraph_End, .Select_Paragraph_Start, .Select_Paragraph_End, .Delete_Paragraph_Start, .Delete_Paragraph_End}) {
+		composer.run_command(&v.c, command)
+		testing.expect_value(t, textfield.display(&v.c.field), "")
+		testing.expect_value(t, textfield.caret(&v.c.field), 0)
 	}
 }

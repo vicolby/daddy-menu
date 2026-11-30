@@ -307,7 +307,7 @@ func TestTheComposerWrapsAndGrowsThenScrollsAtSixLines(t *testing.T) {
 func TestTheComposerPreservesPastedLinesAndLineBreakThenSubmitsUnchanged(t *testing.T) {
 	d := startComposer(t)
 	path := filepath.Join(shortTemp(t), "prompt")
-	text := "  prompt " + path + "\r\ntext first\n\ntext second  "
+	text := "  prompt " + path + "\r\ntext first\u2028soft line\u2029paragraph\rmore text\n\ntext second  "
 	if reply := d.do("paste " + strconv.Quote(text)); reply != "ok" {
 		t.Fatalf("paste: %s", reply)
 	}
@@ -528,6 +528,59 @@ func TestComposerWordCommandsRespectMultilineSeparators(t *testing.T) {
 			if line := composerLine(d); !strings.Contains(line, step.want) {
 				t.Fatalf("separator %q, %s: %s, want %s", separator, step.command, line, step.want)
 			}
+		}
+	}
+}
+
+func TestComposerRetainedBreaksAgreeAcrossLayoutAndParagraphCommands(t *testing.T) {
+	d := startComposer(t)
+	initial := composerFieldHeight(t, d)
+	for _, separator := range []string{"\r", "\n", "\r\n", "\u2028", "\u2029"} {
+		text := "abc" + separator + "def"
+		start, end := len("abc"+separator), 3
+		if separator == "\u2028" {
+			start, end = 0, len(text)
+		}
+		d.do("key select-all")
+		d.do("paste " + strconv.Quote(text))
+		if got := composerFieldHeight(t, d); got != initial+13 {
+			t.Fatalf("separator %q: height %v, want %v", separator, got, initial+13)
+		}
+		if frame := fullFrame(t, d); !strings.Contains(frame, `"abc"`) || !strings.Contains(frame, `"def"`) {
+			t.Fatalf("separator %q did not produce separate visual rows:\n%s", separator, frame)
+		}
+		for _, step := range []struct{ command, want string }{
+			{"selector moveToBeginningOfParagraph:", fmt.Sprintf("caret=%d selection=%d,%d", start, start, start)},
+			{"key move-end", fmt.Sprintf("caret=%d", len(text))},
+			{"selector moveToBeginningOfParagraphAndModifySelection:", fmt.Sprintf("selection=%d,%d", start, len(text))},
+			{"key move-home", "caret=0 selection=0,0"},
+			{"selector moveToEndOfParagraph:", fmt.Sprintf("caret=%d selection=%d,%d", end, end, end)},
+			{"key move-home", "caret=0 selection=0,0"},
+			{"selector moveToEndOfParagraphAndModifySelection:", fmt.Sprintf("selection=0,%d", end)},
+			{"key move-home", "caret=0 selection=0,0"},
+			{"selector deleteToEndOfParagraph:", "text=" + strconv.Quote(text[end:])},
+			{"key select-all", ""},
+			{"paste " + strconv.Quote(text), "text=" + strconv.Quote(text)},
+			{"selector deleteToBeginningOfParagraph:", "text=" + strconv.Quote(text[:start])},
+		} {
+			if reply := d.do(step.command); reply != "ok" {
+				t.Fatalf("separator %q, %s: %s", separator, step.command, reply)
+			}
+			if line := composerLine(d); !strings.Contains(line, step.want) {
+				t.Fatalf("separator %q, %s: %s, want %s", separator, step.command, line, step.want)
+			}
+		}
+		d.do("key select-all")
+		d.do("paste " + strconv.Quote("first"+strings.Repeat(separator, 8)+"last"))
+		if got := composerFieldHeight(t, d); got != initial+65 {
+			t.Fatalf("separator %q: capped height %v, want %v", separator, got, initial+65)
+		}
+		if frame := fullFrame(t, d); !strings.Contains(frame, `"last"`) || strings.Contains(frame, `"first"`) {
+			t.Fatalf("separator %q: end not visible:\n%s", separator, frame)
+		}
+		d.do("scroll-composer -10000")
+		if frame := fullFrame(t, d); !strings.Contains(frame, `"first"`) || strings.Contains(frame, `"last"`) {
+			t.Fatalf("separator %q: cannot scroll to start:\n%s", separator, frame)
 		}
 	}
 }

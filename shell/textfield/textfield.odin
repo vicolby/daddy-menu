@@ -14,6 +14,7 @@
 package textfield
 
 import "core:strings"
+import "core:unicode"
 import "core:unicode/utf8"
 
 // MAX_BYTES is the most text a field holds. Text past it is cut at a character boundary, so a paste cannot grow the
@@ -444,21 +445,21 @@ next_boundary :: proc(f: ^Field, offset: int) -> int {
 	return len(f.buf)
 }
 
-// word_start is the start of the word at or before offset: back over spaces, then back over the word.
+// word_start is the start of the word at or before offset: back over whitespace, then back over the word.
 @(private)
 word_start :: proc(f: ^Field, offset: int) -> int {
 	text := display(f)
 	i := offset
 	for i > 0 {
 		r, width := utf8.decode_last_rune_in_string(text[:i])
-		if r != ' ' {
+		if !unicode.is_space(r) {
 			break
 		}
 		i -= width
 	}
 	for i > 0 {
 		r, width := utf8.decode_last_rune_in_string(text[:i])
-		if r == ' ' {
+		if unicode.is_space(r) {
 			break
 		}
 		i -= width
@@ -466,21 +467,21 @@ word_start :: proc(f: ^Field, offset: int) -> int {
 	return boundary_floor(f, i)
 }
 
-// word_end is the end of the word at or after offset: forward over spaces, then forward over the word.
+// word_end is the end of the word at or after offset: forward over whitespace, then forward over the word.
 @(private)
 word_end :: proc(f: ^Field, offset: int) -> int {
 	text := display(f)
 	i := offset
 	for i < len(text) {
 		r, width := utf8.decode_rune_in_string(text[i:])
-		if r != ' ' {
+		if !unicode.is_space(r) {
 			break
 		}
 		i += width
 	}
 	for i < len(text) {
 		r, width := utf8.decode_rune_in_string(text[i:])
-		if r == ' ' {
+		if unicode.is_space(r) {
 			break
 		}
 		i += width

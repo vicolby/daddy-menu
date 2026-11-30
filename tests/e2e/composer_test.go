@@ -496,3 +496,38 @@ func TestComposerMaximumPasteRemainsResponsive(t *testing.T) {
 		t.Fatal("maximum paste prevented navigation to the start")
 	}
 }
+
+func TestComposerWordCommandsRespectMultilineSeparators(t *testing.T) {
+	d := startComposer(t)
+	for _, separator := range []string{"\n", "\r\n", "\r", "\t", "\u2028", "\u2029"} {
+		text := "abc" + separator + "def"
+		prefix := "abc" + separator
+		steps := []struct{ command, want string }{
+			{"key select-all", ""},
+			{"paste " + strconv.Quote(text), "text=" + strconv.Quote(text)},
+			{"selector moveWordLeft:", fmt.Sprintf("caret=%d selection=%d,%d", len(prefix), len(prefix), len(prefix))},
+			{"selector moveWordRightAndModifySelection:", fmt.Sprintf("selection=%d,%d", len(prefix), len(text))},
+			{"key delete-backward", "text=" + strconv.Quote(prefix)},
+			{"type def", "text=" + strconv.Quote(text)},
+			{"selector moveWordBackwardAndModifySelection:", fmt.Sprintf("selection=%d,%d", len(prefix), len(text))},
+			{"key move-home", "caret=0 selection=0,0"},
+			{"selector moveWordForward:", "caret=3 selection=3,3"},
+			{"selector moveWordLeftAndModifySelection:", "selection=0,3"},
+			{"key move-home", "caret=0 selection=0,0"},
+			{"selector moveWordForwardAndModifySelection:", "selection=0,3"},
+			{"key move-home", "caret=0 selection=0,0"},
+			{"selector moveWordRight:", "caret=3 selection=3,3"},
+			{"selector moveWordBackward:", "caret=0 selection=0,0"},
+			{"key move-end", fmt.Sprintf("caret=%d", len(text))},
+			{"selector deleteWordBackward:", "text=" + strconv.Quote(prefix)},
+		}
+		for _, step := range steps {
+			if reply := d.do(step.command); reply != "ok" {
+				t.Fatalf("separator %q, %s: %s", separator, step.command, reply)
+			}
+			if line := composerLine(d); !strings.Contains(line, step.want) {
+				t.Fatalf("separator %q, %s: %s, want %s", separator, step.command, line, step.want)
+			}
+		}
+	}
+}

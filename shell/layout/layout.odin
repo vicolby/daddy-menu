@@ -3,9 +3,9 @@
 //
 // Box and column stack their children, box with no gap; a row places them side by side.
 // Children of a stack take its full width. A row gives each child its preferred width, shares what is left among the
-// children that grow (containers and progress), and when space runs short shrinks text and containers before labels.
-// Text wraps at spaces and breaks an unbroken word at a measurer-supplied boundary; card titles and badge, button, and status
-// labels stay on one line and end in an ellipsis when cut short.
+// children that grow (containers and progress), and when space runs short shrinks text, statuses, and containers before labels.
+// Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
+// the height of its lines; card titles and badge and button labels stay on one line and end in an ellipsis when cut short.
 // Children of a leaf kind take no space and carry no runs.
 package layout
 
@@ -58,10 +58,12 @@ Text_Run :: struct {
 }
 
 // Node is where one view tree node sits, and its runs, runs[first_run:][:run_count].
+// lead is the height of a status node's first line band, the strip its dot centers in; it is 0 for every other kind.
 Node :: struct {
 	rect:      Rect,
 	first_run: int,
 	run_count: int,
+	lead:      f32,
 }
 
 // Tree is a laid-out view tree. nodes[i] is the view tree's nodes[i], and nodes[0], the root, spans the width.
@@ -211,10 +213,11 @@ intrinsic :: proc(c: ^Context, i: int) {
 		c.min[i] = c.pref[i]
 	case .Status:
 		c.pref[i] = tokens.STATUS_DOT
-		if text != "" {
-			c.pref[i] += tokens.STATUS_GAP + label_width(c, text, .Body)
-		}
 		c.min[i] = c.pref[i]
+		if text != "" {
+			c.pref[i] += tokens.STATUS_GAP + text_width(c, text, .Body)
+			c.min[i] += tokens.STATUS_GAP
+		}
 	case .Progress:
 		c.min[i] = tokens.PROGRESS_MIN_WIDTH
 		c.pref[i] = tokens.PROGRESS_MIN_WIDTH
@@ -322,9 +325,12 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		label(c, i, text, .Body, tokens.BUTTON_PADDING_X, tokens.BUTTON_PADDING_Y, w - 2 * tokens.BUTTON_PADDING_X) or_return
 	case .Status:
 		lh := c.line_height[.Body]
-		node.rect.h = max(tokens.STATUS_DOT, lh)
+		lead := max(tokens.STATUS_DOT, lh)
+		inset := (lead - lh) / 2
 		offset := tokens.STATUS_DOT + tokens.STATUS_GAP
-		label(c, i, text, .Body, offset, (node.rect.h - lh) / 2, w - offset) or_return
+		node.lead = lead
+		lines := wrap(c, i, text, w - offset, offset, inset) or_return
+		node.rect.h = max(lead, inset + lines)
 	case .Progress:
 		node.rect.h = tokens.PROGRESS_HEIGHT
 	case .Card:
@@ -411,10 +417,10 @@ position :: proc(c: ^Context, i: int) {
 	}
 }
 
-// wrap lays out text in lines no wider than width and returns their height.
+// wrap lays out text in lines no wider than width, with the first line's top left at (x, top), and returns their height.
 // Each line feed starts a line. Text that cannot place one cluster in a line ends there.
 @(private)
-wrap :: proc(c: ^Context, node: int, text: string, width: f32) -> (height: f32, err: mem.Allocator_Error) {
+wrap :: proc(c: ^Context, node: int, text: string, width: f32, x := f32(0), top := f32(0)) -> (height: f32, err: mem.Allocator_Error) {
 	if text == "" || width <= 0 {
 		return
 	}
@@ -444,11 +450,12 @@ wrap :: proc(c: ^Context, node: int, text: string, width: f32) -> (height: f32, 
 			}
 			line = strings.trim_right(line, " ")
 			if line != "" {
-				y := f32(lines) * lh
+				y := top + f32(lines) * lh
 				append(&c.runs, Text_Run {
 					node     = node,
 					style    = .Body,
 					text     = line,
+					x        = x,
 					width    = measure(c.m, line, .Body),
 					y        = y,
 					baseline = y + c.ascent[.Body],

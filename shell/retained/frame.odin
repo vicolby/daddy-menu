@@ -223,6 +223,7 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 			origin := base.nodes[root].rect
 			nodes[i].rect = {sn.rect.x + origin.x, sn.rect.y + origin.y, sn.rect.w, sn.rect.h}
 			nodes[i].run_count = sn.run_count
+			nodes[i].lead = sn.lead
 			for run in sub.runs[sn.first_run:][:sn.run_count] {
 				moved := run
 				moved.node = i
@@ -408,7 +409,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 		if !touches(rect, damage) {
 			continue
 		}
-		kit.emit(view, node, rect, list)
+		kit.emit(view, node, rect, placed.lead, list)
 		for run in tree.runs[placed.first_run:][:placed.run_count] {
 			append(&list.ops, draw.Glyph_Run {
 				text     = run.text,

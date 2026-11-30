@@ -33,8 +33,8 @@ SURFACE := [?]Entry {
 STRUCTURAL := [?]abi.Node_Kind{.Box, .Row, .Column, .Text}
 
 // emit appends the quads of one node, whose layout rect is rect, to list. Its text is drawn from its runs, and fill_of
-// names their color.
-emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw_List) {
+// names their color. lead is the layout node's first line band, which a status dot centers in.
+emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list: ^draw.Draw_List) {
 	switch node.kind {
 	case .Box, .Row, .Column, .Text:
 	case .Card:
@@ -69,8 +69,9 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw
 				}
 			}
 		}
-		dot := min(tokens.STATUS_DOT, rect.w, rect.h)
-		append(&list.ops, draw.Quad{rect = {rect.x, rect.y + (rect.h - dot) / 2, dot, dot}, fill = fill, radius = tokens.STATUS_RADIUS})
+		band := min(lead, rect.h) if lead > 0 else rect.h
+		dot := min(tokens.STATUS_DOT, rect.w, band)
+		append(&list.ops, draw.Quad{rect = {rect.x, rect.y + (band - dot) / 2, dot, dot}, fill = fill, radius = tokens.STATUS_RADIUS})
 	}
 }
 

@@ -13,10 +13,13 @@
 //
 // # Scheduling on loaded runners
 //
-// Functional tests use development builds with DM_TEST_WASM_DEADLINE to give
-// Wasm calls scheduling headroom. The allowance and hang guards scale with the
-// bundle and module builds measured during setup. Release builds ignore the
-// setting and keep ARCHITECTURE.md's deadlines; tests/exthost checks that policy.
+// Functional tests use devtrigger builds with DM_TEST_WASM_DEADLINE to give
+// Wasm calls scheduling headroom. A positive Go duration replaces non-action
+// hard deadlines and disables their soft deadlines; named server actions keep
+// ARCHITECTURE.md's limits. An unset, invalid, or nonpositive value keeps defaults.
+// The allowance and hang guards scale with the bundle and module builds measured
+// during setup. Release builds ignore the setting, as deadlines_test.go checks;
+// tests/exthost checks the host's default deadline policy.
 // Startup teardown closes the wire and waits for the core to cancel its builds.
 // The held launch build signals its barrier through a FIFO, rather than a sleep.
 //

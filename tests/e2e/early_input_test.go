@@ -95,7 +95,15 @@ exec "$DM_REAL_TINYGO" "$@"
 				t.Fatalf("build barrier released early: %v", err)
 			}
 			buildReleased := make(chan error, 1)
-			go func() { buildReleased <- os.WriteFile(release, nil, 0o600) }()
+			go func() {
+				// Opening pairs with the shell's reader and releases the barrier.
+				// Writing, even zero bytes, can race the reader's close and fail with EPIPE.
+				f, err := os.OpenFile(release, os.O_WRONLY, 0)
+				if err == nil {
+					err = f.Close()
+				}
+				buildReleased <- err
+			}()
 			select {
 			case err := <-buildReleased:
 				if err != nil {

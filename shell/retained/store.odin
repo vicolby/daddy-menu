@@ -58,7 +58,8 @@ Top :: struct {
 // base is the tree last painted and base_layout its layout, valid while painted.
 @(private)
 Entry :: struct {
-	id:          string,
+	id:             string,
+	armed, pressed: Maybe(u64),
 	latest:      Held,
 	pending:     bool,
 	base:        Held,
@@ -93,6 +94,7 @@ Store :: struct {
 	core:       Core_State,
 	width:      f32,
 	visible:    bool,
+	pointer_x, pointer_y: f32,
 	counters:   Counters,
 	entries:    map[string]^Entry,
 	// order is entries in column order: those the widget list names, in its order, then the rest by id.
@@ -212,6 +214,12 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 		append(&s.order, e)
 		sort_order(s)
 	}
+	if e.armed != nil && !button_unchanged(e, view) {
+		if e.pressed != nil {
+			s.force_full = true
+		}
+		e.armed, e.pressed = nil, nil
+	}
 	if e.pending {
 		release(&e.latest)
 	}
@@ -282,6 +290,11 @@ set_host_state :: proc(s: ^Store, widget: string, state: kit.Host_State) -> bool
 // set_core_state tells the store what the supervisor says of the core, and reports whether that changed what it holds.
 // Restarting and down put a banner above the widgets, and connected takes it away. reason says why the core is down.
 set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
+	if state != .Connected {
+		for e in s.order {
+			e.armed, e.pressed = nil, nil
+		}
+	}
 	s.core = state
 	s.awaiting_launch_list = state != .Connected
 	for e in s.order {
@@ -446,6 +459,11 @@ repaint :: proc(s: ^Store) {
 set_visible :: proc(s: ^Store, visible: bool) {
 	if s.visible == visible {
 		return
+	}
+	if !visible {
+		for e in s.order {
+			e.armed, e.pressed = nil, nil
+		}
 	}
 	s.visible = visible
 	s.force_full = visible

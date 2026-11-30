@@ -17,7 +17,7 @@ Object :: NS.Object
 // visibility_changed reports every change, whether the shell asked for it or the user closed the window with Escape or an outside click.
 // ready, when set, is called once, when the window exists and window_size and attach_layer work.
 // display_tick, when set, is one display refresh while the display link is started, and never otherwise.
-// mouse_pressed, when set, is a left click in the popover at a point in window points from its top left.
+// mouse_pressed and mouse_released, when set, report left pointer phases in the popover at a point in window points from its top left.
 Events :: struct {
 	data:               rawptr,
 	ready:              proc(data: rawptr),
@@ -26,6 +26,7 @@ Events :: struct {
 	visibility_changed: proc(data: rawptr, visible: bool),
 	display_tick:       proc(data: rawptr),
 	mouse_pressed:      proc(data: rawptr, x, y: f32),
+	mouse_released:     proc(data: rawptr, x, y: f32),
 	// mouse_dragged, when set, is the pointer moving with the left button down, after a mouse_pressed.
 	mouse_dragged:      proc(data: rawptr, x, y: f32),
 	// text is the text field the popover's keys and input methods work on.
@@ -369,6 +370,7 @@ panel_class :: proc() -> ObjC.Class {
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("canBecomeKeyWindow"), auto_cast can_become_key_window, "B@:")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("keyDown:"), auto_cast key_down, "v@:@")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("mouseDown:"), auto_cast mouse_down, "v@:@")
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("mouseUp:"), auto_cast mouse_up, "v@:@")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("cancelOperation:"), auto_cast cancel_operation, "v@:@")
 	ObjC.objc_registerClassPair(cls)
 	return cls
@@ -446,7 +448,7 @@ key_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	}
 }
 
-// mouse_down reports a click in the popover. AppKit measures y up from the bottom of the window; the shell measures it
+// mouse_down reports pointer down in the popover. AppKit measures y up from the bottom of the window; the shell measures it
 // down from the top.
 @(private)
 mouse_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
@@ -463,4 +465,15 @@ mouse_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 cancel_operation :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
 	context = state.ctx
 	hide()
+}
+
+@(private)
+mouse_up :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
+	context = state.ctx
+	if state.events.mouse_released == nil {
+		return
+	}
+	at := msg_send(NS.Point, event, "locationInWindow")
+	_, height, _ := window_size()
+	state.events.mouse_released(state.events.data, f32(at.x), f32(height - f64(at.y)))
 }

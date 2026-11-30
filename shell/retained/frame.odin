@@ -83,8 +83,17 @@ prepare :: proc(s: ^Store) {
 		prepare_entry(s, e)
 		h := layout_of(e).nodes[0].rect.h
 		e.next_y = y
+		pressed_changed := false
+		if key, armed := e.armed.?; armed {
+			pressed: Maybe(u64)
+			if at, hit := node_at(layout_of(e), e.next_y, s.pointer_x, s.pointer_y); hit && current(e).view.nodes[at].key == key {
+				pressed = key
+			}
+			pressed_changed = e.pressed != pressed
+			e.pressed = pressed
+		}
 		old_h := e.base_layout.nodes[0].rect.h if e.has_base else 0
-		if s.force_full || !e.painted || e.next_y != e.y || h != old_h {
+		if s.force_full || !e.painted || e.next_y != e.y || h != old_h || pressed_changed {
 			if e.has_base {
 				old_rect := e.base_layout.nodes[0].rect
 				old_rect.y += e.y
@@ -409,7 +418,13 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 		if !touches(rect, damage) {
 			continue
 		}
-		kit.emit(view, node, rect, placed.lead, list)
+		button := kit.Button_State.Normal
+		if node.kind == .Button {
+			if e.pressed == node.key {
+				button = .Pressed
+			}
+		}
+		kit.emit(view, node, rect, placed.lead, list, button)
 		for run in tree.runs[placed.first_run:][:placed.run_count] {
 			append(&list.ops, draw.Glyph_Run {
 				text     = run.text,
@@ -467,12 +482,8 @@ hit_test :: proc(s: ^Store, x, y: f32) -> (hit: Hit, ok: bool) {
 		if !e.painted {
 			continue
 		}
-		for i := len(e.base.view.nodes) - 1; i >= 0; i -= 1 {
-			rect := e.base_layout.nodes[i].rect
-			rect.y += e.y
-			if rect.w > 0 && rect.h > 0 && x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h {
-				return hit_of(e, i), true
-			}
+		if i, found := node_at(e.base_layout, e.y, x, y); found {
+			return hit_of(e, i), true
 		}
 	}
 	return
@@ -501,4 +512,16 @@ hit_of :: proc(e: ^Entry, i: int) -> Hit {
 		}
 	}
 	return hit
+}
+
+@(private)
+node_at :: proc(tree: layout.Tree, offset, x, y: f32) -> (index: int, ok: bool) {
+	for i := len(tree.nodes) - 1; i >= 0; i -= 1 {
+		rect := tree.nodes[i].rect
+		rect.y += offset
+		if rect.w > 0 && rect.h > 0 && x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h {
+			return i, true
+		}
+	}
+	return
 }

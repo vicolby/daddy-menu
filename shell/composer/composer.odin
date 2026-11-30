@@ -162,7 +162,7 @@ status :: proc(c: ^Composer) -> Status {
 }
 
 quit_refused :: proc(c: ^Composer) {
-	set_status(c, .Running, "Wait for the turn to finish before quitting")
+	set_status(c, .Running, "Wait for the turn before quitting")
 	changed(c)
 }
 

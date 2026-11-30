@@ -749,6 +749,29 @@ maximum_multiline_paste_stays_usable_and_can_be_stopped :: proc(t: ^testing.T) {
 }
 
 @(test)
+quit_warning_fits_beside_stop_in_every_busy_state :: proc(t: ^testing.T) {
+	// Quit must explain the refusal in full at the standard popover width, even with Stop beside it.
+	for state in ([?]composer.State{.Sending, .Running, .Stopping}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		type(&v.rig, "request")
+		_ = composer.submit(&v.c)
+		if state != .Sending { composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED}) }
+		if state == .Stopping { _ = composer.stop(&v.c) }
+		composer.quit_refused(&v.c)
+		paint(&v)
+		run, ok := status_run(&v)
+		if testing.expect(t, ok) {
+			testing.expect_value(t, run.text, "Wait for the turn before quitting")
+			testing.expect(t, !run.ellipsis)
+			testing.expect(t, run.x + run.width <= composer.stop_rect(&v.c).x - tokens.GAP)
+		}
+		testing.expect_value(t, composer.state(&v.c), state)
+	}
+}
+
+@(test)
 busy_status_draws_only_status_and_stop_labels :: proc(t: ^testing.T) {
 	for state in ([?]composer.State{.Sending, .Running, .Stopping}) {
 		v: View_Rig

@@ -103,7 +103,7 @@ func TestHungShownHandlerDoesNotDelayASiblingAtLaunch(t *testing.T) {
 	var startErr error
 	go func() {
 		defer close(started)
-		reg, startErr = registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: g})
+		reg, startErr = registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: g})
 	}()
 	waitFor(t, "the hung widget's cut-off", g.reached)
 	select {
@@ -170,7 +170,7 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 	g := newGate(r, "hung")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: g})
+	reg, err := registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: g})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
 	g := newGate(r, "hung")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: g})
+	reg, err := registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: g})
 	if err != nil {
 		t.Fatal(err)
 	}

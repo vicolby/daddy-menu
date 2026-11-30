@@ -22,7 +22,7 @@ import (
 func startupCoreBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "DaddyMenu.app", "Contents", "MacOS", "core")
-	build := exec.Command("go", "build", "-o", bin, "github.com/vicolby/daddy-menu/core/cmd/core")
+	build := exec.Command("go", "build", "-tags", "devtrigger", "-o", bin, "github.com/vicolby/daddy-menu/core/cmd/core")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build core: %v\n%s", err, out)
 	}
@@ -35,20 +35,39 @@ func startStartupCore(t *testing.T, bin, home string, env ...string) (*exec.Cmd,
 	cmd := exec.Command(bin, "--socket", socket)
 	cmd.Env = append(os.Environ(), "HOME="+home)
 	cmd.Env = append(cmd.Env, env...)
-	prepareHome(t, cmd.Env)
+	cmd.Env = prepareHome(t, cmd.Env)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		closeWrite()
 		t.Fatal(err)
 	}
 	closeWrite()
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	var client *wireclient.Client
+	t.Cleanup(func() {
+		if client != nil {
+			client.Close()
+		}
+		if cmd.ProcessState != nil {
+			return
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case <-done:
+			// Some tests deliberately kill the core or provoke a protocol error.
+			// They own the exit-status assertion; cleanup only waits for reaping.
+		case <-time.After(hangGuard):
+			cmd.Process.Kill()
+			<-done
+			t.Error("core did not exit after closing its wire")
+		}
+	})
 	l.waitFor(`^core: listening `)
-	client, err := wireclient.Dial(socket)
+	var err error
+	client, err = wireclient.Dial(socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { client.Close() })
 	if _, err := client.Handshake(wireclient.Current()); err != nil {
 		t.Fatal(err)
 	}

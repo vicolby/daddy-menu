@@ -342,6 +342,7 @@ func TestBusySharedServerFailsTheWholeBatchOnCutOff(t *testing.T) {
 	busy, release := make(chan struct{}), make(chan struct{})
 	ctx := context.Background()
 	reg, err := registry.Start(ctx, registry.Config{
+		Deadlines: registryDeadlines(),
 		Workspace: r.workspace,
 		StateDir:  r.stateDir,
 		Out:       r.srv,

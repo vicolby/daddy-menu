@@ -49,6 +49,8 @@ type Config struct {
 	// Log receives each extension's log output and the reasons the registry could not serve a widget.
 	// Nil discards them.
 	Log io.Writer
+	// Deadlines overrides Wasm entry-point deadlines. Nil keeps the host defaults.
+	Deadlines map[string]exthost.Deadline
 }
 
 // Registry is the set of running extensions. It is safe for concurrent use.
@@ -120,7 +122,7 @@ type outcome struct {
 // card; a render that is cut off is reported with wire.WidgetStopped, so only a failure of the registry itself, a
 // failed send, or a canceled ctx returns an error.
 func Start(ctx context.Context, cfg Config) (*Registry, error) {
-	host, err := exthost.New(ctx, cfg.StateDir, exthost.Config{})
+	host, err := exthost.New(ctx, cfg.StateDir, exthost.Config{Deadlines: cfg.Deadlines})
 	if err != nil {
 		return nil, &UnavailableError{Err: err}
 	}

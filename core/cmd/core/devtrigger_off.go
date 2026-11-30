@@ -8,6 +8,7 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/changesession"
+	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/registry"
 )
 
@@ -32,3 +33,6 @@ func devTrigger(_ context.Context, out registry.Sender, _ io.Writer) (registry.S
 // devProbes is the release build's no-op: the core serves no counters and runs no polling timer, whatever the
 // environment says. The probes live in devtrigger_on.go, behind the devtrigger build tag.
 func devProbes(_ context.Context, _ io.Writer) {}
+
+// devDeadlines leaves release limits unchanged, regardless of the environment.
+func devDeadlines(_ io.Writer) map[string]exthost.Deadline { return nil }

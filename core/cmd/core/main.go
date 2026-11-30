@@ -201,7 +201,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 			fmt.Fprintf(stderr, "core: workspace watcher: %v\n", err)
 			watch = nil
 		}
-		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr})
+		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr, Deadlines: devDeadlines(stderr)})
 		if err != nil {
 			var unavailable *registry.UnavailableError
 			if ctx.Err() != nil || errors.Is(err, wire.ErrClosed) {

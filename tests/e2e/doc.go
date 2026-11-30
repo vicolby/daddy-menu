@@ -11,6 +11,18 @@
 // first build, vendored dependencies, seeding itself) calls coldModuleCache(home) before it launches, and the core builds
 // from scratch.
 //
+// # Scheduling on loaded runners
+//
+// Functional tests use devtrigger builds with DM_TEST_WASM_DEADLINE to give
+// Wasm calls scheduling headroom. A positive Go duration replaces non-action
+// hard deadlines and disables their soft deadlines; named server actions keep
+// ARCHITECTURE.md's limits. An unset, invalid, or nonpositive value keeps defaults.
+// The allowance and hang guards scale with the bundle and module builds measured
+// during setup. Release builds ignore the setting, as deadlines_test.go checks;
+// tests/exthost checks the host's default deadline policy.
+// Startup teardown closes the wire and waits for the core to cancel its builds.
+// The held launch build signals its barrier through a FIFO, rather than a sleep.
+//
 // # Live runs
 //
 // Most tests here run the dev app bundle (`make bundle`) without a display. The native UI live runs need a real, unlocked

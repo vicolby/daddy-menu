@@ -26,7 +26,16 @@ import (
 )
 
 // hangGuard only fails a test that would otherwise hang; no test waits for it to pass.
-const hangGuard = 60 * time.Second
+var hangGuard = 60 * time.Second
+
+// Functional tests exercise state transitions, not the machine's frame rate.
+// The development core gets scheduling headroom; release limits stay unchanged.
+var wasmCallGuard = time.Second
+
+func allowBuildTime(elapsed time.Duration) {
+	hangGuard = max(hangGuard, 30*elapsed)
+	wasmCallGuard = max(wasmCallGuard, elapsed/10)
+}
 
 var (
 	buildOnce sync.Once
@@ -39,6 +48,7 @@ var (
 func binaries(t *testing.T) string {
 	t.Helper()
 	buildOnce.Do(func() {
+		started := time.Now()
 		buildDir, buildErr = os.MkdirTemp("", "dm-bin")
 		if buildErr != nil {
 			return
@@ -47,6 +57,7 @@ func binaries(t *testing.T) string {
 		if out, err := bundle.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("make bundle: %w\n%s", err, out)
 		}
+		allowBuildTime(time.Since(started))
 	})
 	if buildErr != nil {
 		t.Fatal(buildErr)
@@ -89,6 +100,12 @@ func capture(t *testing.T, cmd *exec.Cmd) (*logs, func()) {
 	}
 	cmd.Stderr = w
 	l := &logs{t: t, lines: make(chan string, 64)}
+	t.Cleanup(func() {
+		if t.Failed() {
+			l.drain()
+			t.Logf("process stderr:\n%s", strings.Join(l.seen, "\n"))
+		}
+	})
 	go func() {
 		defer close(l.lines)
 		defer r.Close()
@@ -169,7 +186,7 @@ func startCore(t *testing.T) (*exec.Cmd, *logs, string) {
 	path := filepath.Join(shortTemp(t), "s")
 	cmd := exec.Command(filepath.Join(binaries(t), "core"), "--socket", path)
 	cmd.Env = append(os.Environ(), "HOME="+shortTemp(t))
-	prepareHome(t, cmd.Env)
+	cmd.Env = prepareHome(t, cmd.Env)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -187,7 +204,7 @@ func startShell(t *testing.T, dir string, env ...string) (*exec.Cmd, *logs) {
 	// The shell creates its own private socket directory. Another nested temp directory can exceed Unix socket limits.
 	cmd.Env = append(os.Environ(), "TMPDIR="+os.TempDir(), "HOME="+shortTemp(t))
 	cmd.Env = append(cmd.Env, env...)
-	prepareHome(t, cmd.Env)
+	cmd.Env = prepareHome(t, cmd.Env)
 	l, closeWrite := capture(t, cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -627,7 +644,7 @@ func startDriverIn(t *testing.T, home string, env ...string) (*exec.Cmd, *logs, 
 	cmd := exec.Command(filepath.Join(binaries(t), "shell"), "--test-driver")
 	cmd.Env = append(os.Environ(), "TMPDIR="+os.TempDir(), "HOME="+home)
 	cmd.Env = append(cmd.Env, env...)
-	prepareHome(t, cmd.Env)
+	cmd.Env = prepareHome(t, cmd.Env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

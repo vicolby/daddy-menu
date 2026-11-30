@@ -106,6 +106,12 @@ func devTrigger(ctx context.Context, out registry.Sender, stderr io.Writer) (reg
 	return held, func(reg *registry.Registry) {
 		go func() {
 			defer signal.Stop(signals)
+			// Start sends the first trees before its shown deliveries finish. Sync skips
+			// busy widgets, so settle those deliveries before handling either signal.
+			if err := reg.Settle(ctx); err != nil {
+				fmt.Fprintf(stderr, "core: dev trigger: settle: %v\n", err)
+				return
+			}
 			for {
 				select {
 				case <-ctx.Done():

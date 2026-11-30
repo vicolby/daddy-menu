@@ -102,6 +102,7 @@ func TestRemovingAnExtensionStopsItsRunningAndQueuedServerActions(t *testing.T) 
 	started := make(chan struct{}, 1)
 	ctx := context.Background()
 	reg, err := registry.Start(ctx, registry.Config{
+		Deadlines: registryDeadlines(),
 		Workspace: r.workspace,
 		StateDir:  r.stateDir,
 		Out:       r.srv,

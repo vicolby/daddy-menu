@@ -58,7 +58,7 @@ func TestWatchedRelativeAndVendoredDependenciesThroughShell(t *testing.T) {
 					t.Fatalf("vendor: %v\n%s", err, out)
 				}
 			}
-			_, d := startBoundaryProbe(t, home)
+			l, d := startBoundaryProbe(t, home)
 			waitProbe(t, d, "2:ok:v1:shown")
 			pressProbe(t, d, "Ping")
 			waitProbe(t, d, "probe v1 clicks=1")
@@ -66,7 +66,7 @@ func TestWatchedRelativeAndVendoredDependenciesThroughShell(t *testing.T) {
 			before := countModules(t, cache)
 			writeSource(t, filepath.Join(common, "value.go"), "package common\nconst Value = \"v2\"\n")
 			if vendored {
-				time.Sleep(2 * time.Second)
+				l.waitFor(`^core: workspace changed: common/view common/server$`)
 				got := waitProbe(t, d, "probe v1 clicks=1")
 				if strings.Contains(got, "v2") || countModules(t, cache) != before {
 					t.Fatalf("inactive replacement rebuilt: %s", got)

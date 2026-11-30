@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/seed"
@@ -101,9 +102,11 @@ func prebuild(t *testing.T, b *builder.Builder, workspace string) {
 				continue
 			}
 			prebuiltTried[key] = true
+			started := time.Now()
 			if _, err := b.Build(context.Background(), dir); err != nil {
 				t.Logf("prebuild %s/%s: %v", ext.Name(), module, err)
 			}
+			allowBuildTime(time.Since(started))
 		}
 	}
 }
@@ -145,18 +148,21 @@ func homeOf(env []string) string {
 	return home
 }
 
-// prepareHome readies a disposable HOME for a launch: it shares the compiler cache and seeds the module cache.
+// prepareHome readies a disposable HOME and returns the launch environment with its test scheduling allowance.
+// It shares the compiler cache and seeds the module cache.
 // A HOME outside the process temp directory, such as the real user home, is left unchanged.
-func prepareHome(t *testing.T, env []string) {
+func prepareHome(t *testing.T, env []string) []string {
 	t.Helper()
 	home := homeOf(env)
 	if !disposableHome(home) {
-		return
+		return env
 	}
 	// The compiler cache lives in the run's build directory, which the bundle build creates.
 	binaries(t)
 	shareCompilerCache(t, env)
 	seedModuleCache(t, home)
+	// Explicit settings come last, so tests of the hook can override its default.
+	return append([]string{"DM_TEST_WASM_DEADLINE=" + wasmCallGuard.String()}, env...)
 }
 
 // disposableHome reports whether home is a directory created under the process temp directory.

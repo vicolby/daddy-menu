@@ -18,6 +18,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/agent/fake"
 	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/changesession/gitsession"
+	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/hostcounters"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -222,4 +223,21 @@ func (h *holdingSender) release() (int, error) {
 		}
 	}
 	return len(h.order), nil
+}
+
+// devDeadlines gives functional tests scheduling headroom on loaded runners.
+// Action keeps its production limit so deadline and queue tests still exercise it.
+func devDeadlines(stderr io.Writer) map[string]exthost.Deadline {
+	limit, err := time.ParseDuration(os.Getenv("DM_TEST_WASM_DEADLINE"))
+	if err != nil || limit <= 0 {
+		return nil
+	}
+	table := exthost.DefaultDeadlines()
+	for name := range table {
+		if name != exthost.Action {
+			table[name] = exthost.Deadline{Hard: limit}
+		}
+	}
+	fmt.Fprintf(stderr, "core: dev Wasm deadline %s\n", limit)
+	return table
 }

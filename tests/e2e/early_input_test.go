@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 func TestInputBeforeTheLaunchRenderIsDoneIsStillDelivered(t *testing.T) {
-	bin := buildCore(t, "")
+	bin := buildCore(t, "devtrigger")
 	for _, presses := range []int{1, 128} {
 		t.Run(fmt.Sprint(presses), func(t *testing.T) {
 			home := shortTemp(t)
@@ -27,12 +28,19 @@ func TestInputBeforeTheLaunchRenderIsDoneIsStillDelivered(t *testing.T) {
 			}
 			shim := shortTemp(t)
 			started, release := filepath.Join(shim, "started"), filepath.Join(shim, "release")
+			finished := filepath.Join(shim, "finished")
+			for _, path := range []string{started, release} {
+				if err := syscall.Mkfifo(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			script := `#!/bin/sh
 if [ "$1" = build ]; then
  case "$PWD" in
   */starter/view)
    : > "$DM_BUILD_STARTED"
-   while [ ! -f "$DM_BUILD_RELEASE" ]; do sleep 0.01; done
+   : < "$DM_BUILD_RELEASE"
+   : > "$DM_BUILD_FINISHED"
    ;;
  esac
 fi
@@ -43,22 +51,23 @@ exec "$DM_REAL_TINYGO" "$@"
 			}
 			_, logs, client, _ := startStartupCore(t, bin, home,
 				"PATH="+shim+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"DM_REAL_TINYGO="+tinygo, "DM_BUILD_STARTED="+started, "DM_BUILD_RELEASE="+release)
-			deadline := time.Now().Add(hangGuard)
-			for {
-				if _, err := os.Stat(started); err == nil {
-					break
-				} else if !os.IsNotExist(err) {
+				"DM_REAL_TINYGO="+tinygo, "DM_BUILD_STARTED="+started, "DM_BUILD_RELEASE="+release, "DM_BUILD_FINISHED="+finished)
+			buildStarted := make(chan error, 1)
+			go func() { _, err := os.ReadFile(started); buildStarted <- err }()
+			select {
+			case err := <-buildStarted:
+				if err != nil {
 					t.Fatal(err)
 				}
-				if time.Now().After(deadline) {
-					t.Fatal("starter build never reached the barrier")
-				}
-				time.Sleep(10 * time.Millisecond)
+			case <-time.After(hangGuard):
+				t.Fatal("starter build never reached the barrier")
 			}
 			var got []string
 			receive := func() {
 				msg := startupReceive(t, client)
+				if stopped, ok := msg.(wire.WidgetStopped); ok {
+					t.Fatalf("startup widget stopped: %s", stopped.ExtensionID)
+				}
 				if tree, ok := msg.(wire.WidgetTree); ok {
 					if tree.ExtensionID == "starter" {
 						t.Fatal("starter completed before releasing the build barrier")
@@ -82,18 +91,29 @@ exec "$DM_REAL_TINYGO" "$@"
 			for range presses {
 				logs.waitFor(`^core: input counter handler=1$`)
 			}
-			if _, err := os.Stat(release); !os.IsNotExist(err) {
+			if _, err := os.Stat(finished); !os.IsNotExist(err) {
 				t.Fatalf("build barrier released early: %v", err)
 			}
-			if err := os.WriteFile(release, nil, 0o644); err != nil {
-				t.Fatal(err)
+			buildReleased := make(chan error, 1)
+			go func() { buildReleased <- os.WriteFile(release, nil, 0o600) }()
+			select {
+			case err := <-buildReleased:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(hangGuard):
+				t.Fatal("starter stopped waiting at the release barrier")
 			}
 			want := []string{"count=0 shown=0 last=", "count=0 shown=1 last=", "count=0 shown=2 last="}
 			for i := 1; i <= presses; i++ {
 				want = append(want, fmt.Sprintf("count=%d shown=2 last=%d", i, i))
 			}
 			for len(got) < len(want) {
-				if tree, ok := startupReceive(t, client).(wire.WidgetTree); ok && tree.ExtensionID == "counter" {
+				msg := startupReceive(t, client)
+				if stopped, ok := msg.(wire.WidgetStopped); ok {
+					t.Fatalf("startup widget stopped: %s", stopped.ExtensionID)
+				}
+				if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "counter" {
 					got = append(got, earlyCounterState(t, tree.Tree))
 				}
 			}

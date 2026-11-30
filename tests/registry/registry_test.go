@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/builder"
+	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -26,7 +27,19 @@ import (
 )
 
 // hangGuard only fails a test that would otherwise hang; no test waits for it to pass.
-const hangGuard = 5 * time.Minute
+var hangGuard = 5 * time.Minute
+var wasmCallGuard = time.Second
+
+func registryDeadlines() map[string]exthost.Deadline {
+	table := exthost.DefaultDeadlines()
+	for name, deadline := range table {
+		if name != exthost.Action {
+			deadline.Hard = wasmCallGuard
+			table[name] = deadline
+		}
+	}
+	return table
+}
 
 // widgetSource is a view module whose one text node says %s.
 const widgetSource = `package main
@@ -83,10 +96,16 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(scratch)
+	started := time.Now()
 	if err := prebuildSeeded(scratch); err != nil {
 		fmt.Fprintln(os.Stderr, "prebuild seeded extensions:", err)
 		return 1
 	}
+	elapsed := time.Since(started)
+	// A whole fixture build sizes the hang guard; the average fixture build
+	// supplies scheduling headroom for functional Wasm calls.
+	hangGuard = max(hangGuard, 4*elapsed)
+	wasmCallGuard = max(wasmCallGuard, elapsed/time.Duration(max(1, len(moduleFixtures))))
 	prebuiltModules = filepath.Join(scratch, "state", "cache", "modules")
 	return m.Run()
 }
@@ -394,7 +413,7 @@ func (r *rig) start() *registry.Registry {
 	r.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: r.srv})
+	reg, err := registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: r.srv, Log: os.Stderr})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -842,7 +861,7 @@ exec %q "$@"
 		}
 	})
 	go func() {
-		reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+		reg, err := registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: out})
 		if reg != nil {
 			reg.Close()
 		}

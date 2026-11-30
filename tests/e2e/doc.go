@@ -11,6 +11,15 @@
 // first build, vendored dependencies, seeding itself) calls coldModuleCache(home) before it launches, and the core builds
 // from scratch.
 //
+// # Scheduling on loaded runners
+//
+// Functional tests use development builds with DM_TEST_WASM_DEADLINE to give
+// Wasm calls scheduling headroom. The allowance and hang guards scale with the
+// bundle and module builds measured during setup. Release builds ignore the
+// setting and keep ARCHITECTURE.md's deadlines; tests/exthost checks that policy.
+// Startup teardown closes the wire and waits for the core to cancel its builds.
+// The held launch build signals its barrier through a FIFO, rather than a sleep.
+//
 // # Live runs
 //
 // Most tests here run the dev app bundle (`make bundle`) without a display. The native UI live runs need a real, unlocked

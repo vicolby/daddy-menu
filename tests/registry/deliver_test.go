@@ -293,7 +293,7 @@ func TestLaunchSettlementsProgressIndependently(t *testing.T) {
 		}
 		return r.srv.Send(msg)
 	})
-	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+	reg, err := registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: out})
 	if err != nil {
 		t.Fatalf("one widget's settlement blocked another: %v", err)
 	}
@@ -598,7 +598,7 @@ func TestSyncRacingWithCutOffDoesNotRestartTheWidget(t *testing.T) {
 	out := senderFunc(func(msg any) error { mu.Lock(); defer mu.Unlock(); messages = append(messages, msg); return nil })
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+	reg, err := registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +658,7 @@ func TestPendingDeliveriesCannotResurrectARemovedWidget(t *testing.T) {
 			out := senderFunc(func(msg any) error { mu.Lock(); defer mu.Unlock(); messages = append(messages, msg); return nil })
 			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
-			reg, err := registry.Start(ctx, registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out})
+			reg, err := registry.Start(ctx, registry.Config{Deadlines: registryDeadlines(), Workspace: r.workspace, StateDir: r.stateDir, Out: out})
 			if err != nil {
 				t.Fatal(err)
 			}

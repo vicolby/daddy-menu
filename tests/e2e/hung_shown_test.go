@@ -10,7 +10,7 @@ import (
 // A widget whose shown handler never returns is cut off on its own: its sibling's launch tree arrives, the sibling
 // takes input, and the hung widget is reported stopped.
 func TestHungShownHandlerAtLaunchLeavesASiblingServed(t *testing.T) {
-	bin := buildCore(t, "")
+	bin := buildCore(t, "devtrigger")
 	home := shortTemp(t)
 	installFixture(t, home, "hungshown")
 	installFixture(t, home, "counter")

@@ -23,8 +23,7 @@ run_test_driver :: proc(core: ^Core, link: popover.Link) -> ! {
 	thread.create_and_start_with_poly_data(core, supervise)
 	err := testdriver.run(&driver)
 	testdriver.destroy(&driver)
-	_ = os.remove(core.socket)
-	_ = os.remove(core.dir)
+	stop(core)
 	if err != nil {
 		fmt.eprintfln("shell: test driver input: %v", err)
 		os.exit(1)

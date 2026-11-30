@@ -16,6 +16,9 @@ STABLE_AFTER :: 60 * time.Second
 CONNECT_TIMEOUT :: 5 * time.Second
 CONNECT_RETRY :: 5 * time.Millisecond
 HANDSHAKE_TIMEOUT :: 5 * time.Second
+// SHUTDOWN_GRACE is how long shutdown lets the core leave after the wire closes before it stops it.
+SHUTDOWN_GRACE :: 2 * time.Second
+SHUTDOWN_POLL :: 20 * time.Millisecond
 
 // Clock is time as a dependency.
 Clock :: struct {
@@ -89,6 +92,8 @@ Supervisor :: struct {
 	connected_at:    time.Duration,
 	backoff_initial: time.Duration,
 	backoff_cap:     time.Duration,
+	// stopped is set by shutdown, after which no core is spawned or restarted.
+	stopped:         bool,
 	reason_buf:      [256]byte,
 }
 
@@ -110,15 +115,48 @@ set_backoff :: proc(s: ^Supervisor, initial, cap: time.Duration) {
 	s.backoff_cap = cap
 }
 
+// shutdown ends the core for good, for a shell that is quitting. It closes the wire, which the core takes as the shell
+// leaving, waits up to SHUTDOWN_GRACE for it to go, then stops it if it has not. It is safe to call from any thread, and
+// after it next only reports Down: nothing is spawned or restarted again.
+shutdown :: proc(s: ^Supervisor) {
+	sync.guard(&s.lock)
+	s.stopped = true
+	if s.conn.procedure != nil {
+		io.close(s.conn)
+		s.conn = {}
+	}
+	if s.pid != 0 {
+		waited: time.Duration
+		for !s.spawner.exited(s.spawner.data, s.pid) && waited < SHUTDOWN_GRACE {
+			s.clock.sleep(s.clock.data, SHUTDOWN_POLL)
+			waited += SHUTDOWN_POLL
+		}
+		if waited >= SHUTDOWN_GRACE {
+			s.spawner.stop(s.spawner.data, s.pid)
+		}
+		s.pid = 0
+	}
+	s.state = State {
+		kind   = .Down,
+		reason = "the shell is quitting",
+	}
+}
+
 // next blocks until the next message or change of state and returns it.
 // It starts the core on the first call, waits out each backoff, and restarts the core when the wire drops.
 // Once it returns a Down state it keeps returning that state and does nothing else.
 next :: proc(s: ^Supervisor) -> Event {
+	if stopped(s) {
+		return State{kind = .Down, reason = "the shell is quitting"}
+	}
 	switch s.state.kind {
 	case .Starting:
 		return start(s)
 	case .Restarting:
 		s.clock.sleep(s.clock.data, s.state.delay)
+		if stopped(s) {
+			return State{kind = .Down, reason = "the shell is quitting"}
+		}
 		return start(s)
 	case .Connected:
 		msg, err := wire.read(s.conn)
@@ -154,12 +192,33 @@ Dial_Outcome :: enum {
 }
 
 @(private)
+stopped :: proc(s: ^Supervisor) -> bool {
+	sync.guard(&s.lock)
+	return s.stopped
+}
+
+// adopt records pid as the running core, or stops it and reports false when a shutdown has begun.
+@(private)
+adopt :: proc(s: ^Supervisor, pid: int) -> bool {
+	sync.guard(&s.lock)
+	if s.stopped {
+		s.spawner.stop(s.spawner.data, pid)
+		return false
+	}
+	s.pid = pid
+	return true
+}
+
+@(private)
 start :: proc(s: ^Supervisor) -> State {
 	pid, spawned := s.spawner.spawn(s.spawner.data, s.socket_path)
 	if !spawned {
 		return restart(s, "could not spawn the core")
 	}
-	s.pid = pid
+	// A shutdown that came while the core was spawning must not leave it running.
+	if !adopt(s, pid) {
+		return State{kind = .Down, reason = "the shell is quitting"}
+	}
 
 	switch dial(s) {
 	case .Connected:
@@ -260,6 +319,10 @@ negotiate :: proc(local, peer: wire.Hello, buf: []byte) -> (version: Version, re
 @(private)
 restart :: proc(s: ^Supervisor, reason: string) -> State {
 	sync.guard(&s.lock)
+	if s.stopped {
+		release(s)
+		return State{kind = .Down, reason = "the shell is quitting"}
+	}
 	was_stable := s.state.kind == .Connected && s.clock.now(s.clock.data) - s.connected_at >= STABLE_AFTER
 	release(s)
 	attempt := 1 if was_stable else s.state.attempt + 1

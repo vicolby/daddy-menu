@@ -15,6 +15,8 @@ Fake :: struct {
 	spawns:          int,
 	spawn_fails:     bool,
 	exits_on_start:  bool,
+	// exits_on_close is a core that ends once the shell closes the wire, as the real core does.
+	exits_on_close:  bool,
 	dials:           int,
 	dial_fails:      bool,
 	stops:           [dynamic]int,
@@ -56,7 +58,8 @@ fake_spawner :: proc(f: ^Fake) -> supervisor.Spawner {
 			return 1000 + f.spawns, true
 		},
 		exited = proc(data: rawptr, pid: int) -> bool {
-			return (^Fake)(data).exits_on_start
+			f := (^Fake)(data)
+			return f.exits_on_start || (f.exits_on_close && f.conn.closed > 0)
 		},
 		stop = proc(data: rawptr, pid: int) {
 			append(&(^Fake)(data).stops, pid)
@@ -404,4 +407,82 @@ send_reports_closed_without_a_wire :: proc(t: ^testing.T) {
 	testing.expect_value(t, supervisor.send(&s, core_hello()).kind, wire.Error_Kind.None)
 	next_state(t, &s)
 	testing.expect_value(t, supervisor.send(&s, core_hello()).kind, wire.Error_Kind.Closed)
+}
+
+@(test)
+shutdown_closes_the_wire_and_waits_for_the_core_to_leave :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	f.exits_on_close = true
+	s: supervisor.Supervisor
+	setup(&f, &s)
+	next_state(t, &s)
+
+	supervisor.shutdown(&s)
+	testing.expect_value(t, f.conn.closed, 1)
+	// A core that left on its own needs no kill.
+	testing.expect_value(t, len(f.stops), 0)
+	testing.expect_value(t, supervisor.send(&s, core_hello()).kind, wire.Error_Kind.Closed)
+}
+
+@(test)
+shutdown_stops_a_core_that_does_not_leave :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	s: supervisor.Supervisor
+	setup(&f, &s)
+	next_state(t, &s)
+
+	supervisor.shutdown(&s)
+	testing.expect_value(t, f.conn.closed, 1)
+	testing.expect_value(t, len(f.stops), 1)
+	testing.expect_value(t, f.stops[0], 1001)
+	testing.expect(t, f.now >= supervisor.SHUTDOWN_GRACE, "the core was given its grace period first")
+}
+
+@(test)
+a_shut_down_supervisor_never_spawns_again :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	s: supervisor.Supervisor
+	setup(&f, &s)
+	next_state(t, &s)
+	supervisor.shutdown(&s)
+
+	// The thread blocked on the wire sees it close, and must not restart the core.
+	state := next_state(t, &s)
+	testing.expect_value(t, state.kind, supervisor.State_Kind.Down)
+	testing.expect_value(t, f.spawns, 1)
+}
+
+@(test)
+shutdown_during_a_restart_wait_prevents_the_respawn :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	s: supervisor.Supervisor
+	setup(&f, &s)
+	next_state(t, &s)
+	state := next_state(t, &s)
+	testing.expect_value(t, state.kind, supervisor.State_Kind.Restarting)
+
+	supervisor.shutdown(&s)
+	state = next_state(t, &s)
+	testing.expect_value(t, state.kind, supervisor.State_Kind.Down)
+	testing.expect_value(t, f.spawns, 1)
+}
+
+@(test)
+shutdown_before_the_first_start_spawns_nothing :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	s: supervisor.Supervisor
+	setup(&f, &s)
+	supervisor.shutdown(&s)
+	state := next_state(t, &s)
+	testing.expect_value(t, state.kind, supervisor.State_Kind.Down)
+	testing.expect_value(t, f.spawns, 0)
 }

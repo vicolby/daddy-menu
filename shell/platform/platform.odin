@@ -13,6 +13,7 @@ import NS "vendor:darwin/AppKit"
 Object :: NS.Object
 
 // Events is what the platform layer reports, always on the main thread.
+// quit, when set, is the user choosing Quit in the status item's context menu.
 // visibility_changed reports every change, whether the shell asked for it or the user closed the window with Escape or an outside click.
 // ready, when set, is called once, when the window exists and window_size and attach_layer work.
 // display_tick, when set, is one display refresh while the display link is started, and never otherwise.
@@ -21,6 +22,7 @@ Events :: struct {
 	data:               rawptr,
 	ready:              proc(data: rawptr),
 	tray_clicked:       proc(data: rawptr),
+	quit:               proc(data: rawptr),
 	visibility_changed: proc(data: rawptr, visible: bool),
 	display_tick:       proc(data: rawptr),
 	mouse_pressed:      proc(data: rawptr, x, y: f32),
@@ -58,7 +60,9 @@ msg_send :: intrinsics.objc_send
 State :: struct {
 	ctx:             runtime.Context,
 	events:          Events,
+	item:            ^NS.Object,
 	button:          ^NS.Object,
+	menu:            ^NS.Object,
 	panel:           ^NS.Window,
 	monitor:         ^NS.Object,
 	monitor_handler: ^NSF.Block,
@@ -123,6 +127,18 @@ EFFECT_STATE_ACTIVE :: NS.Integer(1)
 @(private = "file")
 MASK_LEFT_MOUSE_DOWN :: NS.UInteger(1 << 1)
 @(private = "file")
+MASK_RIGHT_MOUSE_DOWN :: NS.UInteger(1 << 3)
+// NSEventTypeLeftMouseDown and NSEventTypeRightMouseDown, and NSEventModifierFlagControl.
+@(private = "file")
+EVENT_LEFT_MOUSE_DOWN :: NS.UInteger(1)
+@(private = "file")
+EVENT_RIGHT_MOUSE_DOWN :: NS.UInteger(3)
+@(private = "file")
+MODIFIER_CONTROL :: NS.UInteger(1 << 18)
+// QUIT_TITLE is the status item menu's one entry; Cmd+Q is its key equivalent.
+@(private = "file")
+QUIT_TITLE :: "Quit Daddy Menu"
+@(private = "file")
 MASK_MOUSE_DOWN :: NS.UInteger(1 << 1 | 1 << 3 | 1 << 25)
 
 // run puts the tray icon in the menu bar and sleeps on the main run loop for the rest of the process.
@@ -139,6 +155,8 @@ run :: proc(events: Events) -> ! {
 
 	item := msg_send(^NS.Object, msg_send(^NS.Object, Status_Bar, "systemStatusBar"), "statusItemWithLength:", SQUARE_STATUS_ITEM_LENGTH)
 	msg_send(^NS.Object, item, "retain")
+	state.item = item
+	state.menu = make_menu(target)
 	state.button = msg_send(^NS.Object, item, "button")
 	image := msg_send(^NS.Object, Image, "imageWithSystemSymbolName:accessibilityDescription:", NS.AT(TRAY_SYMBOL), NS.AT("daddy-menu"))
 	// A template image is drawn by the menu bar in its own color, crisp in light and dark.
@@ -146,7 +164,7 @@ run :: proc(events: Events) -> ! {
 	msg_send(nil, state.button, "setImage:", image)
 	msg_send(nil, state.button, "setTarget:", target)
 	msg_send(nil, state.button, "setAction:", ObjC.sel_registerName("trayClicked:"))
-	msg_send(NS.Integer, state.button, "sendActionOn:", MASK_LEFT_MOUSE_DOWN)
+	msg_send(NS.Integer, state.button, "sendActionOn:", MASK_LEFT_MOUSE_DOWN | MASK_RIGHT_MOUSE_DOWN)
 
 	state.panel = make_panel()
 	state.monitor_handler = NSF.Block_createGlobalWithParam(nil, proc "c" (_: rawptr, event: ^Event) {
@@ -316,11 +334,29 @@ make_panel :: proc() -> ^NS.Window {
 	return panel
 }
 
+// make_menu is the status item's context menu: Quit, whose action ends the shell through Events.quit.
+@(private = "file")
+make_menu :: proc(target: ^NS.Object) -> ^NS.Object {
+	menu := msg_send(^NS.Object, msg_send(^NS.Object, NS.Menu, "alloc"), "init")
+	entry := msg_send(
+		^NS.Object,
+		msg_send(^NS.Object, NS.MenuItem, "alloc"),
+		"initWithTitle:action:keyEquivalent:",
+		NS.AT(QUIT_TITLE),
+		ObjC.sel_registerName("quitSelected:"),
+		NS.AT("q"),
+	)
+	msg_send(nil, entry, "setTarget:", target)
+	msg_send(nil, menu, "addItem:", entry)
+	return menu
+}
+
 // target_class is the tray button's target.
 @(private = "file")
 target_class :: proc() -> ObjC.Class {
 	cls := ObjC.objc_allocateClassPair(ObjC.objc_lookUpClass("NSObject"), "DMPlatformTarget", 0)
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("trayClicked:"), auto_cast tray_clicked, "v@:@")
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("quitSelected:"), auto_cast quit_selected, "v@:@")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("displayLinkTick:"), auto_cast display_link_tick, "v@:@")
 	ObjC.objc_registerClassPair(cls)
 	return cls
@@ -341,7 +377,34 @@ panel_class :: proc() -> ObjC.Class {
 @(private = "file")
 tray_clicked :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
 	context = state.ctx
+	app := NS.Application.sharedApplication()
+	event := msg_send(^Event, app, "currentEvent")
+	if event != nil && opens_menu(event) {
+		// A right click, or a control-click, opens the context menu where a left click opens the popover.
+		hide()
+		msg_send(nil, state.item, "setMenu:", state.menu)
+		msg_send(nil, state.button, "performClick:", rawptr(nil))
+		msg_send(nil, state.item, "setMenu:", rawptr(nil))
+		return
+	}
 	state.events.tray_clicked(state.events.data)
+}
+
+@(private = "file")
+opens_menu :: proc(event: ^Event) -> bool {
+	kind := msg_send(NS.UInteger, event, "type")
+	if kind == EVENT_RIGHT_MOUSE_DOWN {
+		return true
+	}
+	return kind == EVENT_LEFT_MOUSE_DOWN && msg_send(NS.UInteger, event, "modifierFlags") & MODIFIER_CONTROL != 0
+}
+
+@(private = "file")
+quit_selected :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
+	context = state.ctx
+	if state.events.quit != nil {
+		state.events.quit(state.events.data)
+	}
 }
 
 @(private = "file")

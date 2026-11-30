@@ -13,9 +13,18 @@ import (
 func TestWasmSchedulingAllowanceIsDevelopmentOnly(t *testing.T) {
 	for _, tags := range []string{"devtrigger", ""} {
 		t.Run("tags="+tags, func(t *testing.T) {
-			_, _, client, _ := startStartupCore(t, buildCore(t, tags), shortTemp(t), "DM_TEST_WASM_DEADLINE=1ns")
+			_, logs, client, _ := startStartupCore(t, buildCore(t, tags), shortTemp(t), "DM_TEST_WASM_DEADLINE=1ns")
 			for {
-				tree, ok := startupReceive(t, client).(wire.WidgetTree)
+				msg := startupReceive(t, client)
+				if stopped, ok := msg.(wire.WidgetStopped); ok && stopped.ExtensionID == "starter" {
+					limit := "50ms"
+					if tags != "" {
+						limit = "1ns"
+					}
+					logs.waitFor(`^registry: starter: render stopped responding: it ran past its ` + limit + ` hard deadline$`)
+					break
+				}
+				tree, ok := msg.(wire.WidgetTree)
 				if !ok || tree.ExtensionID != "starter" {
 					continue
 				}

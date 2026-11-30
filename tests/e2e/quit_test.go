@@ -4,8 +4,44 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
+
+// A stopped core cannot observe the closed wire. Quit must kill and reap it after the grace period.
+func TestQuitStopsAnUnresponsiveCore(t *testing.T) {
+	cmd, l, d := startDriver(t)
+	pid := corePID(t, l)
+	waitForStarter(t, d)
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if reply := d.do("quit"); reply != "ok" {
+		t.Fatalf("Quit answered %q", reply)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Quit with a stopped core crashed the shell: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		// Unblock cleanup even if the shell failed to stop its child.
+		syscall.Kill(pid, syscall.SIGKILL)
+		cmd.Process.Kill()
+		<-done
+		t.Fatal("Quit did not finish within five seconds with an unresponsive core")
+	}
+	l.waitEnd(time.Second)
+	if !processGone(pid) {
+		t.Fatalf("stopped core %d outlived Quit", pid)
+	}
+	t.Logf("Quit exited 0 in %s and reaped stopped core pid=%d", time.Since(started), pid)
+}
 
 func TestQuitPreservesRunningAndPendingChangesUntilResolved(t *testing.T) {
 	for _, action := range []string{"keep", "undo"} {

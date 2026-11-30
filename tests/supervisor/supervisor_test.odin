@@ -455,6 +455,26 @@ shutdown_stops_a_core_that_does_not_leave :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_delayed_poll_does_not_extend_the_shutdown_grace :: proc(t: ^testing.T) {
+	f: Fake
+	defer destroy(&f)
+	f.script = script(core_hello())
+	clock := fake_clock(&f)
+	clock.sleep = proc(data: rawptr, d: time.Duration) {
+		f := (^Fake)(data)
+		append(&f.sleeps, d)
+		// Model a background app whose wakeup is delayed by the OS.
+		f.now += time.Second
+	}
+	s: supervisor.Supervisor
+	supervisor.init(&s, clock, fake_spawner(&f), fake_sockets(&f), "/fake/core.sock")
+	next_state(t, &s)
+	supervisor.shutdown(&s)
+	testing.expect_value(t, f.now, 2 * time.Second)
+	testing.expect_value(t, len(f.stops), 1)
+}
+
+@(test)
 a_shut_down_supervisor_never_spawns_again :: proc(t: ^testing.T) {
 	f: Fake
 	defer destroy(&f)

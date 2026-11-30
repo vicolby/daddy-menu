@@ -60,14 +60,7 @@ real_spawner :: proc(p: ^Process_Spawner) -> Spawner {
 			if !p.running {
 				return true
 			}
-			_, err := os.process_wait(p.process, 0)
-			if err == .Timeout {
-				return false
-			}
-			p.running = false
-			os.close(p.lifetime)
-			p.lifetime = nil
-			return true
+			return reap(p, {.NOHANG})
 		},
 		stop = proc(data: rawptr, _: int) {
 			p := (^Process_Spawner)(data)
@@ -75,11 +68,33 @@ real_spawner :: proc(p: ^Process_Spawner) -> Spawner {
 				return
 			}
 			_ = os.process_kill(p.process)
-			_, _ = os.process_wait(p.process)
-			p.running = false
-			os.close(p.lifetime)
-			p.lifetime = nil
+			_ = reap(p, {})
 		},
+	}
+}
+
+// waitpid without UNTRACED reports termination only. A stopped core is still alive and must reach shutdown's kill.
+// The pinned os.process_wait uses waitid, which can trap on a stopped child on macOS.
+@(private)
+reap :: proc(p: ^Process_Spawner, flags: posix.Wait_Flags) -> bool {
+	status: c.int
+	for {
+		pid := posix.waitpid(posix.pid_t(p.process.pid), &status, flags)
+		if pid == 0 {
+			return false
+		}
+		if pid == -1 {
+			if posix.errno() == .EINTR {
+				continue
+			}
+			if posix.errno() != .ECHILD {
+				return false
+			}
+		}
+		p.running = false
+		os.close(p.lifetime)
+		p.lifetime = nil
+		return true
 	}
 }
 

@@ -60,7 +60,7 @@ State_Kind :: enum {
 // State is what the supervisor can truthfully say about the core.
 // Connected carries version and pid.
 // Restarting carries attempt, delay, and reason.
-// Down is terminal and carries reason. It is reported when a restart would wait the backoff cap, and when the core is refused.
+// Down is terminal and carries reason. It is reported when a restart would wait the backoff cap, the core is refused, or shutdown is called.
 // reason is valid until the next call to next.
 State :: struct {
 	kind:    State_Kind,
@@ -78,7 +78,7 @@ Event :: union {
 }
 
 // Supervisor is driven by one thread calling next.
-// send may be called from any other thread: lock orders it against the wire opening and closing.
+// send and shutdown may be called from any other thread: lock orders wire opening and closing and every spawner operation.
 Supervisor :: struct {
 	lock:            sync.Mutex,
 	clock:           Clock,
@@ -126,13 +126,13 @@ shutdown :: proc(s: ^Supervisor) {
 		s.conn = {}
 	}
 	if s.pid != 0 {
-		waited: time.Duration
-		for !s.spawner.exited(s.spawner.data, s.pid) && waited < SHUTDOWN_GRACE {
+		deadline := s.clock.now(s.clock.data) + SHUTDOWN_GRACE
+		for !s.spawner.exited(s.spawner.data, s.pid) {
+			if s.clock.now(s.clock.data) >= deadline {
+				s.spawner.stop(s.spawner.data, s.pid)
+				break
+			}
 			s.clock.sleep(s.clock.data, SHUTDOWN_POLL)
-			waited += SHUTDOWN_POLL
-		}
-		if waited >= SHUTDOWN_GRACE {
-			s.spawner.stop(s.spawner.data, s.pid)
 		}
 		s.pid = 0
 	}

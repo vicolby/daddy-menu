@@ -7,9 +7,9 @@
 //
 // A turn goes Idle, then Sending once the text has gone to the core, then Running once the core accepted it, then back
 // to Idle with an outcome. While it is Sending or Running the field cannot be edited and a submit does nothing, so the
-// one turn the core allows at a time is also the one the composer allows. Every text the status line shows comes from
-// what the core reported: the core's status, or the outcome derived from the change session's diff on disk. The status
-// line never says a turn changed something the core did not report.
+// one turn the core allows at a time is also the one the composer allows. Turn progress and outcomes come from the
+// core's reports; local submit and Quit notices describe shell state. The status line never says a turn changed
+// something the core did not report.
 package composer
 
 import "core:strings"

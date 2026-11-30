@@ -343,6 +343,12 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 	script := "copy " + staged + " clock ; pid " + pidFile + " ; wait " + release + " ; write LATE.md should-not-exist"
 	ask(t, d, script)
 	waitFile(t, pidFile)
+	// This fixture is first compiled after the agent copies it. Allow a cold
+	// TinyGo build to finish before applying the normal rendered-text guard.
+	buildDeadline := time.Now().Add(3 * time.Minute)
+	for !hasWidget(d, "clock") && time.Now().Before(buildDeadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	waitWidget(t, d, "clock", "clock ", clockText)
 	waitComposer(t, d, "state=running")
 	frame := fullFrame(t, d)

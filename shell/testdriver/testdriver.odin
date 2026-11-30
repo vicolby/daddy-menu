@@ -30,9 +30,7 @@
 //	scroll-composer <points>      scroll the field without moving the caret
 //	compose <text>                set the composer's marked text, an input method's composition in progress
 //	commit-compose, cancel-compose  commit or drop the composition
-//	key <name>                    a key command: submit, delete-backward, delete-forward, delete-word-backward, delete-to-start,
-//	                              move-left, move-right, move-word-left, move-word-right, move-home, move-end, select-left,
-//	                              select-right, select-word-left, select-word-right, select-home, select-end, or select-all
+//	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens
 //	submit                        press Enter in the composer: "ok sent", or "ok ignored" when it sends nothing
 //	composer                      the composer's state, status, text, caret, selection and marked range, as one line
 //	core-state                    the store's displayed state: connected, restarting, or down
@@ -44,8 +42,8 @@
 //	                              plus the dev core's snapshot prefixed core_, one "name value" line each
 //	keep                          ask the core to keep the last turn's changes, with no button pressed
 //	changebar                     the Keep/Undo bar's phase, buttons (hidden, enabled, or disabled) and rows, as one line
-//	press <keep|undo|stop>             press that button of the bar at its center, as a click does: "ok sent", "ok ignored" when
-//	                              the button is shown but off, and an error when the bar does not show it
+//	press <keep|undo>             press a bar button at its center: "ok sent", "ok ignored" when disabled, error when hidden
+//	press stop                    press the composer's Stop control at its center: "ok sent", or "ok ignored" if not sent
 //	quit                          choose Quit, as the status item's menu and Cmd+Q do: "ok refused" while a turn or change is
 //	                              unresolved, or "ok", after which the shell closes the wire and waits for the core to exit
 //	events                        the clicks and typed text that were accepted, in order

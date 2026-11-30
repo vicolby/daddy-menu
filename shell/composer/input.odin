@@ -6,7 +6,7 @@ import "../textfield"
 
 // The platform text input protocol, as the composer sees it. A platform text input client speaks UTF-16 ranges of the
 // whole text, which includes the text of a composition in progress, and key presses as selector names. This file is
-// the translation, so the AppKit adapter holds only the calls and none of the text rules, and tests need no window.
+// the range and selector translation; native Return modifiers are handled in platform/text.odin before dispatch.
 
 // selected_range_utf16 is the selection in UTF-16 units, or the caret as an empty range.
 selected_range_utf16 :: proc(c: ^Composer) -> textfield.Range {
@@ -57,7 +57,7 @@ first_rect_utf16 :: proc(c: ^Composer, r: textfield.Range) -> layout.Rect {
 	return range_rect(c, textfield.range_from_utf16(&c.field, r))
 }
 
-// index_at_utf16 is the UTF-16 index of the character boundary nearest to x, a point in the popover.
+// index_at_utf16 is the UTF-16 index of the character boundary nearest to (x, y), a point in the popover.
 index_at_utf16 :: proc(c: ^Composer, x, y: f32) -> int {
 	return textfield.to_utf16(&c.field, offset_at(c, x, y))
 }

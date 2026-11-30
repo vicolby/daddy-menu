@@ -2,11 +2,10 @@
 // the truth about the turn it starts. The shell owns it, so the extensions never see a keystroke, and it is pure: the
 // platform's text input and the test driver both drive it through the same procs, and it draws through the draw list.
 //
-// Its interface is the committed text, focus, and submit. It hides the caret and selection (package textfield), the
+// Its interface is the committed text, focus, submit, and stop. It hides the caret and selection (package textfield), the
 // marked text of an input method, the key commands, and the turn's state from the core's answers.
 //
-// A turn goes Idle, then Sending once the text has gone to the core, then Running once the core accepted it, then back
-// to Idle with an outcome. While it is Sending or Running the field cannot be edited and a submit does nothing, so the
+// While a turn is in flight, including cancellation, the field cannot be edited and a submit does nothing, so the
 // one turn the core allows at a time is also the one the composer allows. Turn progress and outcomes come from the
 // core's reports; local submit and Quit notices describe shell state. The status line never says a turn changed
 // something the core did not report.

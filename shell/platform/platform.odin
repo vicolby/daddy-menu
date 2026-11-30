@@ -385,7 +385,7 @@ key_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	}
 }
 
-// mouse_down reports a click in the popover. AppKit measures y up from the bottom of the window; the shell measures it
+// mouse_down reports pointer down in the popover. AppKit measures y up from the bottom of the window; the shell measures it
 // down from the top.
 @(private)
 mouse_down :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) {

@@ -321,20 +321,31 @@ func TestDMGPackagingRetriesABusyCreateBoundedly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(app, "Contents", "f"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	real, err := exec.LookPath("hdiutil")
-	if err != nil {
-		t.Fatal(err)
-	}
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// Fails the first FAILS creates, counted in a file, then behaves.
-	shim := "#!/bin/sh\nif [ \"$1\" = create ]; then\n n=$(cat \"" + dir + "/n\" 2>/dev/null || echo 0)\n echo $((n+1)) > \"" + dir + "/n\"\n if [ \"$n\" -lt \"$FAILS\" ]; then echo 'hdiutil: create failed - Resource busy' >&2; echo 'hdiutil: test diagnostic is deprecated' >&2; exit 1; fi\nfi\nexec " + real + " \"$@\"\n"
+	shim := `#!/bin/bash
+case "$1" in
+create)
+  n=$(cat "$DMG_ATTEMPTS" 2>/dev/null || echo 0)
+  echo $((n+1)) > "$DMG_ATTEMPTS"
+  if [ "$n" -lt "$FAILS" ]; then
+    echo 'hdiutil: create failed - Resource busy' >&2
+    echo 'hdiutil: test diagnostic is deprecated' >&2
+    exit 1
+  fi
+  printf 'fixture image\n' > "${!#}" ;;
+info) exit 0 ;;
+*) exit 2 ;;
+esac
+`
 	if err := os.WriteFile(filepath.Join(bin, "hdiutil"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DMG_ATTEMPTS", filepath.Join(dir, "n"))
 	dmg := filepath.Join(dir, "out.dmg")
 
 	t.Setenv("FAILS", "3")
@@ -342,8 +353,8 @@ func TestDMGPackagingRetriesABusyCreateBoundedly(t *testing.T) {
 	if !strings.Contains(out, "Resource busy") || !strings.Contains(out, "retrying") || !strings.Contains(out, "hdiutil: test diagnostic is deprecated") {
 		t.Fatalf("the retry did not say why:\n%s", out)
 	}
-	if _, err := os.Stat(dmg); err != nil {
-		t.Fatal(err)
+	if image, err := os.ReadFile(dmg); err != nil || string(image) != "fixture image\n" {
+		t.Fatalf("packaging output = %q, err=%v; want the successful create's image", image, err)
 	}
 	if attempts, err := os.ReadFile(filepath.Join(dir, "n")); err != nil || string(attempts) != "4\n" {
 		t.Fatalf("create attempts = %q, err=%v; want recovery on attempt 4", attempts, err)
@@ -353,7 +364,7 @@ func TestDMGPackagingRetriesABusyCreateBoundedly(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("FAILS", "99")
-	out, err = run(t, "release/make-dmg.sh", app, "Daddy Menu", filepath.Join(dir, "never.dmg"))
+	out, err := run(t, "release/make-dmg.sh", app, "Daddy Menu", filepath.Join(dir, "never.dmg"))
 	if err == nil || !strings.Contains(out, "giving up") || !strings.Contains(out, "Resource busy") || !strings.Contains(out, "hdiutil: test diagnostic is deprecated") {
 		t.Fatalf("a create that keeps failing must stop after the bound and report why: err=%v\n%s", err, out)
 	}

@@ -10,7 +10,12 @@ import wire "../wire"
 // It reports the input for the topmost node there, or false when that node takes none. The payload aliases the store,
 // so the message is valid until the store next changes.
 click :: proc(store: ^retained.Store, x, y: f32) -> (msg: wire.Input, ok: bool) {
-	hit := retained.hit_test(store, x, y) or_return
-	handler := hit.handler.? or_return
-	return wire.Input{extension_id = hit.widget, handler = handler, payload = hit.payload}, true
+	retained.button_down(store, x, y)
+	return retained.button_up(store, x, y)
 }
+
+// Pointer phases are shared by the native window and development driver.
+down :: retained.button_down
+move :: retained.button_move
+up :: retained.button_up
+cancel :: retained.button_cancel

@@ -45,13 +45,36 @@ func waitDrawn(t *testing.T, d *driver, want string) string {
 	t.Helper()
 	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
-		if list := drawn(d); strings.Contains(list, want) {
+		if list := drawn(d); drawListContains(list, want) {
 			return list
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("%s never drawn:\n%s", want, drawn(d))
 	return ""
+}
+
+// drawListContains also reads consecutive glyph runs as visible text, since a label may wrap.
+func drawListContains(list, want string) bool {
+	if strings.Contains(list, want) {
+		return true
+	}
+	var text strings.Builder
+	for _, line := range strings.Split(list, "\n") {
+		if strings.HasPrefix(line, "glyphs ") {
+			if start := strings.IndexByte(line, '"'); start >= 0 {
+				if run, err := strconv.Unquote(line[start:]); err == nil {
+					text.WriteString(run)
+				}
+			}
+		} else {
+			if strings.Contains(text.String(), want) {
+				return true
+			}
+			text.Reset()
+		}
+	}
+	return strings.Contains(text.String(), want)
 }
 
 func drawn(d *driver) string { return strings.Join(d.query("draw-list"), "\n") }

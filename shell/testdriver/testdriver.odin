@@ -22,6 +22,8 @@
 //	host-state <widget> <state>   show loading or stopped in the widget's place until its next tree
 //	remove <widget>               drop a widget, as the core's widget-removed message does
 //	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center, and send it to the core
+//	pointer-down <widget> <key>, pointer-up <widget> <key>  send one pointer phase at a node center
+//	pointer-leave, pointer-up-outside  drag or release outside every widget
 //	type <text>                   type text into the composer, as an input method's final text does: "ok", or "ok ignored" while a turn runs
 //	compose <text>                set the composer's marked text, an input method's composition in progress
 //	commit-compose, cancel-compose  commit or drop the composition
@@ -272,6 +274,20 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		return {head = "ok"}
 	case "put-tree":
 		return put_tree(d, rest)
+	case "pointer-down", "pointer-up":
+		return pointer_node(d, name, rest)
+	case "pointer-leave":
+		input.move(&d.store, -1, -1)
+		if retained.has_pending(&d.store) {
+			want_frame(d)
+		}
+		return {head = "ok"}
+	case "pointer-up-outside":
+		_, _ = input.up(&d.store, -1, -1)
+		if retained.has_pending(&d.store) {
+			want_frame(d)
+		}
+		return {head = "ok"}
 	case "click":
 		return click(d, rest, allocator)
 	case "type":
@@ -405,6 +421,9 @@ click :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply
 	msg, sends := input.click(&d.store, node.rect.x + node.rect.w / 2, node.rect.y + node.rect.h / 2)
 	if sends {
 		popover.input(d.popover, msg)
+	}
+	if retained.has_pending(&d.store) {
+		want_frame(d)
 	}
 	payload := hex.encode(node.payload, context.temp_allocator)
 	append(&d.events, fmt.aprintf("click widget=%s key=%d handler=%d payload=%s", widget, key, handler, string(payload)))
@@ -793,4 +812,29 @@ changebar_line :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 		allocator = allocator,
 	)
 	return {head = "ok 1", body = body}
+}
+
+// pointer_node uses the same pointer phases as the native window, including hit testing on release.
+pointer_node :: proc(d: ^Driver, phase, args: string) -> Reply {
+	widget, rest := split_word(args)
+	key, valid := strconv.parse_u64(strings.trim_space(rest))
+	if !valid || !popover.is_visible(d.popover) {
+		return {err = "pointer needs a visible node"}
+	}
+	node, found := retained.find(&d.store, widget, key)
+	if !found {
+		return {err = "no painted node"}
+	}
+	x, y := node.rect.x + node.rect.w / 2, node.rect.y + node.rect.h / 2
+	if phase == "pointer-down" {
+		input.down(&d.store, x, y)
+	} else {
+		if msg, sends := input.up(&d.store, x, y); sends {
+			popover.input(d.popover, msg)
+		}
+	}
+	if retained.has_pending(&d.store) {
+		want_frame(d)
+	}
+	return {head = "ok"}
 }

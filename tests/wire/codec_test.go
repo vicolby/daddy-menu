@@ -47,10 +47,10 @@ var specHello = []byte{
 	1,
 }
 
-func shellHello() wire.Hello {
+func legacyShellHello() wire.Hello {
 	return wire.Hello{
-		ProtocolMajor: wire.ProtocolMajor,
-		ProtocolMinor: wire.ProtocolMinor,
+		ProtocolMajor: 1,
+		ProtocolMinor: 0,
 		Role:          wire.RoleShell,
 	}
 }
@@ -63,7 +63,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 13 {
+	if len(s.Messages) != 14 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -77,7 +77,7 @@ func TestSchema(t *testing.T) {
 	if v.Name != "Visibility" || v.Kind != wire.KindVisibility || len(v.Fields) != 1 || v.Fields[0].Name != "Visible" {
 		t.Fatalf("message %+v", v)
 	}
-	if wire.KindHello != 1 || wire.KindVisibility != 2 || wire.RoleShell != 1 || wire.RoleCore != 2 || wire.ProtocolMajor != 1 || wire.ProtocolMinor != 0 {
+	if wire.KindHello != 1 || wire.KindVisibility != 2 || wire.RoleShell != 1 || wire.RoleCore != 2 || wire.ProtocolMajor != 1 || wire.ProtocolMinor != 1 {
 		t.Fatal("schema constants")
 	}
 }
@@ -87,7 +87,7 @@ func TestGoldenHello(t *testing.T) {
 		t.Fatalf("fixture %x", helloGolden)
 	}
 	var buf bytes.Buffer
-	if err := wire.Write(&buf, shellHello()); err != nil {
+	if err := wire.Write(&buf, legacyShellHello()); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(buf.Bytes(), specHello) {
@@ -98,7 +98,7 @@ func TestGoldenHello(t *testing.T) {
 		t.Fatal(err)
 	}
 	hello, ok := msg.(wire.Hello)
-	if !ok || hello != shellHello() {
+	if !ok || hello != legacyShellHello() {
 		t.Fatalf("decoded %#v", msg)
 	}
 }
@@ -264,7 +264,7 @@ func TestWriteClosedPipe(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := wire.Write(w, shellHello()); !errors.Is(err, wire.ErrClosed) {
+	if err := wire.Write(w, legacyShellHello()); !errors.Is(err, wire.ErrClosed) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -289,7 +289,7 @@ func TestReadContinuesAfterConsumedFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msg != shellHello() {
+	if msg != legacyShellHello() {
 		t.Fatalf("got %#v", msg)
 	}
 
@@ -301,7 +301,7 @@ func TestReadContinuesAfterConsumedFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg, err = wire.Read(r)
-	if err != nil || msg != shellHello() {
+	if err != nil || msg != legacyShellHello() {
 		t.Fatalf("got %#v %v", msg, err)
 	}
 }
@@ -309,7 +309,7 @@ func TestReadContinuesAfterConsumedFrame(t *testing.T) {
 func TestBackToBack(t *testing.T) {
 	core := wire.Hello{ProtocolMajor: 4, ProtocolMinor: 5, Role: wire.RoleCore}
 	var buf bytes.Buffer
-	if err := wire.Write(&buf, shellHello()); err != nil {
+	if err := wire.Write(&buf, legacyShellHello()); err != nil {
 		t.Fatal(err)
 	}
 	if err := wire.Write(&buf, core); err != nil {
@@ -317,7 +317,7 @@ func TestBackToBack(t *testing.T) {
 	}
 	r := bytes.NewReader(buf.Bytes())
 	first, err := wire.Read(r)
-	if err != nil || first != shellHello() {
+	if err != nil || first != legacyShellHello() {
 		t.Fatalf("first %#v %v", first, err)
 	}
 	second, err := wire.Read(r)
@@ -348,7 +348,7 @@ func TestWriteRejectsNonMessage(t *testing.T) {
 	if err := wire.Write(&buf, nil); !errors.Is(err, wire.ErrProtocol) {
 		t.Fatalf("nil: %v", err)
 	}
-	hello := shellHello()
+	hello := legacyShellHello()
 	if err := wire.Write(&buf, &hello); !errors.Is(err, wire.ErrProtocol) {
 		t.Fatalf("pointer: %v", err)
 	}
@@ -615,5 +615,30 @@ func TestListCountIsBoundedBeforeAllocation(t *testing.T) {
 				t.Fatalf("allocated %d bytes for a malformed %d-byte frame", allocated, len(data))
 			}
 		})
+	}
+}
+
+// The new frame reports both busy and idle, including a valid zero handler.
+func TestWidgetBusyFrame(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		for _, handler := range []uint32{0, 7} {
+			var buf bytes.Buffer
+			msg := wire.WidgetBusy{ExtensionID: "a", Handler: handler, Busy: busy}
+			if err := wire.Write(&buf, msg); err != nil {
+				t.Fatal(err)
+			}
+			flag := byte(0)
+			if busy {
+				flag = 1
+			}
+			want := []byte{12, 0, 0, 0, 14, 0, 1, 0, 0, 0, 'a', byte(handler), 0, 0, 0, flag}
+			if !bytes.Equal(buf.Bytes(), want) {
+				t.Fatalf("frame %x, want %x", buf.Bytes(), want)
+			}
+			got, err := wire.Read(&buf)
+			if err != nil || got != msg {
+				t.Fatalf("decoded %#v, err %v", got, err)
+			}
+		}
 	}
 }

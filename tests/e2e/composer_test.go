@@ -92,7 +92,7 @@ func startComposer(t *testing.T) *driver {
 func startComposerIn(t *testing.T, home string) *driver {
 	t.Helper()
 	_, l, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t))
-	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
+	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.1`)
 	l.waitFor(`^core: popover visible=false$`)
 	if reply := d.do("open-popover"); reply != "ok" {
 		t.Fatalf("open-popover: %q", reply)

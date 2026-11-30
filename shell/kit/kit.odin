@@ -32,9 +32,15 @@ SURFACE := [?]Entry {
 @(rodata)
 STRUCTURAL := [?]abi.Node_Kind{.Box, .Row, .Column, .Text}
 
+Button_State :: enum {
+	Normal,
+	Pressed,
+	Busy,
+}
+
 // emit appends the quads of one node, whose layout rect is rect, to list. Its text is drawn from its runs, and fill_of
 // names their color. lead is the layout node's first line band, which a status dot centers in.
-emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list: ^draw.Draw_List) {
+emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list: ^draw.Draw_List, button: Button_State = .Normal) {
 	switch node.kind {
 	case .Box, .Row, .Column, .Text:
 	case .Card:
@@ -42,7 +48,15 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list:
 	case .Badge:
 		append(&list.ops, draw.Quad{rect = rect, fill = .Badge, radius = tokens.BADGE_RADIUS})
 	case .Button:
-		append(&list.ops, draw.Quad{rect = rect, fill = .Button, radius = tokens.BUTTON_RADIUS})
+		fill := draw.Fill.Button
+		switch button {
+		case .Normal:
+		case .Pressed:
+			fill = .Button_Pressed
+		case .Busy:
+			fill = .Button_Busy
+		}
+		append(&list.ops, draw.Quad{rect = rect, fill = fill, radius = tokens.BUTTON_RADIUS})
 	case .Progress:
 		append(&list.ops, draw.Quad{rect = rect, fill = .Progress_Track, radius = tokens.PROGRESS_RADIUS})
 		value: f32

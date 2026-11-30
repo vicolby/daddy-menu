@@ -37,13 +37,15 @@ const (
 	KindWidgetStopped uint16 = 12
 	// KindInput is the shell sending a user interaction with a node that takes input.
 	KindInput uint16 = 13
+	// KindWidgetBusy reports host-tracked button action activity.
+	KindWidgetBusy uint16 = 14
 )
 
 // ProtocolMajor and ProtocolMinor are the protocol version this host speaks.
 // A hello carries the peer's version. The codec does not negotiate.
 const (
 	ProtocolMajor uint16 = 1
-	ProtocolMinor uint16 = 0
+	ProtocolMinor uint16 = 1
 )
 
 // RoleShell and RoleCore are the hello roles.
@@ -222,6 +224,17 @@ type WidgetStopped struct {
 // Kind reports the widget stopped frame kind.
 func (WidgetStopped) Kind() uint16 { return KindWidgetStopped }
 
+// WidgetBusy reports whether a button handler has outstanding server action results.
+// The core owns this state; extensions need no busy property or bookkeeping.
+type WidgetBusy struct {
+	ExtensionID string
+	Handler     uint32
+	Busy        bool
+}
+
+// Kind reports the button activity frame kind.
+func (WidgetBusy) Kind() uint16 { return KindWidgetBusy }
+
 // Input is the shell sending a user interaction with a node that takes input, as the node declared it.
 // It names no widget feature: Handler and Payload are the node's handler id and payload, which the core passes to the
 // widget's on_event as they came.
@@ -265,6 +278,6 @@ func Schema() codecgen.Schema {
 			{Name: "ActionKeep", Type: codecgen.U8, Value: uint64(ActionKeep)},
 			{Name: "ActionUndo", Type: codecgen.U8, Value: uint64(ActionUndo)},
 		},
-		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}, Input{}),
+		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}, Input{}, WidgetBusy{}),
 	}
 }

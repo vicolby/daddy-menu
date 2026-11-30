@@ -78,7 +78,7 @@ func startIdleApp(t *testing.T, extra ...string) *idleApp {
 			}
 		}
 	})
-	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
+	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.1`)
 	app := &idleApp{t: t, d: d, l: l}
 	app.waitTrees("starter", idleFixture)
 	app.waitFixtureAnswer()

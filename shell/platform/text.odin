@@ -97,6 +97,7 @@ text_view_class :: proc() -> ObjC.Class {
 	add(cls, "keyDown:", rawptr(text_key_down), "v@:@")
 	add(cls, "performKeyEquivalent:", rawptr(perform_key_equivalent), "B@:@")
 	add(cls, "mouseDown:", rawptr(text_mouse_down), "v@:@")
+	add(cls, "mouseUp:", rawptr(mouse_up), "v@:@")
 	add(cls, "mouseDragged:", rawptr(text_mouse_dragged), "v@:@")
 	add(cls, "insertText:replacementRange:", rawptr(insert_text), "v@:@{_NSRange=QQ}")
 	add(cls, "setMarkedText:selectedRange:replacementRange:", rawptr(set_marked_text), "v@:@{_NSRange=QQ}{_NSRange=QQ}")

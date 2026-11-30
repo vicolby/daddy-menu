@@ -28,8 +28,9 @@ KIND_WIDGET_REMOVED :: u16(10)
 KIND_WIDGET_LIST :: u16(11)
 KIND_WIDGET_STOPPED :: u16(12)
 KIND_INPUT :: u16(13)
+KIND_WIDGET_BUSY :: u16(14)
 PROTOCOL_MAJOR :: u16(1)
-PROTOCOL_MINOR :: u16(0)
+PROTOCOL_MINOR :: u16(1)
 ROLE_SHELL :: u8(1)
 ROLE_CORE :: u8(2)
 TURN_ACCEPTED :: u8(1)
@@ -109,6 +110,11 @@ Input :: struct {
 	handler: u32,
 	payload: []byte,
 }
+Widget_Busy :: struct {
+	extension_id: string,
+	handler: u32,
+	busy: bool,
+}
 
 // Message is one typed frame payload.
 Message :: union {
@@ -125,6 +131,7 @@ Message :: union {
 	Widget_List,
 	Widget_Stopped,
 	Input,
+	Widget_Busy,
 }
 
 // destroy releases what read allocated for msg: its strings and lists.
@@ -152,6 +159,8 @@ destroy :: proc(msg: Message) {
 		destroy_widget_stopped(m)
 	case Input:
 		destroy_input(m)
+	case Widget_Busy:
+		destroy_widget_busy(m)
 	}
 }
 
@@ -226,6 +235,8 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 		msg, err = decode_widget_stopped(payload)
 	case KIND_INPUT:
 		msg, err = decode_input(payload)
+	case KIND_WIDGET_BUSY:
+		msg, err = decode_widget_busy(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -264,6 +275,8 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_widget_stopped(w, m)
 	case Input:
 		return write_input(w, m)
+	case Widget_Busy:
+		return write_widget_busy(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -797,6 +810,52 @@ write_input :: proc(w: io.Writer, m: Input) -> (err: Error) {
 	append_u32(&payload, m.handler)
 	append_bytes(&payload, m.payload)
 	return write_frame(w, KIND_INPUT, payload[:])
+}
+
+@(private)
+destroy_widget_busy :: proc(m: Widget_Busy) {
+	delete(m.extension_id)
+}
+
+@(private)
+decode_widget_busy :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Widget_Busy
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_widget_busy(m)
+	}
+	m.extension_id, ok = read_string(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.handler, ok = read_u32(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.busy, ok = read_bool(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_widget_busy :: proc(w: io.Writer, m: Widget_Busy) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_string(&payload, m.extension_id)
+	append_u32(&payload, m.handler)
+	append_bool(&payload, m.busy)
+	return write_frame(w, KIND_WIDGET_BUSY, payload[:])
 }
 
 @(private)

@@ -174,8 +174,11 @@ main :: proc() {
 				composer.unmark_text(&core.composer)
 				if in_top {
 					_ = header.press_bar(&core.header, x, y)
-				} else if msg, ok := input.click(&core.store, x, y); ok {
-					popover.input(&core.popover, msg)
+				} else {
+					input.down(&core.store, x, y)
+					if retained.has_pending(&core.store) {
+						core.popover.window.request_frame(core.popover.window.data)
+					}
 				}
 			}
 		},
@@ -183,6 +186,21 @@ main :: proc() {
 			core := (^Core)(data)
 			if core.dragging_text {
 				composer.drag(&core.composer, x)
+			} else {
+				input.move(&core.store, x, y)
+				if retained.has_pending(&core.store) {
+					core.popover.window.request_frame(core.popover.window.data)
+				}
+			}
+		},
+		mouse_released = proc(data: rawptr, x, y: f32) {
+			core := (^Core)(data)
+			if msg, ok := input.up(&core.store, x, y); ok {
+				popover.input(&core.popover, msg)
+			}
+			core.dragging_text = false
+			if retained.has_pending(&core.store) {
+				core.popover.window.request_frame(core.popover.window.data)
 			}
 		},
 		text = text_client(&core),

@@ -58,7 +58,9 @@ Top :: struct {
 // base is the tree last painted and base_layout its layout, valid while painted.
 @(private)
 Entry :: struct {
-	id:          string,
+	id:             string,
+	armed, pressed: Maybe(u64),
+	busy:           map[u32]bool,
 	latest:      Held,
 	pending:     bool,
 	base:        Held,
@@ -131,6 +133,7 @@ destroy :: proc(s: ^Store) {
 		release(&e.base)
 		layout.destroy(e.base_layout)
 		delete(e.damage)
+		delete(e.busy)
 		delete(e.id)
 		free(e)
 	}
@@ -215,6 +218,10 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 	if e.pending {
 		release(&e.latest)
 	}
+	if e.pressed != nil {
+		s.force_full = true
+	}
+	e.armed, e.pressed = nil, nil
 	e.latest = Held {
 		bytes = owned,
 		view  = view,
@@ -282,6 +289,12 @@ set_host_state :: proc(s: ^Store, widget: string, state: kit.Host_State) -> bool
 // set_core_state tells the store what the supervisor says of the core, and reports whether that changed what it holds.
 // Restarting and down put a banner above the widgets, and connected takes it away. reason says why the core is down.
 set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
+	if state != .Connected {
+		for e in s.order {
+			clear(&e.busy)
+			e.armed, e.pressed = nil, nil
+		}
+	}
 	s.core = state
 	s.awaiting_launch_list = state != .Connected
 	for e in s.order {
@@ -352,6 +365,7 @@ remove :: proc(s: ^Store, widget: string) -> bool {
 	layout.destroy(e.base_layout)
 	delete(e.damage)
 	delete(e.id)
+	delete(e.busy)
 	free(e)
 	invalidate(s)
 	return true
@@ -446,6 +460,11 @@ repaint :: proc(s: ^Store) {
 set_visible :: proc(s: ^Store, visible: bool) {
 	if s.visible == visible {
 		return
+	}
+	if !visible {
+		for e in s.order {
+			e.armed, e.pressed = nil, nil
+		}
 	}
 	s.visible = visible
 	s.force_full = visible

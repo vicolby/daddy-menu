@@ -94,6 +94,7 @@ Store :: struct {
 	core:       Core_State,
 	width:      f32,
 	visible:    bool,
+	pointer_x, pointer_y: f32,
 	counters:   Counters,
 	entries:    map[string]^Entry,
 	// order is entries in column order: those the widget list names, in its order, then the rest by id.

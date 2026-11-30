@@ -6,6 +6,7 @@ import wire "../wire"
 // button_down captures a painted button. Only button_up can activate it.
 button_down :: proc(s: ^Store, x, y: f32) {
 	button_cancel(s)
+	s.pointer_x, s.pointer_y = x, y
 	if !s.visible || s.core != .Connected {
 		return
 	}
@@ -23,6 +24,7 @@ button_down :: proc(s: ^Store, x, y: f32) {
 
 // button_move clears the pressed look outside, and restores it on reentry.
 button_move :: proc(s: ^Store, x, y: f32) {
+	s.pointer_x, s.pointer_y = x, y
 	hit, ok := hit_test(s, x, y)
 	for e in s.order {
 		key, armed := e.armed.?

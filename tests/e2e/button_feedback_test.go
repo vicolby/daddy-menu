@@ -84,55 +84,67 @@ func assertPaintedButtonFill(t *testing.T, d *driver, role string) {
 }
 
 func TestWidgetButtonCaptureSurvivesShownResult(t *testing.T) {
-	started, release := make(chan struct{}, 1), make(chan struct{}, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		started <- struct{}{}
-		select {
-		case <-release:
-			fmt.Fprint(w, "shown")
-		case <-r.Context().Done():
-		}
-	}))
-	defer func() { close(release); srv.Close() }()
-	home := shortTemp(t)
-	shown := fmt.Sprintf(`step++; if step == 1 { ctx.Invoke("fetch", []byte(%q)) }`, srv.URL)
-	installServerProbe(t, home, "probe", probeView(shown, "clicks++", "", ""), httpProbeServer)
-	_, _, d := startDriverIn(t, home)
-	select {
-	case <-started:
-	case <-time.After(hangGuard):
-		t.Fatal("shown action never reached HTTP")
-	}
-	d.do("open-popover")
-	raw, err := hex.DecodeString(d.query("tree-bytes probe")[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree, err := abi.Decode(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := ""
-	for _, node := range tree.Nodes {
-		for _, prop := range node.Props {
-			if node.Kind == abi.KindButton && prop.ID == abi.PropText && prop.Str == "Run" {
-				target = "probe " + strconv.FormatUint(node.Key, 10)
+	for _, reflow := range []bool{false, true} {
+		t.Run(strconv.FormatBool(reflow), func(t *testing.T) {
+			answer := "shown"
+			if reflow {
+				answer = strings.Repeat("shown", 40)
 			}
-		}
+			started, release := make(chan struct{}, 1), make(chan struct{}, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				started <- struct{}{}
+				select {
+				case <-release:
+					fmt.Fprint(w, answer)
+				case <-r.Context().Done():
+				}
+			}))
+			defer func() { close(release); srv.Close() }()
+			home := shortTemp(t)
+			shown := fmt.Sprintf(`step++; if step == 1 { ctx.Invoke("fetch", []byte(%q)) }`, srv.URL)
+			installServerProbe(t, home, "probe", probeView(shown, "clicks++", "", ""), httpProbeServer)
+			_, _, d := startDriverIn(t, home)
+			select {
+			case <-started:
+			case <-time.After(hangGuard):
+				t.Fatal("shown action never reached HTTP")
+			}
+			d.do("open-popover")
+			raw, err := hex.DecodeString(d.query("tree-bytes probe")[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err := abi.Decode(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := ""
+			for _, node := range tree.Nodes {
+				for _, prop := range node.Props {
+					if node.Kind == abi.KindButton && prop.ID == abi.PropText && prop.Str == "Run" {
+						target = "probe " + strconv.FormatUint(node.Key, 10)
+					}
+				}
+			}
+			if target == "" {
+				t.Fatal("Run button missing")
+			}
+			if got := d.do("pointer-down " + target); got != "ok" {
+				t.Fatal(got)
+			}
+			assertPaintedButtonFill(t, d, "Button_Pressed")
+			release <- struct{}{}
+			waitProbe(t, d, "1:ok::"+answer)
+			if reflow {
+				assertPaintedButtonFill(t, d, "Button")
+			} else {
+				assertButtonFill(t, d, "Button_Pressed")
+			}
+			if got := d.do("pointer-up " + target); got != "ok" {
+				t.Fatal(got)
+			}
+			waitProbe(t, d, "probe clicks=1 msgs=1:ok::"+answer)
+			assertButtonFill(t, d, "Button")
+		})
 	}
-	if target == "" {
-		t.Fatal("Run button missing")
-	}
-	if got := d.do("pointer-down " + target); got != "ok" {
-		t.Fatal(got)
-	}
-	assertPaintedButtonFill(t, d, "Button_Pressed")
-	release <- struct{}{}
-	waitProbe(t, d, "1:ok::shown")
-	assertButtonFill(t, d, "Button_Pressed")
-	if got := d.do("pointer-up " + target); got != "ok" {
-		t.Fatal(got)
-	}
-	waitProbe(t, d, "probe clicks=1 msgs=1:ok::shown")
-	assertButtonFill(t, d, "Button")
 }

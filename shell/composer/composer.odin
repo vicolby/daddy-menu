@@ -281,7 +281,7 @@ cancel_marked_text :: proc(c: ^Composer) {
 	changed(c)
 }
 
-// run_command is a key command. Submit sends; the deletions edit and so wait while a turn is in flight; the moves and
+// run_command is a key command. Submit sends; text edits wait while a turn is in flight; the moves and
 // selections work at any time, so a request in flight can still be selected and copied.
 run_command :: proc(c: ^Composer, command: Command) {
 	c.manual_scroll = false
@@ -434,10 +434,7 @@ apply_status :: proc(c: ^Composer, m: wire.Turn_Status) -> bool {
 	return true
 }
 
-// apply_action takes the answer to an Undo. The line that says what the last turn did stops being true once Undo has put
-// the workspace back, so it goes, and the Keep/Undo bar says what happened instead. Nothing else about an answer to Keep
-// or Undo is the composer's: a Keep does not change what the turn did, a refused action leaves it on disk, and a turn
-// that is running has no outcome to take back.
+// Undo invalidates claims about changes on disk without erasing whether the turn failed or was stopped.
 @(private)
 apply_action :: proc(c: ^Composer, m: wire.Change_Action_Result) -> bool {
 	if c.state != .Idle || m.action != wire.ACTION_UNDO || !m.ok || c.tone == .None {

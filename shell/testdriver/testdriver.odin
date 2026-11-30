@@ -28,6 +28,7 @@
 //	paste <quoted text>           paste escaped multiline text through the composer paste path
 //	selector <name>               run the AppKit text command selector
 //	scroll-composer <points>      scroll the field without moving the caret
+//	click-composer <x> <y>        place the caret at a point in the visible field
 //	compose <text>                set the composer's marked text, an input method's composition in progress
 //	commit-compose, cancel-compose  commit or drop the composition
 //	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens
@@ -322,6 +323,15 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 			return {err = "usage: scroll-composer <points>"}
 		}
 		composer.scroll_text(&d.composer, delta)
+		return {head = "ok"}
+	case "click-composer":
+		point_x, point_y := split_word(rest)
+		x, x_ok := strconv.parse_f32(point_x)
+		y, y_ok := strconv.parse_f32(point_y)
+		if !x_ok || !y_ok || !popover.is_visible(d.popover) || !composer.in_field(&d.composer, x, y) {
+			return {err = "click-composer needs a point in the visible field"}
+		}
+		composer.click(&d.composer, x, y)
 		return {head = "ok"}
 	case "selector":
 		command, ok := composer.command_for_selector(rest)

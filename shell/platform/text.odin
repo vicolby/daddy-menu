@@ -165,7 +165,8 @@ accepts_first_responder :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> NS.BOOL {
 	return true
 }
 
-// text_key_down gives the key to the input context, which calls back with text, a composition, or a command.
+// AppKit's default bindings do not distinguish Shift+Return from Return, so text_key_down normalizes them here.
+// Marked compositions stay with the input context so Return can confirm them without submitting the request.
 @(private = "file")
 text_key_down :: proc "c" (self: ObjC.id, _: ObjC.SEL, event: ^Event) {
 	context = state.ctx

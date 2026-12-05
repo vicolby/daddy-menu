@@ -118,8 +118,8 @@ a_top_region_that_changes_height_moves_the_widgets_below_it :: proc(t: ^testing.
 		}
 		return false
 	}
-	testing.expect(t, damaged(f.rec.last.list, 5, 45), "where the widget was")
-	testing.expect(t, damaged(f.rec.last.list, 5, 65), "where the widget is")
+	testing.expect(t, damaged(f.rec.last.list, 20, 45), "where the widget was")
+	testing.expect(t, damaged(f.rec.last.list, 20, 65), "where the widget is")
 	texts := glyph_texts(f.rec.last.list)
 	defer delete(texts)
 	testing.expect(t, len(texts) > 0)
@@ -180,7 +180,7 @@ the_top_region_is_not_a_widget_and_takes_no_hits_from_one :: proc(t: ^testing.T)
 	testing.expect(t, paint(&f))
 	_, in_top := retained.hit_test(&f.store, 20, 20)
 	testing.expect(t, !in_top)
-	hit, below := retained.hit_test(&f.store, 5, 45)
+	hit, below := retained.hit_test(&f.store, 20, 45)
 	testing.expect(t, below)
 	testing.expect_value(t, hit.widget, "a")
 	ids := retained.widgets(&f.store)

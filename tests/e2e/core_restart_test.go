@@ -54,27 +54,32 @@ func waitDrawn(t *testing.T, d *driver, want string) string {
 	return ""
 }
 
-// drawListContains also reads consecutive glyph runs as visible text, since a label may wrap.
+// drawListContains also reads consecutive glyph runs as visible text, since a label may wrap. A wrap drops the space it
+// breaks at, and a long word may break without one, so the runs are read both joined by a space and joined directly.
 func drawListContains(list, want string) bool {
 	if strings.Contains(list, want) {
 		return true
 	}
-	var text strings.Builder
+	var runs []string
+	found := func() bool {
+		return strings.Contains(strings.Join(runs, " "), want) || strings.Contains(strings.Join(runs, ""), want)
+	}
 	for _, line := range strings.Split(list, "\n") {
 		if strings.HasPrefix(line, "glyphs ") {
 			if start := strings.IndexByte(line, '"'); start >= 0 {
-				if run, err := strconv.Unquote(line[start:]); err == nil {
-					text.WriteString(run)
+				if quoted, err := strconv.QuotedPrefix(line[start:]); err == nil {
+					run, _ := strconv.Unquote(quoted)
+					runs = append(runs, run)
 				}
 			}
 		} else {
-			if strings.Contains(text.String(), want) {
+			if found() {
 				return true
 			}
-			text.Reset()
+			runs = runs[:0]
 		}
 	}
-	return strings.Contains(text.String(), want)
+	return found()
 }
 
 func drawn(d *driver) string { return strings.Join(d.query("draw-list"), "\n") }

@@ -377,7 +377,9 @@ core_state :: proc(s: ^Store) -> Core_State {
 remove :: proc(s: ^Store, widget: string) -> bool {
 	e := s.entries[widget] or_return
 	if e.has_base {
-		append(&s.vacated, layout.Rect{0, e.y, s.width, e.base_layout.nodes[0].rect.h})
+		vacated := e.base_layout.nodes[0].rect
+		vacated.y += e.y
+		append(&s.vacated, vacated)
 	}
 	delete_key(&s.entries, widget)
 	for other, i in s.order {

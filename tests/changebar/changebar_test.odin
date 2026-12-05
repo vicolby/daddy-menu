@@ -185,7 +185,7 @@ the_bar_says_the_changes_are_not_saved_until_keep_and_what_waits :: proc(t: ^tes
 	rows := changebar.lines(&r.b)
 	testing.expect_value(t, rows[len(rows) - 1].text, NOT_SAVED)
 	// It is one line, and it fits the bar, so it is not cut.
-	testing.expect(t, f32(len(NOT_SAVED)) * 7 < WIDTH - 2 * tokens.FIELD_INSET - 2 * tokens.FIELD_PADDING_X - tokens.STATUS_DOT - tokens.STATUS_GAP)
+	testing.expect(t, f32(len(NOT_SAVED)) * 7 < WIDTH - 2 * tokens.POPOVER_INSET - 2 * tokens.FIELD_PADDING_X - tokens.STATUS_DOT - tokens.STATUS_GAP)
 	// It stays while the core answers, and goes once the decision is made.
 	testing.expect(t, changebar.press(&r.b, .Keep))
 	testing.expect(t, strings.contains(row_texts(&r), "Not saved"))
@@ -533,10 +533,10 @@ the_bar_draws_its_rows_and_buttons_and_a_press_at_a_button_presses_it :: proc(t:
 	testing.expect(t, keep.w > 0 && keep.h > 0 && undo.w > 0)
 	// Keep is the primary, rightmost button, and the two do not overlap.
 	testing.expect(t, undo.x + undo.w <= keep.x)
-	testing.expect(t, keep.x + keep.w <= WIDTH - tokens.FIELD_INSET)
+	testing.expect(t, keep.x + keep.w <= WIDTH - tokens.POPOVER_INSET)
 	// The bar is under its top edge, and its height covers its card and the gap below.
 	testing.expect(t, keep.y >= top)
-	testing.expect(t, keep.y + keep.h <= top + changebar.height(&r.b) - tokens.FIELD_INSET)
+	testing.expect(t, keep.y + keep.h <= top + changebar.height(&r.b) - tokens.POPOVER_INSET)
 
 	testing.expect(t, !changebar.click(&r.b, top, keep.x - 1000, keep.y))
 	testing.expect_value(t, len(r.sent), 0)
@@ -577,7 +577,7 @@ the_slug_is_drawn_quieter_beside_the_title_and_the_title_gives_way_first :: proc
 	// The slug starts after the title, on the same baseline, and fits the bar.
 	testing.expect(t, slug.x >= title.x + title.width)
 	testing.expect_value(t, slug.baseline, title.baseline)
-	testing.expect(t, slug.x + slug.width <= WIDTH - tokens.FIELD_INSET)
+	testing.expect(t, slug.x + slug.width <= WIDTH - tokens.POPOVER_INSET)
 
 	// A title too long for the bar is cut, and the slug is still drawn in full after it.
 	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
@@ -587,8 +587,8 @@ the_slug_is_drawn_quieter_beside_the_title_and_the_title_gives_way_first :: proc
 	cut, whole := false, false
 	for op in list.ops {
 		if run, ok := op.(draw.Glyph_Run); ok {
-			cut ||= run.ellipsis && run.x + run.width <= WIDTH - tokens.FIELD_INSET
-			whole ||= run.text == "claudeusage" && run.x + run.width <= WIDTH - tokens.FIELD_INSET
+			cut ||= run.ellipsis && run.x + run.width <= WIDTH - tokens.POPOVER_INSET
+			whole ||= run.text == "claudeusage" && run.x + run.width <= WIDTH - tokens.POPOVER_INSET
 		}
 	}
 	testing.expect(t, cut && whole)
@@ -607,7 +607,7 @@ a_row_wider_than_the_bar_is_cut_with_an_ellipsis :: proc(t: ^testing.T) {
 	for op in list.ops {
 		if run, ok := op.(draw.Glyph_Run); ok && run.ellipsis {
 			cut = true
-			testing.expect(t, run.x + run.width <= WIDTH - tokens.FIELD_INSET)
+			testing.expect(t, run.x + run.width <= WIDTH - tokens.POPOVER_INSET)
 		}
 	}
 	testing.expect(t, cut)

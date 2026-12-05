@@ -83,14 +83,14 @@ the_composer_takes_a_field_and_a_status_row_only_while_it_has_a_status :: proc(t
 	defer view_teardown(&v)
 	g := composer.geometry(&v.c, WIDTH)
 	field_height := LINE + 2 * tokens.FIELD_PADDING_Y
-	testing.expect_value(t, g.field, layout.Rect{tokens.FIELD_INSET, tokens.FIELD_INSET, WIDTH - 2 * tokens.FIELD_INSET, field_height})
-	testing.expect_value(t, g.text_x, tokens.FIELD_INSET + tokens.FIELD_PADDING_X)
-	testing.expect_value(t, g.text_top, tokens.FIELD_INSET + tokens.FIELD_PADDING_Y)
+	testing.expect_value(t, g.field, layout.Rect{tokens.POPOVER_INSET, tokens.POPOVER_INSET, WIDTH - 2 * tokens.POPOVER_INSET, field_height})
+	testing.expect_value(t, g.text_x, tokens.POPOVER_INSET + tokens.FIELD_PADDING_X)
+	testing.expect_value(t, g.text_top, tokens.POPOVER_INSET + tokens.FIELD_PADDING_Y)
 	testing.expect_value(t, g.baseline, g.text_top + 10)
 	testing.expect_value(t, g.line_height, LINE)
 	// With nothing to say there is no status row, so nothing is left between the field and what is under it.
 	testing.expect(t, !composer.has_status(&v.c))
-	testing.expect_value(t, g.height, g.field.y + field_height + tokens.FIELD_INSET)
+	testing.expect_value(t, g.height, g.field.y + field_height + tokens.POPOVER_INSET)
 	testing.expect_value(t, composer.height(&v.c), g.height)
 	idle := g.height
 
@@ -100,7 +100,7 @@ the_composer_takes_a_field_and_a_status_row_only_while_it_has_a_status :: proc(t
 	testing.expect(t, composer.has_status(&v.c))
 	testing.expect_value(t, g.status.y, g.field.y + field_height + tokens.FIELD_STATUS_GAP)
 	testing.expect_value(t, g.status.h, LINE)
-	testing.expect_value(t, g.height, g.status.y + LINE + tokens.FIELD_INSET)
+	testing.expect_value(t, g.height, g.status.y + LINE + tokens.POPOVER_INSET)
 	testing.expect_value(t, composer.height(&v.c), g.height)
 	testing.expect_value(t, g.height - idle, tokens.FIELD_STATUS_GAP + LINE)
 }
@@ -376,7 +376,7 @@ a_finished_turns_long_failure_wraps_in_full_under_the_field :: proc(t: ^testing.
 	}
 	testing.expect_value(t, strings.join(words[:], " ", context.temp_allocator), composer.status(&v.c).text)
 	testing.expect_value(t, g.status.h, f32(len(labels)) * LINE)
-	testing.expect_value(t, g.height, g.status.y + g.status.h + tokens.FIELD_INSET)
+	testing.expect_value(t, g.height, g.status.y + g.status.h + tokens.POPOVER_INSET)
 	testing.expect_value(t, composer.height(&v.c), g.height)
 	// The dot stays beside the first line.
 	dots := quads(&v, .Failure)
@@ -806,7 +806,7 @@ maximum_multiline_paste_stays_usable_and_can_be_stopped :: proc(t: ^testing.T) {
 	type(&v.rig, strings.repeat("a\n", 32768, context.temp_allocator))
 	paint(&v)
 	// With nothing to say there is no status row under the field.
-	testing.expect_value(t, composer.height(&v.c), 6 * LINE + 2 * tokens.FIELD_PADDING_Y + 2 * tokens.FIELD_INSET)
+	testing.expect_value(t, composer.height(&v.c), 6 * LINE + 2 * tokens.FIELD_PADDING_Y + 2 * tokens.POPOVER_INSET)
 	composer.run_command(&v.c, .Move_Up)
 	testing.expect_value(t, textfield.caret(&v.c.field), 65534)
 	testing.expect(t, composer.submit(&v.c))

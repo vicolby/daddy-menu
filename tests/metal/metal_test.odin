@@ -8,6 +8,7 @@ import "../../shell/draw"
 import "../../shell/layout"
 import "../../shell/metal"
 import "../../shell/retained"
+import "../../shell/tokens"
 import "../treegen"
 
 WIDTH :: f32(160)
@@ -42,7 +43,7 @@ fractional_button_updates_preserve_unchanged_neighbors :: proc(t: ^testing.T) {
 		defer delete(after)
 		testing.expect(t, metal.read_pixels(&p, before))
 		if scale == 1 {
-			expect_near(t, pixel(before, p.width, 10, 21), {182, 86, 19, 191})
+			expect_near(t, pixel(before, p.width, 10 + int(tokens.POPOVER_INSET), 21), {182, 86, 19, 191})
 		}
 		for changed in 0 ..< 3 {
 			specs[changed + 1].text = "x"

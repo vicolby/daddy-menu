@@ -130,7 +130,7 @@ arrange :: proc(c: ^Composer, width: f32) -> (g: Geometry, rows: [dynamic]Line) 
 	body := c.m.metrics(c.m.data, .Body)
 	label := c.m.metrics(c.m.data, .Label)
 	line := body.ascent + body.descent + body.leading
-	g.field = {tokens.FIELD_INSET, tokens.FIELD_INSET, max(width - 2 * tokens.FIELD_INSET, 0), line + 2 * tokens.FIELD_PADDING_Y}
+	g.field = {tokens.POPOVER_INSET, tokens.POPOVER_INSET, max(width - 2 * tokens.POPOVER_INSET, 0), line + 2 * tokens.FIELD_PADDING_Y}
 	g.text_x = g.field.x + tokens.FIELD_PADDING_X
 	g.text_top = g.field.y + tokens.FIELD_PADDING_Y
 	g.baseline = g.text_top + body.ascent
@@ -150,10 +150,10 @@ arrange :: proc(c: ^Composer, width: f32) -> (g: Geometry, rows: [dynamic]Line) 
 	}
 	// A status that says nothing takes no row, so nothing is left between the field and what is under it.
 	if !has_status(c) {
-		g.height = g.field.y + g.field.h + tokens.FIELD_INSET
+		g.height = g.field.y + g.field.h + tokens.POPOVER_INSET
 		return
 	}
-	g.height = g.status.y + g.status.h + tokens.FIELD_INSET
+	g.height = g.status.y + g.status.h + tokens.POPOVER_INSET
 	return
 }
 

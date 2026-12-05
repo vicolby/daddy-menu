@@ -99,7 +99,9 @@ prepare :: proc(s: ^Store) {
 				old_rect.y += e.y
 				append(&s.damage, old_rect)
 			}
-			append(&s.damage, layout.Rect{0, e.next_y, s.width, h})
+			next_rect := layout_of(e).nodes[0].rect
+			next_rect.y += e.next_y
+			append(&s.damage, next_rect)
 		} else {
 			for r in e.damage {
 				append(&s.damage, layout.Rect{r.x, r.y + e.next_y, r.w, r.h})
@@ -128,7 +130,7 @@ prepare_entry :: proc(s: ^Store, e: ^Entry) {
 	view := current(e).view
 	if !(e.painted && e.pending) {
 		full_layout(s, e, view)
-		append(&e.damage, layout.Rect{0, 0, s.width, e.next_layout.nodes[0].rect.h})
+		append(&e.damage, e.next_layout.nodes[0].rect)
 		return
 	}
 	d := diff_trees(e.base.view, view)
@@ -141,11 +143,19 @@ prepare_entry :: proc(s: ^Store, e: ^Entry) {
 	damage_of(e, &d)
 }
 
+// full_layout lays the whole tree out in the widget column, which is inset from the window edge like the composer and
+// the Keep/Undo bar. A splice keeps that inset because it places subtrees by the rects of this layout.
 @(private)
 full_layout :: proc(s: ^Store, e: ^Entry, view: abi.Tree) {
-	next, err := layout.layout(view, s.width, s.m)
+	next, err := layout.layout(view, max(s.width - 2 * tokens.POPOVER_INSET, 0), s.m)
 	if err != nil {
 		panic("retained: out of memory laying out a tree")
+	}
+	for &node in next.nodes {
+		node.rect.x += tokens.POPOVER_INSET
+	}
+	for &run in next.runs {
+		run.x += tokens.POPOVER_INSET
 	}
 	e.next_layout, e.next_ready = next, true
 	s.counters.full_layouts += 1

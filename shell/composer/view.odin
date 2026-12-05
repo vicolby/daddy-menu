@@ -1,6 +1,7 @@
 package composer
 
 import "core:math"
+import "core:strings"
 import "core:unicode/utf8"
 import "../draw"
 import "../layout"
@@ -20,6 +21,8 @@ Geometry :: struct {
 	inner_width:  f32,
 	status:       layout.Rect,
 	status_ascent: f32,
+	// status_line is the height of one line of the status; a finished turn's status may take several.
+	status_line:  f32,
 	height:       f32,
 }
 
@@ -135,8 +138,16 @@ arrange :: proc(c: ^Composer, width: f32) -> (g: Geometry, rows: [dynamic]Line) 
 	g.inner_width = max(g.field.w - 2 * tokens.FIELD_PADDING_X, 0)
 	rows = lines(c, g.inner_width)
 	g.field.h = f32(min(len(rows), MAX_LINES)) * line + 2 * tokens.FIELD_PADDING_Y
-	g.status = {g.text_x, g.field.y + g.field.h + tokens.FIELD_STATUS_GAP, g.inner_width, label.ascent + label.descent + label.leading}
+	g.status_line = label.ascent + label.descent + label.leading
+	g.status = {g.text_x, g.field.y + g.field.h + tokens.FIELD_STATUS_GAP, g.inner_width, g.status_line}
 	g.status_ascent = label.ascent
+	// A busy status changes with every step, so it keeps to one line and moves nothing. A finished turn's status is its
+	// last word, often how to recover from a failure, so it takes the lines it needs.
+	if editable(c) && has_status(c) {
+		wrapped := status_rows(c, g)
+		g.status.h = f32(max(len(wrapped), 1)) * g.status_line
+		delete(wrapped)
+	}
 	// A status that says nothing takes no row, so nothing is left between the field and what is under it.
 	if !has_status(c) {
 		g.height = g.field.y + g.field.h + tokens.FIELD_INSET
@@ -250,17 +261,30 @@ emit_status :: proc(c: ^Composer, g: Geometry, list: ^draw.Draw_List) {
 	if !has_status(c) {
 		return
 	}
-	dot := min(tokens.STATUS_DOT, g.status.h)
+	dot := min(tokens.STATUS_DOT, g.status_line)
 	append(&list.ops, draw.Quad {
-		rect   = {g.status.x, g.status.y + (g.status.h - dot) / 2, dot, dot},
+		rect   = {g.status.x, g.status.y + (g.status_line - dot) / 2, dot, dot},
 		fill   = dot_fill(line.tone),
 		radius = tokens.STATUS_RADIUS,
 	})
-	button := stop_rect_in(c, g)
-	room := max(g.status.w - tokens.STATUS_DOT - tokens.STATUS_GAP, 0)
-	if !editable(c) {
-		room = max(button.x - tokens.GAP - g.status.x - tokens.STATUS_DOT - tokens.STATUS_GAP, 0)
+	if editable(c) {
+		wrapped := status_rows(c, g)
+		defer delete(wrapped)
+		for row, i in wrapped {
+			append(&list.ops, draw.Glyph_Run {
+				text     = row,
+				style    = .Label,
+				x        = g.status.x + tokens.STATUS_DOT + tokens.STATUS_GAP,
+				baseline = g.status.y + g.status_ascent + f32(i) * g.status_line,
+				width    = c.m.width(c.m.data, row, .Label),
+				fill     = .Text_Secondary,
+				clip     = g.status,
+			})
+		}
+		return
 	}
+	button := stop_rect_in(c, g)
+	room := max(button.x - tokens.GAP - g.status.x - tokens.STATUS_DOT - tokens.STATUS_GAP, 0)
 	text, ellipsis := line.text, false
 	shown := c.m.width(c.m.data, text, .Label)
 	if shown > room {
@@ -279,18 +303,33 @@ emit_status :: proc(c: ^Composer, g: Geometry, list: ^draw.Draw_List) {
 		fill     = .Text_Secondary,
 		clip     = g.status,
 	})
-	if !editable(c) {
-		append(&list.ops, draw.Quad{rect = button, fill = .Badge, radius = tokens.BUTTON_RADIUS})
-		append(&list.ops, draw.Glyph_Run {
-			text     = "Stop",
-			style    = .Label,
-			x        = button.x + tokens.BUTTON_PADDING_X,
-			baseline = g.status.y + g.status_ascent,
-			width    = c.m.width(c.m.data, "Stop", .Label),
-			fill     = .Text_Secondary if c.state == .Stopping else .Text,
-			clip     = button,
-		})
+	append(&list.ops, draw.Quad{rect = button, fill = .Badge, radius = tokens.BUTTON_RADIUS})
+	append(&list.ops, draw.Glyph_Run {
+		text     = "Stop",
+		style    = .Label,
+		x        = button.x + tokens.BUTTON_PADDING_X,
+		baseline = g.status.y + g.status_ascent,
+		width    = c.m.width(c.m.data, "Stop", .Label),
+		fill     = .Text_Secondary if c.state == .Stopping else .Text,
+		clip     = button,
+	})
+}
+
+// status_rows is the status wrapped to the room beside its dot. The rows alias the status text; the caller deletes the array.
+@(private)
+status_rows :: proc(c: ^Composer, g: Geometry) -> [dynamic]string {
+	out := make([dynamic]string)
+	room := g.inner_width - tokens.STATUS_DOT - tokens.STATUS_GAP
+	rest := status(c).text
+	for rest != "" {
+		row, next, ok := layout.break_line(c.m, rest, .Label, room)
+		if !ok {
+			break
+		}
+		append(&out, row)
+		rest = strings.trim_left(next, " ")
 	}
+	return out
 }
 
 @(private)

@@ -125,7 +125,7 @@ the_status_row_collapses_again_when_the_status_goes_empty :: proc(t: ^testing.T)
 }
 
 @(test)
-the_height_follows_the_status_row_and_not_its_text_so_a_long_reason_moves_nothing :: proc(t: ^testing.T) {
+while_a_turn_is_busy_a_long_status_is_cut_to_one_line_so_progress_moves_nothing :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
@@ -133,8 +133,16 @@ the_height_follows_the_status_row_and_not_its_text_so_a_long_reason_moves_nothin
 	_ = composer.submit(&v.c)
 	composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED})
 	working := composer.height(&v.c)
-	composer.apply(&v.c, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = "a very long reason"})
+	composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_WORKING, detail = strings.repeat("long ", 40, context.temp_allocator)})
 	testing.expect_value(t, composer.height(&v.c), working)
+	paint(&v)
+	g := composer.geometry(&v.c, WIDTH)
+	run, ok := status_run(&v)
+	if testing.expect(t, ok) {
+		testing.expect(t, run.ellipsis)
+		testing.expect(t, run.x + run.width <= composer.stop_rect(&v.c).x - tokens.GAP)
+		testing.expect_value(t, run.baseline, g.status.y + 10)
+	}
 }
 
 @(test)
@@ -338,21 +346,42 @@ each_outcome_has_its_own_dot_color :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_status_too_long_for_the_row_is_cut_with_an_ellipsis :: proc(t: ^testing.T) {
+a_finished_turns_long_failure_wraps_in_full_under_the_field :: proc(t: ^testing.T) {
+	// A failure is the last word on a turn and says how to recover, so the user must be able to read all of it.
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
 	type(&v.rig, "x")
 	_ = composer.submit(&v.c)
-	composer.apply(&v.c, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = strings.repeat("long ", 40, context.temp_allocator)})
+	composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	detail := "Claude Code is not signed in, or its credentials were rejected. Run `claude` in a terminal to sign in, then try again."
+	composer.apply(&v.c, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = detail})
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)
-	run, ok := status_run(&v)
-	if testing.expect(t, ok) {
-		testing.expect(t, run.ellipsis)
-		testing.expect(t, run.width <= g.status.w - tokens.STATUS_DOT - tokens.STATUS_GAP)
-		testing.expect(t, strings.has_prefix(run.text, "Failed: long long"))
-		testing.expect(t, len(run.text) < len("Failed: ") + 200)
+	text_x := g.status.x + tokens.STATUS_DOT + tokens.STATUS_GAP
+	labels := make([dynamic]draw.Glyph_Run, context.temp_allocator)
+	for run in runs(&v) {
+		if run.style == .Label {
+			append(&labels, run)
+		}
+	}
+	testing.expect(t, len(labels) > 1)
+	words := make([dynamic]string, context.temp_allocator)
+	for run, i in labels {
+		testing.expect(t, !run.ellipsis)
+		testing.expect_value(t, run.x, text_x)
+		testing.expect(t, run.x + run.width <= g.status.x + g.status.w)
+		testing.expect_value(t, run.baseline, g.status.y + 10 + f32(i) * LINE)
+		append(&words, run.text)
+	}
+	testing.expect_value(t, strings.join(words[:], " ", context.temp_allocator), composer.status(&v.c).text)
+	testing.expect_value(t, g.status.h, f32(len(labels)) * LINE)
+	testing.expect_value(t, g.height, g.status.y + g.status.h + tokens.FIELD_INSET)
+	testing.expect_value(t, composer.height(&v.c), g.height)
+	// The dot stays beside the first line.
+	dots := quads(&v, .Failure)
+	if testing.expect_value(t, len(dots), 1) {
+		testing.expect(t, dots[0].rect.y >= g.status.y && dots[0].rect.y + dots[0].rect.h <= g.status.y + LINE)
 	}
 }
 

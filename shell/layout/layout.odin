@@ -488,18 +488,10 @@ wrap :: proc(c: ^Context, node: int, text: string, width: f32, x := f32(0), top 
 					break
 				}
 			}
-			n := fit(c.m, s, .Body, width)
-			line, next: string
-			if n == len(s) {
-				line = s
-			} else if cut := break_before(s[:n + 1]); cut > 0 {
-				line, next = s[:cut], s[cut:]
-			} else if n > 0 {
-				line, next = s[:n], s[n:]
-			} else {
+			line, next, ok := break_line(c.m, s, .Body, width)
+			if !ok {
 				break paragraphs
 			}
-			line = strings.trim_right(line, " ")
 			if line != "" {
 				y := top + f32(lines) * lh
 				append(&c.runs, Text_Run {
@@ -524,6 +516,23 @@ wrap :: proc(c: ^Context, node: int, text: string, width: f32, x := f32(0), top 
 	}
 	height = f32(lines) * lh
 	return
+}
+
+// break_line splits s, one paragraph, at the last space that lets its first line fit in width, or mid-word when no
+// space does. line has no trailing spaces, and next keeps the leading spaces a caller trims before the next line.
+// ok is false when not even one cluster fits.
+break_line :: proc(m: Measurer, s: string, style: tokens.Text_Style, width: f32) -> (line, next: string, ok: bool) {
+	n := fit(m, s, style, width)
+	if n == len(s) {
+		line = s
+	} else if cut := break_before(s[:n + 1]); cut > 0 {
+		line, next = s[:cut], s[cut:]
+	} else if n > 0 {
+		line, next = s[:n], s[n:]
+	} else {
+		return
+	}
+	return strings.trim_right(line, " "), next, true
 }
 
 // label lays out the first line of text as one run at (x, y), cut to width with an ellipsis.

@@ -97,11 +97,19 @@ type rig struct {
 
 func newRig(t *testing.T) *rig { return newRigTitled(t, nil) }
 
-// titleBook is a turn.Titles that answers from a fixed table and records what it was asked.
+// titleBook is a turn.Titles that answers from a fixed table and records what it was asked. known is what it knows
+// before any lookup, as the titles the widgets showed when a turn begins.
 type titleBook struct {
 	mu     sync.Mutex
 	titles map[string]string
+	known  map[string]string
 	asked  [][]string
+}
+
+func (b *titleBook) Known() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.known
 }
 
 func (b *titleBook) Titles(_ context.Context, ids []string) map[string]string {

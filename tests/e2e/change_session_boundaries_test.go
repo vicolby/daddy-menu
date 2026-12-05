@@ -53,6 +53,17 @@ func TestChangeSessionRenamedRemovedAndRecreatedWidgetTitles(t *testing.T) {
 	waitBar(t, d, "phase=closed", "Kept changes to Desk time (clock)")
 	requireNotDrawn(t, d, "Edited - not kept yet")
 
+	// Undo brings back the widget as it was, so the row names it by the title it shows again, not the one undone.
+	retitled := stageExtension(t, "clock", strings.Replace(clockView, `view.Card("Clock",`, `view.Card("Wall time",`, 1))
+	ask(t, d, "copy "+retitled+" clock")
+	waitBar(t, d, "phase=pending", "Updated Wall time (clock)")
+	d.do("press undo")
+	waitBar(t, d, "phase=closed", `rows="Reverted Desk time (clock)"`)
+	waitDrawn(t, d, `Title ellipsis=false "Desk time"`)
+	requireDrawn(t, d, "Reverted Desk time")
+	requireNotDrawn(t, d, "Wall time", "Edited - not kept yet")
+	recordChangeSession(t, d, "retitled-undone")
+
 	ask(t, d, "remove clock")
 	waitBar(t, d, "phase=pending", "Removed Desk time (clock)")
 	waitNoWidget(t, d, "clock")

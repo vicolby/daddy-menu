@@ -78,6 +78,8 @@ Change :: struct {
 	kind:    u8,
 	name:    string,
 	title:   string,
+	// before is the title the widget showed when the turn began, which an undone change is named by.
+	before:  string,
 }
 
 // Button is one of the bar's two buttons.
@@ -377,6 +379,7 @@ clear_changes :: proc(b: ^Bar) {
 	for c in b.changes {
 		delete(c.name)
 		delete(c.title)
+		delete(c.before)
 	}
 	clear(&b.changes)
 }
@@ -406,7 +409,7 @@ remember :: proc(b: ^Bar, entry: wire.Change_Entry) {
 		delete(title)
 		title = ""
 	}
-	append(&b.changes, Change{surface = entry.surface, kind = entry.kind, name = name, title = title})
+	append(&b.changes, Change{surface = entry.surface, kind = entry.kind, name = name, title = title, before = one_line(entry.before)})
 }
 
 // Voice is what the rows say about the changes: they are on disk and undecided, or one of the two decisions was made.
@@ -419,7 +422,9 @@ Voice :: enum {
 
 // add_change_rows adds a row for each change the bar holds, up to MAX_LISTED_CHANGES, and one that counts the rest. An
 // extension is named by its title, with its directory name as the row's detail, and by its directory name alone when
-// there is no title. After a decision the first row has the changed tone, since it is the one that says it went through.
+// there is no title. Undo brings back the widget as the turn began, so an undone change is named by the title it showed
+// then, when the core knew one. After a decision the first row has the changed tone, since it is the one that says it
+// went through.
 @(private)
 add_change_rows :: proc(b: ^Bar, voice: Voice) {
 	for c, i in b.changes {
@@ -433,10 +438,13 @@ add_change_rows :: proc(b: ^Bar, voice: Voice) {
 			break
 		}
 		name := c.title if c.title != "" else c.name
+		if voice == .Undone && c.before != "" {
+			name = c.before
+		}
 		text := strings.concatenate({verb(c.kind, voice), name})
 		defer delete(text)
 		tone := Tone.Changed if voice != .Pending && i == 0 else Tone.None
-		add_row(b, tone, text, c.name if c.title != "" else "")
+		add_row(b, tone, text, c.name if name != c.name else "")
 	}
 }
 

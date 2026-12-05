@@ -344,6 +344,43 @@ a_kept_or_undone_turn_ends_the_decision_with_rows_that_say_what_happened :: proc
 }
 
 @(test)
+an_undone_change_is_named_by_the_title_its_widget_had_before_the_turn :: proc(t: ^testing.T) {
+	Case :: struct {
+		action: u8,
+		want:   string,
+	}
+	for c in ([?]Case {
+			{wire.ACTION_KEEP, "Kept new Weather (weather) | Kept changes to Big clock (clock)"},
+			// Undo brings back the widget the turn renamed, so the row names it as it shows again.
+			{wire.ACTION_UNDO, "Removed Weather (weather) | Reverted Clock (clock)"},
+		}) {
+		r: Rig
+		setup(&r)
+		defer teardown(&r)
+		renamed := titled(wire.CHANGE_UPDATED, "clock", "Big clock")
+		renamed.before = "Clock"
+		changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, renamed, titled(wire.CHANGE_CREATED, "weather", "Weather")))
+		testing.expect_value(t, row_texts(&r), "Changed on disk | Created Weather (weather) | Updated Big clock (clock) | " + DECIDE_FIRST)
+		testing.expect(t, changebar.press(&r.b, .Keep if c.action == wire.ACTION_KEEP else .Undo))
+		changebar.apply(&r.b, wire.Change_Action_Result{action = c.action, ok = true})
+		testing.expect_value(t, row_texts(&r), c.want)
+	}
+}
+
+@(test)
+an_undone_change_whose_title_before_was_its_slug_repeats_nothing :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	renamed := titled(wire.CHANGE_UPDATED, "clock", "Big clock")
+	renamed.before = "clock"
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, renamed))
+	testing.expect(t, changebar.press(&r.b, .Undo))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
+	testing.expect_value(t, row_texts(&r), "Reverted clock")
+}
+
+@(test)
 a_decided_row_falls_back_to_the_slug_and_a_turn_with_no_readable_diff_to_a_plain_row :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)

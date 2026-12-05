@@ -28,6 +28,9 @@ type Titles interface {
 	// Titles returns the display title of each of the extensions ids names that has one. An extension the source does
 	// not know, or whose widget has no title, is left out.
 	Titles(ctx context.Context, ids []string) map[string]string
+	// Known returns the display title of each extension whose widget the source has seen with one, without waiting
+	// for a build. A turn takes it before the agent starts, as the titles the widgets showed when it began.
+	Known() map[string]string
 }
 
 // Config is what a Runner needs.
@@ -144,6 +147,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		err = r.cfg.Widgets.BeginTurn(agentCtx)
 	}
 	var end agent.End
+	var before map[string]string
 	if err != nil {
 		end = agent.End{Reason: agent.StopFailed, Error: err.Error()}
 	} else {
@@ -151,6 +155,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.active = session
 		r.send(wire.TurnStatus{State: wire.TurnAccepted})
 		sessionID := r.sessionID
+		before = r.known()
 		prompt := guidance.Prompt()
 		if r.undone {
 			prompt = guidance.AfterUndo()
@@ -171,7 +176,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	for _, c := range changes {
 		result.Changes = append(result.Changes, entry(c))
 	}
-	r.title(ctx, result.Changes)
+	r.title(ctx, result.Changes, before)
 	switch {
 	case changesErr != nil:
 		// The session cannot say what changed, so the turn says nothing about it and leaves the user the choice.
@@ -212,9 +217,18 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	r.mu.Unlock()
 }
 
+// known is the display title of each extension's widget as the turn begins, or nil without a title source.
+func (r *Runner) known() map[string]string {
+	if r.cfg.Titles == nil {
+		return nil
+	}
+	return r.cfg.Titles.Known()
+}
+
 // title waits for each changed extension's rendered display title. An extension without a known title uses its id.
-// The core's lifetime bounds the lookup: Stop cancels the agent, not the builds that name its partial changes.
-func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
+// An extension the turn updated or removed is also named by the title in before, the one its widget showed when the
+// turn began. The core's lifetime bounds the lookup: Stop cancels the agent, not the builds that name its partial changes.
+func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry, before map[string]string) {
 	if r.cfg.Titles == nil {
 		return
 	}
@@ -231,6 +245,9 @@ func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
 	for i, c := range changes {
 		if c.Surface == wire.SurfaceExtension {
 			changes[i].Title = cleanTitle(titles[c.Name])
+			if c.Kind != wire.ChangeCreated {
+				changes[i].Before = cleanTitle(before[c.Name])
+			}
 		}
 	}
 }

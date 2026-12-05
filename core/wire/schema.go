@@ -153,11 +153,15 @@ const MaxTitleRunes = 60
 // In turn results, Title is the display title of the extension's widget as the core last rendered it, one clean line of at most
 // MaxTitleRunes characters. It is empty for every other surface and for an extension the core has no title for, and
 // the shell then names the change by Name.
+// Before is the display title the extension's widget showed when the turn began, cleaned the same way, for an extension
+// the turn updated or removed. Undo brings that widget back, so the shell names an undone change by Before. It is empty
+// for a created extension, for every other surface, and when the core knew no title for the widget then.
 type ChangeEntry struct {
 	Surface uint8
 	Name    string
 	Title   string
 	Kind    uint8
+	Before  string
 }
 
 // TurnResult is the core reporting what an accepted turn changed, derived from the change session's diff on disk.

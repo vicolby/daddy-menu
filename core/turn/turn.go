@@ -40,6 +40,18 @@ type Config struct {
 	// Titles, when set, supplies the display title each changed extension is reported with. Without it, or for an
 	// extension it has no title for, the result carries the extension's id alone.
 	Titles Titles
+	// Widgets, when set, is told when the agent starts and when it has ended, so the popover can treat a widget the
+	// agent is still writing as unfinished.
+	Widgets Widgets
+}
+
+// Widgets is what the turn runner tells the widget host about a turn. A *registry.Registry is one.
+type Widgets interface {
+	// BeginTurn runs after the change session opens, before acceptance is reported or the agent starts.
+	// ctx cancels any readiness wait when the turn is stopped.
+	BeginTurn(ctx context.Context) error
+	// EndTurn is called after the agent has exited, before the result is sent. ctx is not canceled by a stopped turn.
+	EndTurn(ctx context.Context, changes ...changesession.Change) error
 }
 
 // Runner runs at most one turn at a time on one workspace.
@@ -125,20 +137,31 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.mu.Unlock()
 		return
 	}
-	r.mu.Lock()
-	r.active = session
-	r.send(wire.TurnStatus{State: wire.TurnAccepted})
-	r.mu.Unlock()
+	err = agentCtx.Err()
+	if err == nil && r.cfg.Widgets != nil {
+		err = r.cfg.Widgets.BeginTurn(agentCtx)
+	}
+	var end agent.End
+	if err != nil {
+		end = agent.End{Reason: agent.StopFailed, Error: err.Error()}
+	} else {
+		r.mu.Lock()
+		r.active = session
+		r.send(wire.TurnStatus{State: wire.TurnAccepted})
+		sessionID := r.sessionID
+		r.mu.Unlock()
+		end = r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
+			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
+		})
+	}
 
-	r.mu.Lock()
-	sessionID := r.sessionID
-	r.mu.Unlock()
-	end := r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
-		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
-	})
+	changes, changesErr := session.Changes()
+	if err == nil && r.cfg.Widgets != nil {
+		// A stopped turn has a canceled ctx, and its widgets still leave the building state.
+		_ = r.cfg.Widgets.EndTurn(context.WithoutCancel(ctx), changes...)
+	}
 
 	result := wire.TurnResult{Outcome: wire.OutcomeChangedNothing, Changes: []wire.ChangeEntry{}}
-	changes, changesErr := session.Changes()
 	for _, c := range changes {
 		result.Changes = append(result.Changes, entry(c))
 	}

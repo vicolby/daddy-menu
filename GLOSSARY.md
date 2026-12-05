@@ -110,7 +110,7 @@ The Go library shipped into the extension workspace that extensions are written 
 _Avoid_: contracts, env types
 
 **Build swap**:
-Replacing a running extension module with a freshly built one after a workspace edit, leaving the old one serving if the new one fails.
+Replacing a running extension module with a freshly built one after a workspace edit. Failure handling follows [Build and load](ARCHITECTURE.md#build-and-load).
 _Avoid_: hot reload, Fast Refresh
 
 ### Rendering
@@ -150,7 +150,7 @@ The ongoing conversation with the embedded agent that each turn resumes.
 _Avoid_: chat, change session
 
 **Turn**:
-One request from the composer, from its acceptance until the embedded agent finishes, with at most one turn running at a time.
+One request from the composer, from its acceptance until the core reports its result, with at most one turn running at a time.
 _Avoid_: run, send, job, prompt
 
 **Change session**:
@@ -214,7 +214,7 @@ The host state shown when a widget's view instance was cut off. Recovery and ser
 _Avoid_: crashed, frozen, hung
 
 **Error card**:
-The core's own widget tree shown in place of a widget whose view failed to build or instantiate with no earlier instance to keep serving, carrying the sanitized reason.
+The core's own widget tree shown in place of a failed view. Presentation and instance retention follow [Build and load](ARCHITECTURE.md#build-and-load).
 _Avoid_: error boundary, crash screen, host-generated card
 
 ### Resources and limits

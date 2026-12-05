@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent/claude"
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
@@ -140,7 +141,9 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	// The runner exists before the registry does, so it asks for titles through a holder the registry is put in once it is up.
 	titles := newTitleSource()
 	defer titles.set(nil)
+	widgets := &turnWidgets{ctx: ctx, ready: make(chan struct{})}
 	runner := turn.New(turn.Config{
+		Widgets:   widgets,
 		Workspace: workspace,
 		Titles:    titles,
 		Sessions:  devSessions(snapshot.Adapter{Store: store}, stderr),
@@ -219,6 +222,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	titles.set(reg)
 	events.ready(ctx, reg)
+	widgets.attach(reg)
 	if reg != nil {
 		armDevTrigger(reg)
 		if watch != nil {
@@ -231,6 +235,46 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	fmt.Fprintln(stderr, "core: shell gone, exiting")
 	return nil
+}
+
+// turnWidgets hands the turn runner's start and end to the registry, which exists only once the launch render is
+// done. A pre-launch turn waits here before starting its agent; stopping it cancels only that wait.
+type turnWidgets struct {
+	ctx   context.Context
+	ready chan struct{}
+	reg   *registry.Registry
+}
+
+func (t *turnWidgets) BeginTurn(ctx context.Context) error {
+	select {
+	case <-t.ready:
+		if err := t.ctx.Err(); err != nil {
+			return err
+		}
+		if t.reg != nil {
+			return t.reg.BeginTurn(ctx)
+		}
+		return ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.ctx.Done():
+		return t.ctx.Err()
+	}
+}
+
+func (t *turnWidgets) EndTurn(_ context.Context, changes ...changesession.Change) error {
+	if err := t.ctx.Err(); err != nil {
+		return err
+	}
+	if t.reg == nil {
+		return nil
+	}
+	return t.reg.EndTurn(t.ctx, changes...)
+}
+
+func (t *turnWidgets) attach(reg *registry.Registry) {
+	t.reg = reg
+	close(t.ready)
 }
 
 // applyChanges swaps each batch of changed modules the watcher reports into the registry, until the watcher stops. The

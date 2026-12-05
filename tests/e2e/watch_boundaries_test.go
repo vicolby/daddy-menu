@@ -253,9 +253,6 @@ func TestWatchedObsoleteFirstBuildCannotReplaceOrFailTheNewServer(t *testing.T) 
 			release()
 			got := waitProbe(t, d, "2:ok:new:shown")
 			want := "1:ok:new:press"
-			if broken {
-				want = "1:err:Build failed"
-			}
 			if !strings.Contains(got, want) || strings.Contains(got, "ok:echo:") {
 				t.Fatalf("obsolete first build affected replacement: %s", got)
 			}

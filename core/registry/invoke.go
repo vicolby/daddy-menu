@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/vicolby/daddy-menu/core/exthost"
+	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
@@ -39,13 +40,14 @@ type serverBuild struct {
 type invocation struct {
 	// from is the widget that issued it, and issuer the view instance that did. The answer is delivered only while
 	// issuer still serves from.
-	from   *widget
-	fromID string
-	issuer *exthost.Instance
-	id     uint32
-	action string
-	input  []byte
-	epoch  uint64
+	from          *widget
+	fromID        string
+	issuer        *exthost.Instance
+	id            uint32
+	action        string
+	input         []byte
+	epoch         uint64
+	buildingReply bool
 }
 
 func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instance, invokes []exthost.Invoke) {
@@ -128,7 +130,7 @@ func (r *Registry) serve(id string, w *widget) {
 		call := s.queue[0]
 		s.queue = s.queue[1:]
 		s.mu.Unlock()
-		r.runCall(id, s, call)
+		r.runCall(id, w, call)
 		s.endCall(r.life)
 	}
 }
@@ -147,7 +149,8 @@ func (s *server) endCall(ctx context.Context) {
 }
 
 // runCall runs one queued invoke on the server's instance, building the instance first when there is none.
-func (r *Registry) runCall(id string, s *server, call invocation) {
+func (r *Registry) runCall(id string, w *widget, call invocation) {
+	s := &w.srv
 	var inst *exthost.Instance
 	var gen, epoch uint64
 	for {
@@ -166,7 +169,40 @@ func (r *Registry) runCall(id string, s *server, call invocation) {
 		s.mu.Unlock()
 		built, err := r.loadServer(r.life, id, s, gen)
 		if err != nil {
-			r.failMany(s, call, err.Error(), epoch, nil)
+			w.mu.Lock()
+			s.mu.Lock()
+			closed := s.closed || w.retired
+			current := s.gen == gen
+			s.mu.Unlock()
+			if closed {
+				w.mu.Unlock()
+				r.refuse(call, fmt.Sprintf("extension %q was removed", id))
+				return
+			}
+			if !current {
+				w.mu.Unlock()
+				continue
+			}
+			text := err.Error()
+			// A failure that began in a turn is hidden while the turn runs, and the view sees the same neutral
+			// words the card shows. Any other failure reaches the view as it always did.
+			prev := w.serverNotice
+			w.serverNotice = "Server: " + text
+			if hidden := r.failureState(id, w); hidden {
+				text = buildingLabel
+				call.buildingReply = true
+			} else if w.turnFailure {
+				text = failedLabel
+			} else {
+				w.serverNotice = prev
+			}
+			if w.turnFailure && len(w.tree) > 0 {
+				if refreshErr := r.refresh(id, w); refreshErr != nil {
+					r.logf("registry: %s: %v", id, refreshErr)
+				}
+			}
+			w.mu.Unlock()
+			r.failMany(s, call, text, epoch, nil)
 			return
 		}
 		s.mu.Lock()
@@ -248,9 +284,10 @@ func (s *server) invalidate() (uint64, bool) {
 	return s.gen, s.inst != nil
 }
 
-// loadServer builds and instantiates the extension's server module. A failure is the sanitized text that answers the
-// invokes waiting for it.
+// loadServer builds and instantiates the extension's server module. Its sanitized failure remains available for
+// host disclosure; runCall applies the turn policy before answering waiting invokes.
 func (r *Registry) loadServer(ctx context.Context, id string, s *server, gen uint64) (*exthost.Instance, error) {
+	r.trackBuilds([]watcher.Module{{Extension: id, Kind: watcher.Server}})
 	dir := filepath.Join(r.cfg.Workspace, id, "server")
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("extension %q has no server module", id)
@@ -319,6 +356,7 @@ func (r *Registry) failMany(s *server, call invocation, text string, epoch uint6
 	s.queue = keep
 	s.mu.Unlock()
 	for _, c := range append([]invocation{call}, rest...) {
+		c.buildingReply = call.buildingReply && &c.from.srv == s
 		r.refuse(c, text)
 	}
 }
@@ -337,6 +375,15 @@ func (r *Registry) answer(call invocation, m abi.Message) {
 	if w.retired || w.inst != call.issuer || r.life.Err() != nil {
 		return
 	}
+	if call.buildingReply {
+		r.mu.Lock()
+		building := r.building
+		r.mu.Unlock()
+		if !building {
+			m.Payload = []byte(failedLabel)
+			call.buildingReply = false
+		}
+	}
 	_, err := call.issuer.Call(r.life, exthost.OnMessage, abi.EncodeMessage(m))
 	var missing *exthost.NoExportError
 	var o outcome
@@ -346,6 +393,7 @@ func (r *Registry) answer(call invocation, m abi.Message) {
 	case err != nil:
 		o = r.recover(r.life, call.fromID, call.issuer, "Message failed", err)
 	default:
+		w.buildingReply = w.buildingReply || call.buildingReply
 		o = r.render(r.life, call.fromID, call.issuer)
 	}
 	if err := r.finish(r.life, call.fromID, w, o); err != nil && r.life.Err() == nil {

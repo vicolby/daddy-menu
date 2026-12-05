@@ -6,13 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/sdk/abi"
-	"github.com/vicolby/daddy-menu/sdk/view"
 )
 
 // changed is which modules of one extension a batch names.
@@ -25,11 +22,11 @@ type changed struct{ view, server bool }
 // instantiated beside the instance that serves, and only a module that builds, instantiates, and (for a view) renders
 // replaces it: the new instance starts with fresh state, the old one is closed, and the widget's tree is sent and the
 // widget receives shown, so it fetches its data through the new code.
-// A module that fails keeps the old instance serving, and the sanitized reason is attached to the widget's card until
-// a later swap of that module succeeds. A widget with no instance to keep, as when its first build failed or its
-// instance was cut off, gets the error card for the failure, or its fresh tree on success.
+// Failure presentation and instance retention follow Build and load in ARCHITECTURE.md, including EndTurn's
+// retirement of views that received a transient reply from their own server.
 // A module that is not named is left alone, and so is a module of an extension that is not running.
 func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
+	r.trackBuilds(modules)
 	named := map[string]changed{}
 	for _, m := range modules {
 		c := named[m.Extension]
@@ -76,6 +73,8 @@ func (r *Registry) beginSwap(ctx context.Context) ([]string, []*widget, map[stri
 
 // swap replaces the changed modules of the running widget w, as Swap describes.
 func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, slots slots) error {
+	w.swapMu.Lock()
+	defer w.swapMu.Unlock()
 	var next *exthost.Instance
 	var nextOut outcome
 	if c.view {
@@ -147,7 +146,7 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 	}
 	if len(w.tree) > 0 {
 		// The notices changed what the card shows even when the view kept serving, so the tree is sent again.
-		if err := r.apply(id, w, outcome{inst: w.inst, tree: w.tree, root: rootHash(w.tree)}); err != nil {
+		if err := r.refresh(id, w); err != nil {
 			return err
 		}
 	}
@@ -175,7 +174,10 @@ func (r *Registry) build(ctx context.Context, id string) (*exthost.Instance, out
 // installView makes a freshly built view instance, or its failure, the widget's state, and reports whether the widget
 // now runs new code or a new outcome of its own. w.mu must be held.
 func (r *Registry) installView(ctx context.Context, id string, w *widget, next *exthost.Instance, o outcome) (bool, error) {
-	if next == nil && w.inst != nil && o.reason != "" {
+	r.mu.Lock()
+	retireOnFailure := w.buildingReply && !r.building && r.touched[id].server
+	r.mu.Unlock()
+	if next == nil && w.inst != nil && o.reason != "" && !retireOnFailure {
 		// The old instance keeps serving, and the card says why the edit did not take.
 		w.viewNotice = o.reason
 		return false, nil
@@ -188,30 +190,6 @@ func (r *Registry) installView(ctx context.Context, id string, w *widget, next *
 	}
 	w.needShown = true
 	return true, err
-}
-
-// withNotice attaches the widget's failure notices to its base tree and returns the tree to
-// send and its root hash. Without a notice it returns tree and root unchanged.
-func (r *Registry) withNotice(id string, w *widget, tree []byte, root uint64) ([]byte, uint64) {
-	var reasons []string
-	for _, n := range []string{w.viewNotice, w.serverNotice} {
-		if n != "" && !slices.Contains(reasons, n) {
-			reasons = append(reasons, n)
-		}
-	}
-	if len(reasons) == 0 {
-		return tree, root
-	}
-	notice, err := view.Finish(view.Status(abi.StateUnavailable, strings.Join(reasons, "\n")))
-	var grafted []byte
-	if err == nil {
-		grafted, err = abi.AppendRootChild(tree, notice)
-	}
-	if err != nil {
-		r.logf("registry: %s: attach the build error: %v", id, err)
-		return tree, root
-	}
-	return grafted, rootHash(grafted)
 }
 
 // rootHash returns the root hash of an encoded tree the registry already validated, or zero.

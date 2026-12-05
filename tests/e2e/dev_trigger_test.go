@@ -108,13 +108,13 @@ func TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals(t *testing.T) {
 	l.waitFor(`^core: dev trigger armed`)
 
 	list, ok := startupReceive(t, client).(wire.WidgetList)
-	if !ok || len(list.Widgets) != 2 {
-		t.Fatalf("first message = %v, want a list of the starter and %s", list, hostDemoID)
+	if !ok || len(list.Widgets) != 1 || list.Widgets[0].ExtensionID != hostDemoID {
+		t.Fatalf("first message = %v, want a list of %s", list, hostDemoID)
 	}
-	// Both launch trees were held back, not sent: the release counts them.
+	// The launch tree was held back, not sent: the release counts it.
 	signal(t, cmd, syscall.SIGUSR1)
-	l.waitFor(`^core: dev trigger: released 2 held trees err=<nil>$`)
-	treesOf(t, client, hostDemoID, "starter")
+	l.waitFor(`^core: dev trigger: released 1 held trees err=<nil>$`)
+	treesOf(t, client, hostDemoID)
 
 	signal(t, cmd, syscall.SIGUSR2)
 	l.waitFor(`^registry: hostdemo: render stopped responding: .*hard deadline`)
@@ -138,8 +138,7 @@ func TestDevTriggerDropsHeldTreeBeforeRelease(t *testing.T) {
 			t.Fatalf("message = %v, want stopped for %s", msg, hostDemoID)
 		}
 		signal(t, cmd, syscall.SIGUSR1)
-		awaitRelease(t, l, 1)
-		treeOf(t, client, "starter")
+		awaitRelease(t, l, 0)
 	})
 	t.Run("removed", func(t *testing.T) {
 		cmd, l, client, home := startHeld(t, bin)
@@ -169,8 +168,8 @@ func TestDevTriggerDropsHeldTreeBeforeRelease(t *testing.T) {
 		signal(t, cmd, syscall.SIGUSR2)
 		l.waitFor(`^core: dev trigger: re-rendering every widget$`)
 		signal(t, cmd, syscall.SIGUSR1)
-		awaitRelease(t, l, 2)
-		treesOf(t, client, hostDemoID, "starter")
+		awaitRelease(t, l, 1)
+		treesOf(t, client, hostDemoID)
 	})
 }
 
@@ -182,8 +181,8 @@ func startHeld(t *testing.T, bin string) (*exec.Cmd, *logs, *wireclient.Client, 
 	cmd, l, client, _ := startStartupCore(t, bin, home, devTriggerEnv+"=1")
 	l.waitFor(`^core: dev trigger armed`)
 	list, ok := startupReceive(t, client).(wire.WidgetList)
-	if !ok || len(list.Widgets) != 2 {
-		t.Fatalf("first message = %v, want a list of the starter and %s", list, hostDemoID)
+	if !ok || len(list.Widgets) != 1 || list.Widgets[0].ExtensionID != hostDemoID {
+		t.Fatalf("first message = %v, want a list of %s", list, hostDemoID)
 	}
 	return cmd, l, client, home
 }
@@ -204,7 +203,7 @@ func signal(t *testing.T, cmd *exec.Cmd, sig syscall.Signal) {
 	}
 }
 
-// A core built without the tag ignores the variable and sends both trees right after the widget list.
+// A core built without the tag ignores the variable and sends the widget tree right after the widget list.
 func TestReleaseCoreIgnoresTheDevTrigger(t *testing.T) {
 	bin := buildCore(t, "")
 	home := shortTemp(t)
@@ -213,5 +212,5 @@ func TestReleaseCoreIgnoresTheDevTrigger(t *testing.T) {
 	if _, ok := startupReceive(t, client).(wire.WidgetList); !ok {
 		t.Fatal("first message is not the widget list")
 	}
-	treesOf(t, client, hostDemoID, "starter")
+	treesOf(t, client, hostDemoID)
 }

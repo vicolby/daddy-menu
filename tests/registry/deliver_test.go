@@ -545,12 +545,17 @@ exec %q "$@"
 		deliveryDone := make(chan struct{})
 		go func() { defer close(deliveryDone); delivered <- reg.Deliver(ctx, "counter", step.event) }()
 		defer func() { cancel(); <-deliveryDone }()
+		wait := 5 * time.Second
+		if step.event.Handler == 2 {
+			// This handler deliberately spins until the configured Wasm deadline.
+			wait = max(wait, 2*wasmCallGuard)
+		}
 		select {
 		case err := <-delivered:
 			if err != nil {
 				t.Fatal(err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(wait):
 			t.Fatal("saturated build slots blocked healthy widget event")
 		}
 		got := r.drain()

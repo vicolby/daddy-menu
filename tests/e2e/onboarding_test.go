@@ -1,0 +1,42 @@
+package e2e_test
+
+import "testing"
+
+func TestFreshOnboardingDescribesTheAlreadyOpenComposer(t *testing.T) {
+	d := startComposer(t)
+	waitForStarter(t, d)
+	requireDrawn(t, d, "Ask for a widget", "Describe the widget you want in plain English.")
+	if frame := fullFrame(t, d); drawListContains(frame, "Open the composer") {
+		t.Fatalf("onboarding tells the user to open the already open composer:\n%s", frame)
+	}
+	if reply := d.do("type a clock widget"); reply != "ok" {
+		t.Fatalf("type: %q", reply)
+	}
+	requireDrawn(t, d, "a clock widget")
+}
+
+// Issue 72: onboarding belongs to an empty workspace, not below a person's widgets.
+func TestOnboardingDisappearsAfterAKeptWidgetAndStaysGoneOnRelaunch(t *testing.T) {
+	home := shortTemp(t)
+	t.Run("fresh then kept", func(t *testing.T) {
+		d := startComposerIn(t, home)
+		waitForStarter(t, d)
+		requireDrawn(t, d, "Ask for a widget")
+
+		askForTheClock(t, d, "")
+		if reply := d.do("press keep"); reply != "ok sent" {
+			t.Fatalf("press keep: %q", reply)
+		}
+		waitBar(t, d, "phase=closed", `rows="Kept the changes"`)
+		requireDrawn(t, d, clockText)
+		requireNotDrawn(t, d, "Ask for a widget")
+		waitNoWidget(t, d, "starter")
+	})
+	d := startComposerIn(t, home)
+	waitWidget(t, d, "clock", "clock ", clockText)
+	requireDrawn(t, d, clockText)
+	requireNotDrawn(t, d, "Ask for a widget")
+	if hasWidget(d, "starter") {
+		t.Fatal("relaunch restored onboarding beside a kept widget")
+	}
+}

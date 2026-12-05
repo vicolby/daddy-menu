@@ -19,8 +19,10 @@ func TestInputBeforeTheLaunchRenderIsDoneIsStillDelivered(t *testing.T) {
 	for _, presses := range []int{1, 128} {
 		t.Run(fmt.Sprint(presses), func(t *testing.T) {
 			home := shortTemp(t)
-			// The shim holds the starter's first build, so the starter must not come from the seeded module cache.
+			// Hold a user widget's first build while input reaches another widget.
+			// The held module must not come from the seeded module cache.
 			coldModuleCache(home)
+			installUserView(t, home, "launchblock", "Launch barrier")
 			installFixture(t, home, "counter")
 			tinygo, err := exec.LookPath("tinygo")
 			if err != nil {
@@ -37,7 +39,7 @@ func TestInputBeforeTheLaunchRenderIsDoneIsStillDelivered(t *testing.T) {
 			script := `#!/bin/sh
 if [ "$1" = build ]; then
  case "$PWD" in
-  */starter/view)
+  */launchblock/view)
    : > "$DM_BUILD_STARTED"
    : < "$DM_BUILD_RELEASE"
    : > "$DM_BUILD_FINISHED"
@@ -60,7 +62,7 @@ exec "$DM_REAL_TINYGO" "$@"
 					t.Fatal(err)
 				}
 			case <-time.After(hangGuard):
-				t.Fatal("starter build never reached the barrier")
+				t.Fatal("launchblock build never reached the barrier")
 			}
 			var got []string
 			receive := func() {
@@ -69,8 +71,8 @@ exec "$DM_REAL_TINYGO" "$@"
 					t.Fatalf("startup widget stopped: %s", stopped.ExtensionID)
 				}
 				if tree, ok := msg.(wire.WidgetTree); ok {
-					if tree.ExtensionID == "starter" {
-						t.Fatal("starter completed before releasing the build barrier")
+					if tree.ExtensionID == "launchblock" {
+						t.Fatal("launchblock completed before releasing the build barrier")
 					}
 					if tree.ExtensionID == "counter" {
 						got = append(got, earlyCounterState(t, tree.Tree))
@@ -110,7 +112,7 @@ exec "$DM_REAL_TINYGO" "$@"
 					t.Fatal(err)
 				}
 			case <-time.After(hangGuard):
-				t.Fatal("starter stopped waiting at the release barrier")
+				t.Fatal("launchblock stopped waiting at the release barrier")
 			}
 			want := []string{"count=0 shown=0 last=", "count=0 shown=1 last=", "count=0 shown=2 last="}
 			for i := 1; i <= presses; i++ {

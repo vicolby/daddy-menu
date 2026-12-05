@@ -123,7 +123,6 @@ func TestAChangedModuleIsCompiledInsteadOfTheSeededOne(t *testing.T) {
 	logPath, env := tinygoShim(t)
 	_, l, d := startDriverUnprepared(t, home, env...)
 	l.waitFor(`shell: connected to core`)
-	waitForStarter(t, d)
 	got := waitWidget(t, d, "label", "Rebuilt after the seed", "Rebuilt after the seed")
 	if strings.Contains(got, "Original label") {
 		t.Fatalf("the seeded module was served after its source changed: %q", got)
@@ -132,7 +131,7 @@ func TestAChangedModuleIsCompiledInsteadOfTheSeededOne(t *testing.T) {
 		t.Fatalf("open-popover answered %q", reply)
 	}
 	list := strings.Join(d.query("draw-list"), "\n")
-	for _, want := range []string{`"Ask for a widget"`, `"Rebuilt after the seed"`} {
+	for _, want := range []string{`"Rebuilt after the seed"`} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("draw-list lacks %s:\n%s", want, list)
 		}
@@ -175,26 +174,25 @@ func TestAnUncompilableModuleIsLeftForTheCore(t *testing.T) {
 	logPath, env := tinygoShim(t)
 	_, l, d := startDriverIn(t, home, env...)
 	l.waitFor(`shell: connected to core`)
-	waitForStarter(t, d)
 	notice := waitWidget(t, d, "broken", "Build failed", "undefinedName")
 	if reply := d.do("open-popover"); reply != "ok" {
 		t.Fatalf("open-popover answered %q", reply)
 	}
 	list := strings.Join(d.query("draw-list"), "\n")
 	// The popover ellipsizes a long compiler line; the retained tree above holds the full diagnostic.
-	for _, want := range []string{`"Ask for a widget"`, "Build failed", "Status_Unavailable"} {
+	for _, want := range []string{"Build failed", "Status_Unavailable"} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("draw-list lacks %s:\n%s", want, list)
 		}
 	}
 	_, builds := readTinygoLog(t, logPath)
 	if len(builds) != 1 || !strings.Contains(builds[0].pwd, "/broken/view") {
-		t.Fatalf("uncompilable module builds=%+v, want one build of broken/view and a cache hit for the starter", builds)
+		t.Fatalf("uncompilable module builds=%+v, want one build of broken/view with onboarding hidden", builds)
 	}
 	if linkedModuleCount(t, home) < 1 {
-		t.Fatal("the starter was not served from the prebuilt module cache")
+		t.Fatal("the starter template was not seeded into the module cache")
 	}
-	t.Logf("uncompilable module: notice %q, starter stayed seeded", notice)
+	t.Logf("uncompilable module: notice %q, starter template stayed seeded", notice)
 	t.Logf("draw-list:\n%s", list)
 }
 

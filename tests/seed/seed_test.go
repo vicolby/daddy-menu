@@ -417,7 +417,7 @@ func TestStarterWidgetBuildsAndRendersACard(t *testing.T) {
 			body = append(body, text(n))
 		}
 	}
-	if !strings.Contains(strings.Join(body, " "), "composer") {
+	if !strings.Contains(strings.Join(body, " "), "Describe the widget you want in plain English.") {
 		t.Fatalf("the card does not explain how to ask: %q", body)
 	}
 }

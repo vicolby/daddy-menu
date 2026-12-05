@@ -15,7 +15,7 @@ import (
 // The idle tests hold the "idle means idle" rule against the real shell, core and Wasm host through the host counters
 // the test driver's counters query reports for both processes. The dev core serves its snapshot on the socket
 // DM_CORE_COUNTERS names, and the driver reads that socket while answering counters. The socket is not the wire, so the
-// read is not a wire message. They launch the dev app with the starter widget and a fixture widget that fetches
+// read is not a wire message. They launch the dev app with a fixture widget that fetches
 // from its server module, so there is real work to be idle after.
 //
 // The window is a fixed length, but nothing here races it: a counter that moves during it is a violation however
@@ -54,8 +54,8 @@ type idleApp struct {
 	l *logs
 }
 
-// startIdleApp launches the dev app with the starter widget and the fixture widget, in a fresh home, and returns once
-// the core has delivered both widgets' trees. extra is added to the shell's environment, and so to the core's.
+// startIdleApp launches the dev app with the fixture widget, in a fresh home, and returns once
+// the core has delivered the widget's tree. extra is added to the shell's environment, and so to the core's.
 func startIdleApp(t *testing.T, extra ...string) *idleApp {
 	t.Helper()
 	home := shortTemp(t)
@@ -80,7 +80,7 @@ func startIdleApp(t *testing.T, extra ...string) *idleApp {
 	})
 	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
 	app := &idleApp{t: t, d: d, l: l}
-	app.waitTrees("starter", idleFixture)
+	app.waitTrees(idleFixture)
 	app.waitFixtureAnswer()
 	return app
 }

@@ -180,7 +180,7 @@ An extension that exists because the user asked for it, as opposed to a managed 
 _Avoid_: custom extension, generated extension
 
 **Starter widget**:
-The single sample widget a fresh install shows, and the only widget in the shipped defaults.
+The onboarding widget and the only widget in the shipped defaults. Its visibility follows [the default policy](VISION.md#the-default-is-empty).
 _Avoid_: hello-world, demo widget
 
 **Guidance**:

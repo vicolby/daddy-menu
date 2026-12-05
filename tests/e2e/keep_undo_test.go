@@ -202,10 +202,9 @@ func TestAskingForAWidgetShowsItAndTheBarReportsItCreatedAndUndoRemovesBoth(t *t
 	requireNotDrawn(t, d, clockText, "Created clock", "Keep")
 	// The composer no longer says the turn changed something.
 	waitComposer(t, d, `tone=none status=""`)
-	// The starter widget never went anywhere.
-	if !hasWidget(d, "starter") {
-		t.Fatal("undo took the starter widget with it")
-	}
+	// Undo leaves no user widgets, so onboarding returns.
+	waitForStarter(t, d)
+	requireDrawn(t, d, "Ask for a widget")
 }
 
 func TestKeepLeavesTheFilesAndTheWidgetAndTheBarSaysSo(t *testing.T) {

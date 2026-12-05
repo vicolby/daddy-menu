@@ -194,7 +194,7 @@ func TestANewExtensionDirectoryBecomesAWidgetThatIsShown(t *testing.T) {
 
 	r.install(modFreshCounter)
 	got := r.swap(reg, viewOf("fresh"), serverOf("fresh"))
-	if ids := list(t, got); !slices.Equal(ids, []string{"counter", "fresh", "starter"}) {
+	if ids := list(t, got); !slices.Equal(ids, []string{"counter", "fresh"}) {
 		t.Fatalf("widget list %v", ids)
 	}
 	if s := states(t, got, "fresh"); !slices.Equal(s, []string{"new count=0 shown=0 last=", "new count=0 shown=1 last="}) {

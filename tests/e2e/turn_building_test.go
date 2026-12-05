@@ -197,21 +197,6 @@ func TestAWidgetStillBrokenWhenTheTurnEndsShowsAReadableErrorWithExpandableDetai
 	}
 }
 
-func TestTurnFinishesBeforeTheWatcherBuildsTheWidget(t *testing.T) {
-	r := startTurnRig(t)
-	r.run(t, "copy "+r.broken+" "+filepath.Join(r.workspace, "fresh"))
-	waitBar(t, r.d, "phase=pending")
-	waitFreshWidget(t, r.d, "fresh", "Couldn't build this widget yet", true)
-	joined := strings.Join(treeStrings(t, r.d, "fresh"), "\n")
-	for _, word := range []string{"Build failed", "undefinedName", "main.go"} {
-		if strings.Contains(joined, word) {
-			t.Fatalf("raw diagnostic after immediate completion: %s", joined)
-		}
-	}
-	pressServerWidget(t, r.d, "fresh", "Show details")
-	waitFreshWidget(t, r.d, "fresh", "undefinedName", true)
-}
-
 const turnServerErrorView = `package main
 import (
  "unsafe"

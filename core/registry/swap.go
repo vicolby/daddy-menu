@@ -42,7 +42,6 @@ func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
 	if err != nil {
 		return err
 	}
-	r.touch(ids, named, created)
 	var jobIDs []string
 	var jobs []*widget
 	for i, id := range ids {

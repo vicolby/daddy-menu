@@ -171,20 +171,32 @@ func (r *Registry) runCall(id string, w *widget, call invocation) {
 			s.mu.Lock()
 			current := s.gen == gen
 			s.mu.Unlock()
+			r.mu.Lock()
+			turn := r.building
+			r.mu.Unlock()
+			if !current && (turn || w.turnFailure) {
+				// The source changed while this built, so a failure of it is not news to a turn that is still
+				// writing: the call runs against the module the widget has now.
+				w.mu.Unlock()
+				continue
+			}
 			text := err.Error()
-			building := r.failureState(id, w)
-			if w.turnFailure {
-				if current && !w.retired {
-					w.serverNotice = "Server: " + text
-					if len(w.tree) > 0 {
-						if refreshErr := r.refresh(id, w); refreshErr != nil {
-							r.logf("registry: %s: %v", id, refreshErr)
-						}
-					}
-				}
-				text = failedLabel
-				if building {
+			if current && !w.retired {
+				// A failure that began in a turn is hidden while the turn runs, and the view sees the same neutral
+				// words the card shows. Any other failure reaches the view as it always did.
+				prev := w.serverNotice
+				w.serverNotice = "Server: " + text
+				if hidden := r.failureState(id, w); hidden {
 					text = buildingLabel
+				} else if w.turnFailure {
+					text = failedLabel
+				} else {
+					w.serverNotice = prev
+				}
+				if w.turnFailure && len(w.tree) > 0 {
+					if refreshErr := r.refresh(id, w); refreshErr != nil {
+						r.logf("registry: %s: %v", id, refreshErr)
+					}
 				}
 			}
 			w.mu.Unlock()

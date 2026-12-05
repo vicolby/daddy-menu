@@ -48,7 +48,7 @@ type Config struct {
 // Widgets is what the turn runner tells the widget host about a turn. A *registry.Registry is one.
 type Widgets interface {
 	// BeginTurn is called once the turn is accepted, before the agent starts.
-	BeginTurn(session changesession.Session)
+	BeginTurn()
 	// EndTurn is called after the agent has exited, before the result is sent. ctx is not canceled by a stopped turn.
 	EndTurn(ctx context.Context) error
 }
@@ -140,7 +140,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	r.active = session
 	r.mu.Unlock()
 	if r.cfg.Widgets != nil {
-		r.cfg.Widgets.BeginTurn(session)
+		r.cfg.Widgets.BeginTurn()
 	}
 	r.mu.Lock()
 	r.send(wire.TurnStatus{State: wire.TurnAccepted})

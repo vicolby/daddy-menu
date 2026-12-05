@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent/claude"
-	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
@@ -245,11 +244,11 @@ type turnWidgets struct {
 	reg   *registry.Registry
 }
 
-func (t *turnWidgets) BeginTurn(session changesession.Session) {
+func (t *turnWidgets) BeginTurn() {
 	select {
 	case <-t.ready:
 		if t.reg != nil {
-			t.reg.BeginTurn(session)
+			t.reg.BeginTurn()
 		}
 	case <-t.ctx.Done():
 	}

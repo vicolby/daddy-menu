@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/vicolby/daddy-menu/core/builder"
-	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/watcher"
@@ -82,10 +81,9 @@ type Registry struct {
 	// titles is the card title each extension's own view last rendered, kept after the widget is removed so a change
 	// that removed it can still be named. It is guarded by mu.
 	titles map[string]string
-	// building, touched, and session are guarded by mu. See BeginTurn.
+	// building and masked are guarded by mu. See BeginTurn.
 	building bool
-	touched  map[string]bool
-	session  changesession.Session
+	masked   map[string]changed
 }
 
 // widget is one extension the registry runs.

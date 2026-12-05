@@ -2,11 +2,9 @@ package registry
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
-	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 	"github.com/vicolby/daddy-menu/sdk/view"
@@ -24,87 +22,57 @@ const (
 	hideDetailLabel = "Hide details"
 )
 
-// BeginTurn marks the start of a turn. Until EndTurn, a build failure of a widget that the turn creates or edits is
-// not shown: the widget says it is building, because the agent is still writing it and the failure is not news. A
-// widget the turn does not touch shows its failures as it always does.
-func (r *Registry) BeginTurn(session changesession.Session) {
+// BeginTurn marks the start of a turn. Until EndTurn, no build failure is shown: a widget that fails to build says it is
+// building, because the agent may still be writing it and the failure is not news. Nothing tracks which extensions the
+// turn touches.
+func (r *Registry) BeginTurn() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.building = true
-	r.touched = map[string]bool{}
-	r.session = session
 }
 
-// EndTurn marks the end of a turn and rebuilds the widgets it touched, from what is on disk, so a failure
+// EndTurn marks the end of a turn and rebuilds the widgets whose failure it hid, from what is on disk, so a failure
 // that was fixed leaves no trace and one that is still there is shown in person's words with its detail behind a
-// button. It returns once those widgets have been sent.
+// button. It returns once those widgets have been sent. ctx bounds the rebuild, and so does the registry's lifetime.
 func (r *Registry) EndTurn(ctx context.Context) error {
 	r.mu.Lock()
-	changesErr := r.recordTurnChanges()
 	r.building = false
-	r.session = nil
-	touched := slices.Sorted(mapKeys(r.touched))
+	masked := r.masked
+	r.masked = nil
 	r.mu.Unlock()
-	if len(touched) == 0 {
-		return changesErr
+	if len(masked) == 0 {
+		return nil
 	}
-
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(r.life, cancel)
 	defer stop()
-	defer func() {
-		r.mu.Lock()
-		r.touched = nil
-		r.mu.Unlock()
-	}()
 	var mods []watcher.Module
-	for _, id := range touched {
-		mods = append(mods, watcher.Module{Extension: id, Kind: watcher.View}, watcher.Module{Extension: id, Kind: watcher.Server})
-	}
-
-	return errors.Join(changesErr, r.Swap(ctx, mods))
-}
-
-// touch records the extensions a swap during a turn names or creates as ones the turn is working on.
-func (r *Registry) touch(ids []string, named map[string]changed, created map[string]bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.building {
-		return
-	}
-	for _, id := range ids {
-		if _, ok := named[id]; ok || created[id] {
-			r.touched[id] = true
+	for _, id := range slices.Sorted(mapKeys(masked)) {
+		if masked[id].view {
+			mods = append(mods, watcher.Module{Extension: id, Kind: watcher.View})
+		}
+		if masked[id].server {
+			mods = append(mods, watcher.Module{Extension: id, Kind: watcher.Server})
 		}
 	}
+	return r.Swap(ctx, mods)
 }
 
-func (r *Registry) recordTurnChanges() error {
-	if r.session == nil {
-		return nil
-	}
-	changes, err := r.session.Changes()
-	for _, c := range changes {
-		if c.Surface == changesession.SurfaceExtension {
-			r.touched[c.Name] = true
-		}
-	}
-	return err
-}
-
+// failureState reports whether the widget's failure is hidden because a turn is running, and remembers what was hidden
+// so EndTurn rebuilds it. A failure that appears while a turn runs is a turn failure for as long as it lasts, so it is
+// worded for a person once the turn ends. w.mu must be held.
 func (r *Registry) failureState(id string, w *widget) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.touched[id] {
-		if err := r.recordTurnChanges(); err != nil {
-			r.logf("registry: read turn changes: %v", err)
+	if r.building {
+		if r.masked == nil {
+			r.masked = map[string]changed{}
 		}
-	}
-	if r.touched[id] {
+		r.masked[id] = changed{view: w.failed != "" || w.viewNotice != "", server: w.serverNotice != ""}
 		w.turnFailure = true
 	}
-	return r.building && r.touched[id]
+	return r.building
 }
 
 // refresh sends the widget's tree again, as the widget's own state now presents it. w.mu must be held.

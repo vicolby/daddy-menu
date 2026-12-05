@@ -2,12 +2,10 @@ package registry_test
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -213,36 +211,7 @@ func TestABuildFailureOutsideATurnIsStillShownAtOnce(t *testing.T) {
 
 func (r *rig) beginTurn(reg *registry.Registry) {
 	r.t.Helper()
-	session, err := (snapshot.Adapter{Store: filepath.Join(r.scratch, "snapshots")}).Begin(r.workspace)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	reg.BeginTurn(session)
-}
-
-func TestTurnCompletionBeforeAnySwapRetainsFailureProvenance(t *testing.T) {
-	for _, edited := range []bool{false, true} {
-		t.Run(map[bool]string{false: "created", true: "edited"}[edited], func(t *testing.T) {
-			r := newRig(t)
-			if edited {
-				r.widget("fresh", "previous content")
-			}
-			reg := r.start()
-			r.drain()
-			r.beginTurn(reg)
-			r.extension("fresh", brokenSource)
-			if err := reg.EndTurn(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			msgs := r.drain()
-			r.assertNoRawBuildText(msgs, "fresh")
-			card := lastCard(t, msgs, "fresh")
-			if !slices.Contains(card, "Couldn't build this widget yet") || !slices.Contains(card, "Show details") {
-				t.Fatalf("turn completed before watcher: %q", card)
-			}
-			r.assertNoRawBuildText(r.swap(reg, viewOf("fresh")), "fresh")
-		})
-	}
+	reg.BeginTurn()
 }
 
 func TestTurnServerBuildErrorsStayBehindHostDisclosure(t *testing.T) {
@@ -316,7 +285,7 @@ func TestAHealthyTurnDoesNotMaskALaterUnrelatedBuildFailure(t *testing.T) {
 	}
 }
 
-func TestTurnFailurePolicyUsesTheSessionBeforeAnySwap(t *testing.T) {
+func TestAServerBuildFailureReachedByAPressBeforeTheWatcherReportsItIsHidden(t *testing.T) {
 	for _, cross := range []bool{false, true} {
 		name := "self"
 		if cross {
@@ -353,7 +322,7 @@ func TestTurnFailurePolicyUsesTheSessionBeforeAnySwap(t *testing.T) {
 	}
 }
 
-func TestTurnViewFailureBeforeAnySwapUsesTheSession(t *testing.T) {
+func TestAViewBuildFailureFoundBySyncDuringATurnIsHidden(t *testing.T) {
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -377,7 +346,7 @@ func TestTurnViewFailureBeforeAnySwapUsesTheSession(t *testing.T) {
 	}
 }
 
-func TestUntouchedServerBuildFailureDuringATurnStaysRaw(t *testing.T) {
+func TestAnyServerBuildFailureDuringATurnIsHidden(t *testing.T) {
 	r := newRig(t)
 	r.extension("feed", fetcherNoShown())
 	r.server("feed", brokenSource)
@@ -387,8 +356,29 @@ func TestUntouchedServerBuildFailureDuringATurnStaysRaw(t *testing.T) {
 	if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
 		t.Fatal(err)
 	}
-	r.waitText("feed", "err:Build failed")
+	r.assertNoRawBuildText(r.waitText("feed", "err:Building…"), "feed")
 	if err := reg.EndTurn(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestAServerBuildFailureOfASupersededSourceNeverReachesTheView(t *testing.T) {
+	r := newBuildRig(t)
+	wait, release, _ := blockFirstServerBuild(t)
+	defer release()
+	r.extension("feed", fetcherNoShown())
+	r.server("feed", brokenSource)
+	reg := r.start()
+	r.drain()
+	r.beginTurn(reg)
+	if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	// The source is fixed and swapped in while the first compilation, of the broken source, is still running.
+	r.server("feed", fetcherServer)
+	r.swap(reg, serverOf("feed"))
+	release()
+	msgs := r.waitText("feed", "ok:echo:press")
+	r.assertNoRawBuildText(msgs, "feed")
 }

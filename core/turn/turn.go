@@ -250,15 +250,19 @@ func (r *Runner) stop() {
 	}
 }
 
+// failureDetail is why a turn did not finish. The shell already labels it as failed, so a failure's own reason stands
+// alone, and only a refusal, or a failure with no reason, says so in words.
 func (r *Runner) failureDetail(end agent.End) string {
-	detail := "the agent failed"
-	if end.Reason == agent.StopRefused {
-		detail = "the agent refused the request"
+	text := r.clean.clean(end.Error)
+	switch {
+	case end.Reason == agent.StopRefused && text != "":
+		return "the agent refused the request: " + text
+	case end.Reason == agent.StopRefused:
+		return "the agent refused the request"
+	case text != "":
+		return text
 	}
-	if text := r.clean.clean(end.Error); text != "" {
-		detail += ": " + text
-	}
-	return detail
+	return "the agent failed"
 }
 
 func (r *Runner) change(action uint8) {

@@ -266,7 +266,7 @@ func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *test
 	clock := filepath.Join(workspaceOf(home), "clock")
 
 	line := askForTheClock(t, d, " ; fail the model fell over")
-	waitComposer(t, d, `tone=failed status="Failed: the agent failed: the model fell over"`)
+	waitComposer(t, d, `tone=failed status="Failed: the model fell over"`)
 	// The bar shows the partial change beside the failure, with both buttons: the failure takes nothing away.
 	if !strings.Contains(line, "tone=failed keep=enabled undo=enabled") || !strings.HasSuffix(line, `rows="Partial changes on disk | Created Clock (clock) | Not saved until Keep. Asks and Quit wait."`) {
 		t.Fatalf("the turn failed after writing the clock but the bar says %q", line)

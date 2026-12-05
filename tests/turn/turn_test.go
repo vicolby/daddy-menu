@@ -723,7 +723,8 @@ func TestFailureTextIsSanitized(t *testing.T) {
 		t.Skip("no home directory")
 	}
 	got := r.turn("fail cannot open " + r.workspace + "/weather/main.go or " + home + "/.ssh/id_rsa\x07")
-	want := "the agent failed: cannot open weather/main.go or ~/.ssh/id_rsa"
+	// The composer already says the turn failed, so the reason is the whole detail.
+	want := "cannot open weather/main.go or ~/.ssh/id_rsa"
 	if got.Detail != want {
 		t.Fatalf("detail %q want %q", got.Detail, want)
 	}

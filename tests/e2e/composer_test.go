@@ -180,7 +180,7 @@ func TestTheComposerShowsASanitizedReasonWhenATurnFails(t *testing.T) {
 		t.Fatalf("submit: %q", reply)
 	}
 	line := waitComposer(t, d, `tone=failed`)
-	if !strings.Contains(line, `status="Failed: the agent failed: cannot read ~/secrets/token"`) {
+	if !strings.Contains(line, `status="Failed: cannot read ~/secrets/token"`) {
 		t.Fatalf("the turn failed but the composer says %q", line)
 	}
 	// The request is the person's own text and stays in the field, so only the status label is checked. A finished turn's
@@ -195,7 +195,7 @@ func TestTheComposerShowsASanitizedReasonWhenATurnFails(t *testing.T) {
 		}
 	}
 	label := strings.Join(rows, " ")
-	if label != "Failed: the agent failed: cannot read ~/secrets/token" || strings.Contains(label, home) {
+	if label != "Failed: cannot read ~/secrets/token" || strings.Contains(label, home) {
 		t.Fatalf("the failure is not drawn as the sanitized reason, the status label is %q", label)
 	}
 }

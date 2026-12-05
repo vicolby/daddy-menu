@@ -156,8 +156,9 @@ main :: proc() {
 			}
 			if visible {
 				metal.set_appearance(&core.painter, .Dark if platform.dark_appearance() else .Light)
-				width, _, _ := platform.window_size()
+				width, height, _ := platform.window_size()
 				retained.set_width(&core.store, f32(width))
+				retained.set_height(&core.store, f32(height))
 			}
 			retained.set_visible(&core.store, visible)
 			popover.visibility_changed(&core.popover, visible)
@@ -210,9 +211,9 @@ main :: proc() {
 			}
 		},
 		scrolled = proc(data: rawptr, x, y, delta: f32) {
-			c := &(^Core)(data).composer
-			if composer.in_field(c, x, y) {
-				composer.scroll_text(c, delta)
+			core := (^Core)(data)
+			if header.scroll(&core.header, &core.store, x, y, delta) {
+				core.popover.window.request_frame(core.popover.window.data)
 			}
 		},
 		text = text_client(&core),

@@ -39,6 +39,16 @@ in_composer :: proc(h: ^Header, y: f32) -> bool {
 	return y < bar_top(h)
 }
 
+// scroll is wheel movement at a point of the popover. In the composer's field it scrolls the field's text, and anywhere
+// else it scrolls the column of widgets under the region. It reports whether the column moved, so a frame is due.
+scroll :: proc(h: ^Header, store: ^retained.Store, x, y, delta: f32) -> bool {
+	if composer.in_field(h.composer, x, y) {
+		composer.scroll_text(h.composer, delta)
+		return false
+	}
+	return retained.scroll_by(store, delta)
+}
+
 // press_bar is a press at a point in the bar's part of the top region, and reports whether it landed on a button.
 press_bar :: proc(h: ^Header, x, y: f32) -> bool {
 	return changebar.click(h.bar, bar_top(h), x, y)

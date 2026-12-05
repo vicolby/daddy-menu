@@ -8,6 +8,7 @@
 // the last widget list, the built-in column rule; a widget the list does not name follows the listed ones, ordered by id.
 // A widget the list names before its first tree arrives holds the loading tree from the kit, so the column never has a
 // blank where a widget is. set_host_state shows a host state until that widget's next tree.
+// A column taller than the window scrolls with scroll_by, under the region above it, which stays in place.
 // set_core_state shows a banner above the column while the core is restarting or down, and every widget keeps its last tree
 // under it. The store outlives the wire, so a restarted core's launch render replaces trees in place: its widget list
 // drops what the new core no longer has, and the banner clears once every listed widget has a launch result.
@@ -96,6 +97,13 @@ Store :: struct {
 	m:          layout.Measurer,
 	core:       Core_State,
 	width:      f32,
+	// height is the window's, which the column scrolls in, and zero for a window as tall as the column.
+	height:     f32,
+	// scroll is how far the column is moved up under the region above it, at most scroll_max, which the last prepared
+	// frame measured. scroll_painted is the scroll last painted.
+	scroll:         f32,
+	scroll_max:     f32,
+	scroll_painted: f32,
 	visible:    bool,
 	pointer_x, pointer_y: f32,
 	counters:   Counters,
@@ -128,7 +136,7 @@ Store :: struct {
 init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
 	s^ = Store {
 		m     = m,
-		width = sane_width(width),
+		width = sane_length(width),
 	}
 }
 
@@ -561,7 +569,7 @@ set_visible :: proc(s: ^Store, visible: bool) {
 
 // set_width sets the width every widget is laid out in. A new width lays every widget out again in the next frame.
 set_width :: proc(s: ^Store, width: f32) {
-	next := sane_width(width)
+	next := sane_length(width)
 	if s.width == next {
 		return
 	}
@@ -571,6 +579,37 @@ set_width :: proc(s: ^Store, width: f32) {
 	}
 	s.force_full = true
 	invalidate(s)
+}
+
+// set_height sets the height of the window the column of widgets scrolls in. Zero is a window as tall as the column,
+// which then never scrolls.
+set_height :: proc(s: ^Store, height: f32) {
+	next := sane_length(height)
+	if s.height == next {
+		return
+	}
+	s.height = next
+	s.force_full = true
+	invalidate(s)
+}
+
+// scroll_by moves the column of widgets delta points further along, so a positive delta shows what is below. It moves
+// only while a window is visible and only as far as the column reaches past the window's bottom edge, keeping an inset
+// under the last widget. It reports whether the column moved, and a frame is due when it did.
+scroll_by :: proc(s: ^Store, delta: f32) -> bool {
+	if !s.visible || delta != delta {
+		return false
+	}
+	prepare(s)
+	next := clamp(s.scroll + delta, 0, s.scroll_max)
+	if next == s.scroll {
+		return false
+	}
+	s.scroll = next
+	// Moving the column changes where widgets are, not their layouts, so only the placement is prepared again.
+	clear(&s.damage)
+	s.prepared = false
+	return true
 }
 
 // set_top puts region above the column of widgets, in place of the one there. A zero Top has none. The next frame lays
@@ -612,7 +651,7 @@ has_pending :: proc(s: ^Store) -> bool {
 	if s.force_full {
 		return len(s.order) > 0 || s.top.emit != nil
 	}
-	if s.top_dirty || top_height(s) != s.top_painted_h {
+	if s.top_dirty || top_height(s) != s.top_painted_h || s.scroll != s.scroll_painted {
 		return true
 	}
 	for e in s.order {
@@ -623,8 +662,8 @@ has_pending :: proc(s: ^Store) -> bool {
 	return false
 }
 
-// sane_width is width, or zero when it is negative or not finite, as layout treats it.
+// sane_length is length, or zero when it is negative or not finite, as layout treats a width.
 @(private)
-sane_width :: proc(width: f32) -> f32 {
-	return width if width > 0 && width < max(f32) else 0
+sane_length :: proc(length: f32) -> f32 {
+	return length if length > 0 && length < max(f32) else 0
 }

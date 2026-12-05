@@ -2,9 +2,11 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 	"github.com/vicolby/daddy-menu/sdk/view"
@@ -25,41 +27,51 @@ const (
 // BeginTurn marks the start of a turn. Until EndTurn, a build failure of a widget that the turn creates or edits is
 // not shown: the widget says it is building, because the agent is still writing it and the failure is not news. A
 // widget the turn does not touch shows its failures as it always does.
-func (r *Registry) BeginTurn() {
+func (r *Registry) BeginTurn(session changesession.Session) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.building = true
 	r.touched = map[string]bool{}
+	r.session = session
 }
 
-// EndTurn marks the end of a turn and rebuilds the widgets whose failure it hid, from what is on disk, so a failure
+// EndTurn marks the end of a turn and rebuilds the widgets it touched, from what is on disk, so a failure
 // that was fixed leaves no trace and one that is still there is shown in person's words with its detail behind a
 // button. It returns once those widgets have been sent.
 func (r *Registry) EndTurn(ctx context.Context) error {
 	r.mu.Lock()
-	r.building = false
-	r.touched = nil
-	masked := r.masked
-	r.masked = nil
+	session := r.session
 	r.mu.Unlock()
-	if len(masked) == 0 {
-		return nil
+	changes, changesErr := session.Changes()
+	r.mu.Lock()
+	for _, c := range changes {
+		if c.Surface == changesession.SurfaceExtension {
+			r.touched[c.Name] = true
+		}
 	}
-	// A canceled turn must still end its building state, so the rebuild stops only when the registry closes.
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	r.building = false
+	r.session = nil
+	touched := slices.Sorted(mapKeys(r.touched))
+	r.mu.Unlock()
+	if len(touched) == 0 {
+		return changesErr
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(r.life, cancel)
 	defer stop()
+	defer func() {
+		r.mu.Lock()
+		r.touched = nil
+		r.mu.Unlock()
+	}()
 	var mods []watcher.Module
-	for _, id := range slices.Sorted(mapKeys(masked)) {
-		if masked[id].view {
-			mods = append(mods, watcher.Module{Extension: id, Kind: watcher.View})
-		}
-		if masked[id].server {
-			mods = append(mods, watcher.Module{Extension: id, Kind: watcher.Server})
-		}
+	for _, id := range touched {
+		mods = append(mods, watcher.Module{Extension: id, Kind: watcher.View}, watcher.Module{Extension: id, Kind: watcher.Server})
 	}
-	return r.Swap(ctx, mods)
+
+	return errors.Join(changesErr, r.Swap(ctx, mods))
 }
 
 // touch records the extensions a swap during a turn names or creates as ones the turn is working on.
@@ -108,17 +120,10 @@ func (r *Registry) present(id string, w *widget, base []byte, root uint64) ([]by
 		return base, root
 	}
 	r.mu.Lock()
-	masking := r.building && r.touched[id]
-	if masking {
-		if r.masked == nil {
-			r.masked = map[string]changed{}
-		}
-		r.masked[id] = changed{view: w.failed != "" || w.viewNotice != "", server: w.serverNotice != ""}
-	} else {
-		delete(r.masked, id)
-	}
+	_, affected := r.touched[id]
+	masking := r.building && affected
 	r.mu.Unlock()
-	if masking {
+	if affected {
 		w.turnFailure = true
 	}
 	detail := strings.Join(notices, "\n")

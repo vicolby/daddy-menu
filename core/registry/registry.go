@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vicolby/daddy-menu/core/builder"
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/watcher"
@@ -81,16 +82,17 @@ type Registry struct {
 	// titles is the card title each extension's own view last rendered, kept after the widget is removed so a change
 	// that removed it can still be named. It is guarded by mu.
 	titles map[string]string
-	// building, touched, and masked are guarded by mu. See BeginTurn.
+	// building, touched, and session are guarded by mu. See BeginTurn.
 	building bool
 	touched  map[string]bool
-	masked   map[string]changed
+	session  changesession.Session
 }
 
 // widget is one extension the registry runs.
 type widget struct {
 	// mu serializes access to the widget's instance and the fields below.
-	mu sync.Mutex
+	mu     sync.Mutex
+	swapMu sync.Mutex
 	// inst serves the widget; it is nil while the widget shows an error card or is stopped.
 	inst *exthost.Instance
 	// root is the root hash of the tree last sent, valid once sent is set.

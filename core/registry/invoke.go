@@ -128,7 +128,7 @@ func (r *Registry) serve(id string, w *widget) {
 		call := s.queue[0]
 		s.queue = s.queue[1:]
 		s.mu.Unlock()
-		r.runCall(id, s, call)
+		r.runCall(id, w, call)
 		s.endCall(r.life)
 	}
 }
@@ -147,7 +147,8 @@ func (s *server) endCall(ctx context.Context) {
 }
 
 // runCall runs one queued invoke on the server's instance, building the instance first when there is none.
-func (r *Registry) runCall(id string, s *server, call invocation) {
+func (r *Registry) runCall(id string, w *widget, call invocation) {
+	s := &w.srv
 	var inst *exthost.Instance
 	var gen, epoch uint64
 	for {
@@ -166,7 +167,31 @@ func (r *Registry) runCall(id string, s *server, call invocation) {
 		s.mu.Unlock()
 		built, err := r.loadServer(r.life, id, s, gen)
 		if err != nil {
-			r.failMany(s, call, err.Error(), epoch, nil)
+			w.mu.Lock()
+			s.mu.Lock()
+			current := s.gen == gen
+			s.mu.Unlock()
+			text := err.Error()
+			r.mu.Lock()
+			_, affected := r.touched[id]
+			building := r.building && affected
+			r.mu.Unlock()
+			if affected || w.turnFailure {
+				if current && !w.retired {
+					w.serverNotice = "Server: " + text
+					if len(w.tree) > 0 {
+						if refreshErr := r.refresh(id, w); refreshErr != nil {
+							r.logf("registry: %s: %v", id, refreshErr)
+						}
+					}
+				}
+				text = failedLabel
+				if building {
+					text = buildingLabel
+				}
+			}
+			w.mu.Unlock()
+			r.failMany(s, call, text, epoch, nil)
 			return
 		}
 		s.mu.Lock()

@@ -3,11 +3,16 @@ package e2e_test
 import (
 	"encoding/hex"
 	"os"
+	"os/exec"
+	"strconv"
+	"syscall"
+
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
@@ -190,5 +195,194 @@ func TestAWidgetStillBrokenWhenTheTurnEndsShowsAReadableErrorWithExpandableDetai
 	waitFreshWidget(t, r.d, "fresh", "Show details", true)
 	if joined := strings.Join(treeStrings(t, r.d, "fresh"), "\n"); strings.Contains(joined, "undefinedName") {
 		t.Fatalf("the detail stayed open:\n%s", joined)
+	}
+}
+
+func TestTurnFinishesBeforeTheWatcherBuildsTheWidget(t *testing.T) {
+	r := startTurnRig(t)
+	r.run(t, "copy "+r.broken+" "+filepath.Join(r.workspace, "fresh"))
+	waitBar(t, r.d, "phase=pending")
+	waitFreshWidget(t, r.d, "fresh", "Couldn't build this widget yet", true)
+	joined := strings.Join(treeStrings(t, r.d, "fresh"), "\n")
+	for _, word := range []string{"Build failed", "undefinedName", "main.go"} {
+		if strings.Contains(joined, word) {
+			t.Fatalf("raw diagnostic after immediate completion: %s", joined)
+		}
+	}
+	pressServerWidget(t, r.d, "fresh", "Show details")
+	waitFreshWidget(t, r.d, "fresh", "undefinedName", true)
+}
+
+const turnServerErrorView = `package main
+import (
+ "unsafe"
+ "github.com/vicolby/daddy-menu/sdk/view"
+ "github.com/vicolby/daddy-menu/sdk/widget"
+)
+func main() {}
+var out []byte
+var message string
+func init() {
+ widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
+  if ev.Kind == view.EventShown { ctx.Invoke("fetch", nil) }
+ })
+ widget.OnMessage(func(m widget.Message) { message = m.Err })
+}
+//go:wasmexport render
+func render(ptr, n uint32) uint64 {
+ out, _ = view.Finish(view.Card("Fresh", view.Text(message)))
+ return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+}
+`
+
+func TestTurnServerBuildFailureNeverLeaksThroughTheView(t *testing.T) {
+	r := startTurnRig(t)
+	staged := stageExtension(t, "fresh", turnServerErrorView)
+	writeSource(t, filepath.Join(staged, "server", "main.go"), brokenWatched)
+	r.run(t, "copy "+staged+" "+filepath.Join(r.workspace, "fresh")+" ; wait "+r.path("end"))
+	waitFreshWidget(t, r.d, "fresh", "Building", false)
+	touchFile(t, r.path("end"))
+	waitBar(t, r.d, "phase=pending")
+	waitFreshWidget(t, r.d, "fresh", "Couldn't build this widget yet", true)
+	joined := strings.Join(treeStrings(t, r.d, "fresh"), "\n")
+	for _, word := range []string{"Build failed", "undefinedName", "main.go"} {
+		if strings.Contains(joined, word) {
+			t.Fatalf("server diagnostic escaped through Message.Err: %s", joined)
+		}
+	}
+	pressServerWidget(t, r.d, "fresh", "Show details")
+	waitFreshWidget(t, r.d, "fresh", "undefinedName", true)
+}
+
+func TestTurnWaitsForLaunchBeforeEditingWidget(t *testing.T) {
+	home := shortTemp(t)
+	coldModuleCache(home)
+	tinygo, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := shortTemp(t)
+	started, release := filepath.Join(gate, "started"), filepath.Join(gate, "release")
+	script := `#!/bin/sh
+if [ "$1" = build ]; then
+ case "$PWD" in
+  */starter/view)
+   touch "$DM_TURN_GATE/started"
+   while [ ! -f "$DM_TURN_GATE/release" ]; do sleep 0.01; done
+   ;;
+ esac
+fi
+exec "$DM_REAL_TINYGO" "$@"
+`
+	writeSource(t, filepath.Join(gate, "tinygo"), script)
+	if err := os.Chmod(filepath.Join(gate, "tinygo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, logs, client, _ := startStartupCore(t, buildCore(t, "devtrigger"), home,
+		fakeAgentEnv+"="+fakeAgent(t), "PATH="+gate+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"DM_REAL_TINYGO="+tinygo, "DM_TURN_GATE="+gate)
+	t.Cleanup(func() { touchFile(t, release) })
+	waitFile(t, started)
+	staged := stageExtension(t, "fresh", brokenWatched)
+	agentStarted := filepath.Join(gate, "agent-started")
+	if err := client.Send(wire.TurnSubmit{Text: "signal " + agentStarted + " ; copy " + staged + " " + filepath.Join(workspaceOf(home), "fresh")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Send(wire.Visibility{Visible: false}); err != nil {
+		t.Fatal(err)
+	}
+	logs.waitFor(`^core: popover visible=false$`)
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(agentStarted); !os.IsNotExist(err) {
+		t.Fatalf("agent edited during launch: %v", err)
+	}
+	touchFile(t, release)
+	for {
+		msg := startupReceive(t, client)
+		if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "fresh" {
+			decoded, err := abi.Decode(tree.Tree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, node := range decoded.Nodes {
+				for _, prop := range node.Props {
+					if prop.Type == abi.TypeString && (strings.Contains(prop.Str, "Build failed") || strings.Contains(prop.Str, "undefinedName")) {
+						t.Fatalf("startup turn leaked diagnostic: %s", prop.Str)
+					}
+				}
+			}
+		}
+		if _, ok := msg.(wire.TurnResult); ok {
+			break
+		}
+	}
+	waitFile(t, agentStarted)
+}
+
+func TestCoreDisconnectCancelsTheFinalTurnRebuild(t *testing.T) {
+	home := shortTemp(t)
+	tinygo, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := shortTemp(t)
+	script := `#!/bin/sh
+if [ "$1" = build ] && [ -f "$DM_TURN_GATE/armed" ]; then
+ case "$PWD" in
+  */fresh/view)
+   printf '%s' "$$" > "$DM_TURN_GATE/compiler-pid"
+   mv "$DM_TURN_GATE/compiler-pid" "$DM_TURN_GATE/compiler"
+   exec sleep 300
+   ;;
+ esac
+fi
+exec "$DM_REAL_TINYGO" "$@"
+`
+	writeSource(t, filepath.Join(gate, "tinygo"), script)
+	if err := os.Chmod(filepath.Join(gate, "tinygo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd, logs, client, _ := startStartupCore(t, buildCore(t, "devtrigger"), home,
+		fakeAgentEnv+"="+fakeAgent(t), "PATH="+gate+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"DM_REAL_TINYGO="+tinygo, "DM_TURN_GATE="+gate)
+	for {
+		msg := startupReceive(t, client)
+		if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "starter" {
+			break
+		}
+	}
+	staged := stageExtension(t, "fresh", brokenWatched)
+	end := filepath.Join(gate, "end")
+	if err := client.Send(wire.TurnSubmit{Text: "copy " + staged + " " + filepath.Join(workspaceOf(home), "fresh") + " ; wait " + end}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		msg := startupReceive(t, client)
+		if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "fresh" {
+			break
+		}
+	}
+	touchFile(t, filepath.Join(gate, "armed"))
+	touchFile(t, end)
+	compiler := filepath.Join(gate, "compiler")
+	waitFile(t, compiler)
+	data, err := os.ReadFile(compiler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL) })
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	logs.waitEnd(5 * time.Second)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("core failed on disconnect: %v", err)
+	}
+	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+		t.Fatalf("compiler outlived core: %v", err)
 	}
 }

@@ -74,6 +74,8 @@ func (r *Registry) beginSwap(ctx context.Context) ([]string, []*widget, map[stri
 
 // swap replaces the changed modules of the running widget w, as Swap describes.
 func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, slots slots) error {
+	w.swapMu.Lock()
+	defer w.swapMu.Unlock()
 	var next *exthost.Instance
 	var nextOut outcome
 	if c.view {

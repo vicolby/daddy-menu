@@ -2,11 +2,15 @@ package registry_test
 
 import (
 	"context"
+	"path/filepath"
+
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/registry"
+	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -49,7 +53,7 @@ func TestABuildFailureOfANewWidgetDuringATurnShowsOnlyBuilding(t *testing.T) {
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
-	reg.BeginTurn()
+	r.beginTurn(reg)
 
 	r.extension("fresh", brokenSource)
 	msgs := r.swap(reg, viewOf("fresh"))
@@ -84,7 +88,7 @@ func TestABuildFailureOfAnEditedWidgetDuringATurnKeepsItsCardAndSaysBuilding(t *
 	r.widget("edited", "edited v1")
 	reg := r.start()
 	r.drain()
-	reg.BeginTurn()
+	r.beginTurn(reg)
 
 	r.extension("edited", brokenSource)
 	msgs := r.swap(reg, viewOf("edited"))
@@ -99,7 +103,7 @@ func TestAFixOnDiskBeforeTheTurnEndsLeavesNoErrorEvenWithoutASwap(t *testing.T) 
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
-	reg.BeginTurn()
+	r.beginTurn(reg)
 	r.extension("fresh", brokenSource)
 	r.assertNoRawBuildText(r.swap(reg, viewOf("fresh")), "fresh")
 
@@ -119,7 +123,7 @@ func TestABuildThatStillFailsWhenTheTurnEndsIsShownInPersonWordsWithExpandableDe
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
-	reg.BeginTurn()
+	r.beginTurn(reg)
 	r.extension("fresh", brokenSource)
 	r.assertNoRawBuildText(r.swap(reg, viewOf("fresh")), "fresh")
 
@@ -156,7 +160,7 @@ func TestAStillFailingEditAfterTheTurnKeepsTheOldCardWithAReadableNotice(t *test
 	r.widget("edited", "edited v1")
 	reg := r.start()
 	r.drain()
-	reg.BeginTurn()
+	r.beginTurn(reg)
 	r.extension("edited", brokenSource)
 	r.assertNoRawBuildText(r.swap(reg, viewOf("edited")), "edited")
 
@@ -179,7 +183,7 @@ func TestAWidgetTheTurnDidNotTouchKeepsItsBuildErrorThroughTheTurn(t *testing.T)
 	if card := lastCard(t, r.drain(), "old"); !strings.Contains(strings.Join(card, "\n"), "Build failed") {
 		t.Fatalf("setup: %q", card)
 	}
-	reg.BeginTurn()
+	r.beginTurn(reg)
 	r.widget("other", "other v2")
 	msgs := r.swap(reg, viewOf("other"))
 	for _, m := range msgs {
@@ -205,5 +209,110 @@ func TestABuildFailureOutsideATurnIsStillShownAtOnce(t *testing.T) {
 	card := lastCard(t, r.swap(reg, viewOf("fresh")), "fresh")
 	if !strings.Contains(strings.Join(card, "\n"), "Build failed") {
 		t.Fatalf("a failure outside a turn shows %q", card)
+	}
+}
+
+func (r *rig) beginTurn(reg *registry.Registry) {
+	r.t.Helper()
+	session, err := (snapshot.Adapter{Store: filepath.Join(r.scratch, "snapshots")}).Begin(r.workspace)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	reg.BeginTurn(session)
+}
+
+func TestTurnCompletionBeforeAnySwapRetainsFailureProvenance(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		t.Run(map[bool]string{false: "created", true: "edited"}[edited], func(t *testing.T) {
+			r := newRig(t)
+			if edited {
+				r.widget("fresh", "previous content")
+			}
+			reg := r.start()
+			r.drain()
+			r.beginTurn(reg)
+			r.extension("fresh", brokenSource)
+			if err := reg.EndTurn(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			msgs := r.drain()
+			r.assertNoRawBuildText(msgs, "fresh")
+			card := lastCard(t, msgs, "fresh")
+			if !slices.Contains(card, "Couldn't build this widget yet") || !slices.Contains(card, "Show details") {
+				t.Fatalf("turn completed before watcher: %q", card)
+			}
+			r.assertNoRawBuildText(r.swap(reg, viewOf("fresh")), "fresh")
+		})
+	}
+}
+
+func TestTurnServerBuildErrorsStayBehindHostDisclosure(t *testing.T) {
+	for _, cross := range []bool{false, true} {
+		t.Run(map[bool]string{false: "self", true: "cross-extension"}[cross], func(t *testing.T) {
+			r := newRig(t)
+			reg := r.start()
+			r.drain()
+			r.beginTurn(reg)
+			id, source := "feed", fetcherSource
+			if cross {
+				id, source = "backend", fetcherCaller()
+			}
+			r.extension("feed", source)
+			if cross {
+				r.widget(id, "backend content")
+			}
+			r.server(id, brokenSource)
+			msgs := r.swap(reg, viewOf("feed"), viewOf(id))
+			if !strings.Contains(strings.Join(lastCard(t, msgs, "feed"), "\n"), "err:Building…") {
+				msgs = append(msgs, r.waitText("feed", "err:Building…")...)
+			}
+			r.assertNoRawBuildText(msgs, "feed")
+			if err := reg.Deliver(context.Background(), "feed", press(8)); err != nil {
+				t.Fatal(err)
+			}
+			msgs = r.waitText("feed", strings.TrimSuffix(strings.Repeat("err:Building…|", 4), "|"))
+			r.assertNoRawBuildText(msgs, "feed")
+			if err := reg.EndTurn(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			r.assertNoRawBuildText(r.drain(), "feed")
+			if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+				t.Fatal(err)
+			}
+			msgs = r.waitText("feed", "err:Couldn't build this widget yet")
+			r.assertNoRawBuildText(msgs, "feed")
+			if err := reg.Deliver(context.Background(), id, abi.Event{Kind: abi.EventPress, Handler: registry.DetailsHandler}); err != nil {
+				t.Fatal(err)
+			}
+			if card := strings.Join(lastCard(t, r.drain(), id), "\n"); !strings.Contains(card, "undefinedName") {
+				t.Fatalf("missing server diagnostic: %s", card)
+			}
+			r.server(id, fetcherServer)
+			if err := reg.Swap(context.Background(), []watcher.Module{serverOf(id)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+				t.Fatal(err)
+			}
+			msgs = r.waitText("feed", "ok:echo:press")
+			r.assertNoRawBuildText(msgs, "feed")
+		})
+	}
+}
+
+func TestAHealthyTurnDoesNotMaskALaterUnrelatedBuildFailure(t *testing.T) {
+	r := newRig(t)
+	reg := r.start()
+	r.drain()
+	r.beginTurn(reg)
+	r.widget("fresh", "ready")
+	if err := reg.EndTurn(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.drain()
+	r.extension("fresh", brokenSource)
+	card := strings.Join(lastCard(t, r.swap(reg, viewOf("fresh")), "fresh"), "\n")
+	if !strings.Contains(card, "Build failed") {
+		t.Fatalf("outside-turn failure was masked: %s", card)
 	}
 }

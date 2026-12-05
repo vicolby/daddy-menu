@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent/claude"
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
@@ -140,7 +141,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	// The runner exists before the registry does, so it asks for titles through a holder the registry is put in once it is up.
 	titles := newTitleSource()
 	defer titles.set(nil)
-	widgets := &turnWidgets{}
+	widgets := &turnWidgets{ctx: ctx, ready: make(chan struct{})}
 	runner := turn.New(turn.Config{
 		Widgets:   widgets,
 		Workspace: workspace,
@@ -239,39 +240,34 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 // turnWidgets hands the turn runner's start and end to the registry, which exists only once the launch render is
 // done. A turn that begins before then is passed on when the registry arrives.
 type turnWidgets struct {
-	mu     sync.Mutex
-	reg    *registry.Registry
-	active bool
+	ctx   context.Context
+	ready chan struct{}
+	reg   *registry.Registry
 }
 
-func (t *turnWidgets) BeginTurn() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.active = true
-	if t.reg != nil {
-		t.reg.BeginTurn()
+func (t *turnWidgets) BeginTurn(session changesession.Session) {
+	select {
+	case <-t.ready:
+		if t.reg != nil {
+			t.reg.BeginTurn(session)
+		}
+	case <-t.ctx.Done():
 	}
 }
 
-func (t *turnWidgets) EndTurn(ctx context.Context) error {
-	t.mu.Lock()
-	t.active = false
-	reg := t.reg
-	t.mu.Unlock()
-	if reg == nil {
+func (t *turnWidgets) EndTurn(context.Context) error {
+	if err := t.ctx.Err(); err != nil {
+		return err
+	}
+	if t.reg == nil {
 		return nil
 	}
-	return reg.EndTurn(ctx)
+	return t.reg.EndTurn(t.ctx)
 }
 
-// attach makes reg the registry the turns are told about, or none.
 func (t *turnWidgets) attach(reg *registry.Registry) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.reg = reg
-	if reg != nil && t.active {
-		reg.BeginTurn()
-	}
+	close(t.ready)
 }
 
 // applyChanges swaps each batch of changed modules the watcher reports into the registry, until the watcher stops. The

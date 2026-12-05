@@ -19,10 +19,22 @@ import (
 //go:embed prompt.md
 var prompt string
 
+//go:embed undone.md
+var undone string
+
+// requestFollows closes the agent prompt, since the user's request reaches the agent after it.
+const requestFollows = "The request follows."
+
 // Prompt is the agent prompt the core sends with each turn, ahead of the user's request.
 // It is short on purpose: the contract lives in the workspace instructions, and the prompt carries the rules that must
 // hold even when the agent does not read them.
-func Prompt() string { return strings.TrimSpace(prompt) }
+func Prompt() string { return strings.TrimSpace(prompt) + "\n\n" + requestFollows }
+
+// AfterUndo is the agent prompt of the first turn after the user undid a turn. The agent session still remembers the
+// undone turn, so the prompt also says its changes are no longer on disk.
+func AfterUndo() string {
+	return strings.TrimSpace(prompt) + "\n\n" + strings.TrimSpace(undone) + "\n\n" + requestFollows
+}
 
 // abiPrefixes select the exported names of the abi package that a widget author writes by hand.
 // The rest of abi is the wire encoding, which no extension touches.

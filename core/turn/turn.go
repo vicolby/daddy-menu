@@ -67,6 +67,8 @@ type Runner struct {
 	pending   changesession.Session
 	active    changesession.Session
 	sessionID string
+	// undone is a turn the user undid that the agent session has not been told about yet.
+	undone bool
 }
 
 // New returns a Runner with no turn running.
@@ -149,8 +151,12 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.active = session
 		r.send(wire.TurnStatus{State: wire.TurnAccepted})
 		sessionID := r.sessionID
+		prompt := guidance.Prompt()
+		if r.undone {
+			prompt = guidance.AfterUndo()
+		}
 		r.mu.Unlock()
-		end = r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
+		end = r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: prompt}, func(u agent.Update) {
 			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
 		})
 	}
@@ -187,7 +193,9 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.pending = session
 	}
 	if end.SessionID != "" {
+		// An agent that names its session took part in it, so it has read that its undone turn is gone.
 		r.sessionID = end.SessionID
+		r.undone = false
 	}
 	if r.stopped {
 		result.Outcome = wire.OutcomeStopped
@@ -291,6 +299,8 @@ func (r *Runner) change(action uint8) {
 		if !result.Open {
 			r.mu.Lock()
 			r.pending = nil
+			// The agent session still remembers the turn, so the next turn says its changes are gone.
+			r.undone = r.undone || (action == wire.ActionUndo && err == nil)
 			r.mu.Unlock()
 		}
 	}

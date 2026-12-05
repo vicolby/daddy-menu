@@ -51,6 +51,7 @@ Extensions never reach the filesystem, network, or a process except through host
 - **Agent CLI only during a turn.**
   With a CLI adapter, the core starts the agent subprocess when a turn is accepted and reaps it before reporting the result.
   The runner retains the returned agent session ID in memory for later turns; restarting the core loses that reference.
+  The resumed session remembers turns the user undid, so after an Undo the next turn's agent prompt is [`guidance.AfterUndo`](core/guidance/guidance.go), which says those changes are no longer on disk, until a turn's agent reports its session.
   Built-in agent adapters are Go packages in the core, so no Node runtime ships with the app.
   ACP is the shape of the core's agent seam, `core/agent`: a prompt in, a stream of updates out, then one end with a stop reason.
   Each built-in adapter translates its CLI's own protocol to that seam, so a native ACP adapter can be added without changing the turn runner.

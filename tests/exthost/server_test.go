@@ -44,9 +44,9 @@ func TestImportTablesAreExactlyTheABIOnes(t *testing.T) {
 			t.Errorf("kind %d imports %v, want %v", kind, got, want)
 		}
 	}
-	// A view's table is the unprivileged one: log, clock, and the one crossing, invoke.
-	if got := h.Imports(exthost.KindView); !slices.Equal(got, []string{"clock", "invoke", "log"}) {
-		t.Fatalf("the view import table is %v, want only log, clock, and invoke", got)
+	// A view's table is the unprivileged one: log, clock, the local time zone, and the one crossing, invoke.
+	if got := h.Imports(exthost.KindView); !slices.Equal(got, []string{"clock", "invoke", "log", "zone"}) {
+		t.Fatalf("the view import table is %v, want only log, clock, zone, and invoke", got)
 	}
 }
 

@@ -107,6 +107,7 @@ The layout kind remains planned. Startup integration is described under [Launch]
   Because `render` and `on_message` cannot `invoke`, a server result can never start another fetch, so a view cannot loop.
 - **WASI, minimally.**
   Modules target TinyGo's `wasip1` so the Go standard library works, but the core configures WASI with no preopened directories and no sockets; only clock, random, and stdout/stderr (routed to the extension log) are live.
+  WASI has no time zone, so the SDK sets `time.Local` as a module starts from the `zone` host function, which hands it the host's zone as TZif data read from `TZ` or `/etc/localtime`, and a widget shows the user's clock time.
 - **Contracts have one source.**
   The host ABI, the view tree encoding, and the SDK types are defined once in the Go `sdk/abi` package.
   A generator emits the shell's codecs; the generated files are tracked and CI fails when they are stale, as baby-menu does for `@babymenu/contracts`.

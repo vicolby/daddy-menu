@@ -20,8 +20,9 @@ UNDO_LABEL :: "Undo"
 // MAX_LISTED_CHANGES is how many changes the bar lists, one row each, before it counts the rest.
 MAX_LISTED_CHANGES :: 4
 
-// NOT_SAVED says that nothing is kept until the user presses Keep, and that asking again and Quit wait for the decision.
-NOT_SAVED :: "Not saved until Keep. Asks and Quit wait."
+// DECIDE_FIRST says what the user must do before asking again or quitting, since both wait for the decision. The changes
+// are already on disk, so it does not call them unsaved.
+DECIDE_FIRST :: "Keep or Undo to ask again or quit."
 
 // Phase is where the decision about a turn's changes stands.
 Phase :: enum {
@@ -291,7 +292,7 @@ apply_result :: proc(b: ^Bar, m: wire.Turn_Result) {
 	if !unavailable {
 		add_change_rows(b, .Pending)
 	}
-	add_row(b, .None, NOT_SAVED)
+	add_row(b, .None, DECIDE_FIRST)
 	b.phase = .Pending
 	b.can_keep = m.can_keep
 	b.can_undo = m.can_undo

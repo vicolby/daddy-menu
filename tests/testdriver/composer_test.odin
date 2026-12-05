@@ -320,7 +320,7 @@ the_keep_undo_bar_shows_what_the_core_reported_and_is_drawn_with_its_buttons :: 
 	core_says(&r, a_clock_was_created())
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled height="), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Not saved until Keep. Asks and Quit wait."`), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Keep or Undo to ask again or quit."`), line)
 	for text in ([?]string{"Changed on disk", "Created clock", "Keep", "Undo"}) {
 		testing.expect(t, drawn_text(&r, text), text)
 	}
@@ -363,7 +363,7 @@ a_refused_undo_is_shown_beside_the_changes_and_can_be_pressed_again :: proc(t: ^
 	core_says(&r, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true, detail = strings.clone("HEAD moved")})
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled "), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Not saved until Keep. Asks and Quit wait. | Undo failed: HEAD moved"`), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Keep or Undo to ask again or quit. | Undo failed: HEAD moved"`), line)
 	testing.expect_value(t, say_to(&r, "press undo").head, "ok sent")
 	testing.expect_value(t, len(r.actions), 2)
 }

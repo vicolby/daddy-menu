@@ -292,3 +292,31 @@ taller :: proc() -> []byte {
 		{key = 4, kind = .Button, parent = 0, text = "Go", handler = 7},
 	})
 }
+
+@(test)
+a_widget_stays_in_view_while_its_trees_arrive_after_its_mark_clears :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	retained.set_height(&f.store, ROOMY)
+	testing.expect(t, retained.set_marks(&f.store, {edited("c")}))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, bottom_of(t, &f, "c"), ROOMY - INSET)
+
+	// Undo clears the mark and restores the widget, whose new instance shows a short loading tree before its data.
+	testing.expect(t, retained.set_marks(&f.store, {}))
+	put(t, &f, "c", shorter())
+	paint(&f)
+	put(t, &f, "c", taller())
+	paint(&f)
+	testing.expect_value(t, bottom_of(t, &f, "c"), ROOMY - INSET)
+}
+
+// shorter is a column with one text, as a widget's loading tree.
+shorter :: proc() -> []byte {
+	return encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Text, parent = 0, text = "Loading"},
+	})
+}

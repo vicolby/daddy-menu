@@ -197,6 +197,30 @@ func TestAWidgetStillBrokenWhenTheTurnEndsShowsAReadableErrorWithExpandableDetai
 	}
 }
 
+func TestAViewOnlyFailureAtTurnEndKeepsTheOldWidget(t *testing.T) {
+	t.Log("Build-swap contract: a broken view edit retains working content after the turn, with readable expandable diagnostics")
+	home, scratch := shortTemp(t), shortTemp(t)
+	installServerProbe(t, home, "fresh", readyWidget, "")
+	d := startComposerIn(t, home)
+	waitFreshWidget(t, d, "fresh", "fresh widget ready", false)
+	r := turnRig{d: d}
+	broken := stageExtension(t, "fresh", brokenWatched)
+	end := filepath.Join(scratch, "end")
+	r.run(t, "copy "+broken+" "+filepath.Join(workspaceOf(home), "fresh")+" ; wait "+end)
+	waitFreshWidget(t, d, "fresh", "Building", false)
+	touchFile(t, end)
+	waitBar(t, d, "phase=pending")
+	waitFinalBuildFailure(t, d, "fresh")
+	if card := strings.Join(treeStrings(t, d, "fresh"), "\n"); !strings.Contains(card, "fresh widget ready") {
+		t.Fatalf("view-only failure discarded the working widget: %s", card)
+	}
+	pressServerWidget(t, d, "fresh", "Show details")
+	waitFreshWidget(t, d, "fresh", "undefinedName", true)
+	if card := strings.Join(treeStrings(t, d, "fresh"), "\n"); !strings.Contains(card, "fresh widget ready") {
+		t.Fatalf("opening details discarded the working widget: %s", card)
+	}
+}
+
 const turnServerErrorView = `package main
 import (
  "unsafe"

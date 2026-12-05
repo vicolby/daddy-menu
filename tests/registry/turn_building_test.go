@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -170,6 +171,54 @@ func TestAStillFailingEditAfterTheTurnKeepsTheOldCardWithAReadableNotice(t *test
 		t.Fatalf("a failed edit after the turn shows %q", card)
 	}
 	r.assertNoRawBuildText(msgs, "edited")
+}
+
+func TestAViewOnlyFailureWithProductionChangesKeepsServingTheOldView(t *testing.T) {
+	t.Log("Build-swap contract: a failed view edit keeps its serving instance, including when the session diff names both modules")
+	for _, server := range []string{"absent", "healthy"} {
+		t.Run(server, func(t *testing.T) {
+			r := newRig(t)
+			r.extension("edited", fetcherNoShown())
+			if server == "healthy" {
+				r.server("edited", fetcherServer)
+			}
+			reg := r.start()
+			r.drain()
+			r.beginTurn(reg)
+			r.extension("edited", brokenSource)
+			msgs := r.swap(reg, viewOf("edited"))
+			card := strings.Join(lastCard(t, msgs, "edited"), "\n")
+			if !strings.Contains(card, "clicks=0") || !strings.Contains(card, "Building…") {
+				t.Fatalf("failed replacement did not keep the serving view during the turn: %s", card)
+			}
+			changes := []changesession.Change{{Surface: changesession.SurfaceExtension, Name: "edited", Kind: changesession.KindUpdated}}
+			if err := reg.EndTurn(context.Background(), changes...); err != nil {
+				t.Fatal(err)
+			}
+			msgs = r.drain()
+			card = strings.Join(lastCard(t, msgs, "edited"), "\n")
+			if !strings.Contains(card, "clicks=0") || !strings.Contains(card, "Couldn't build this widget yet") || !strings.Contains(card, "Show details") || strings.Contains(card, "Building…") {
+				t.Fatalf("final view-only failure discarded working content: %s", card)
+			}
+			r.assertNoRawBuildText(msgs, "edited")
+			if err := reg.Deliver(context.Background(), "edited", press(7)); err != nil {
+				t.Fatal(err)
+			}
+			r.assertNoRawBuildText(r.waitText("edited", "clicks=1"), "edited")
+			if err := reg.Deliver(context.Background(), "edited", abi.Event{Kind: abi.EventPress, Handler: registry.DetailsHandler}); err != nil {
+				t.Fatal(err)
+			}
+			card = strings.Join(lastCard(t, r.drain(), "edited"), "\n")
+			if !strings.Contains(card, "clicks=1") || !strings.Contains(card, "undefinedName") {
+				t.Fatalf("disclosure lost serving content or build details: %s", card)
+			}
+			r.extension("edited", fetcherNoShown())
+			card = strings.Join(lastCard(t, r.swap(reg, viewOf("edited")), "edited"), "\n")
+			if !strings.Contains(card, "clicks=0") || strings.Contains(card, "Couldn't build") || strings.Contains(card, "Show details") {
+				t.Fatalf("successful replacement did not recover: %s", card)
+			}
+		})
+	}
 }
 
 func TestAWidgetTheTurnDidNotTouchKeepsItsBuildErrorThroughTheTurn(t *testing.T) {

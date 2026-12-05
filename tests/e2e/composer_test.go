@@ -142,12 +142,13 @@ func TestTheComposerSubmitsATurnAndShowsItRunAndChangeTheWorkspace(t *testing.T)
 		t.Fatal(err)
 	}
 	line = waitComposer(t, d, `state=idle`)
-	if !strings.Contains(line, `tone=changed status="Changed NOTES.md" text=""`) {
+	// The bar says what changed, so the composer does not say it again: its status is empty and takes no row.
+	if !strings.Contains(line, `tone=none status="" text=""`) {
 		t.Fatalf("the turn changed NOTES.md but the composer says %q", line)
 	}
-	if !strings.Contains(drawn(d), `"Changed NOTES.md"`) {
-		t.Fatalf("the outcome is not drawn:\n%s", drawn(d))
-	}
+	waitBar(t, d, "phase=pending", "NOTES.md")
+	requireDrawn(t, d, "Created NOTES.md")
+	requireNotDrawn(t, d, "Changed NOTES.md")
 }
 
 func TestTheComposerSaysSoWhenATurnChangedNothing(t *testing.T) {
@@ -199,7 +200,7 @@ func TestTheComposerReportsASubmitTheCoreWillNotStart(t *testing.T) {
 	d := startComposer(t)
 	d.do("type write NOTES.md hello")
 	d.do("submit")
-	waitComposer(t, d, `tone=changed`)
+	waitBar(t, d, "phase=pending")
 	// The change is neither kept nor undone yet, so the core starts no other turn.
 	d.do("type write MORE.md hello")
 	if reply := d.do("submit"); reply != "ok sent" {

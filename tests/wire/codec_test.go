@@ -402,14 +402,15 @@ var specTurnSubmit = []byte{
 	2, 0, 0, 0, 'h', 'i',
 }
 
-// specTurnResult is a changed outcome with one created extension "a", both actions available, and no detail:
-// length 20, kind 5, outcome 1, one change (surface 1, name length 1 and "a", kind 1), can keep 1, can undo 1, detail length 0.
+// specTurnResult is a changed outcome with one created extension "a" titled "A", both actions available, and no detail:
+// length 25, kind 5, outcome 1, one change (surface 1, name length 1 and "a", title length 1 and "A", kind 1), can keep 1,
+// can undo 1, detail length 0.
 var specTurnResult = []byte{
-	20, 0, 0, 0,
+	25, 0, 0, 0,
 	5, 0,
 	1,
 	1, 0, 0, 0,
-	1, 1, 0, 0, 0, 'a', 1,
+	1, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'A', 1,
 	1, 1,
 	0, 0, 0, 0,
 }
@@ -500,7 +501,7 @@ func TestGoldenTurnMessages(t *testing.T) {
 		{"turn submit", wire.TurnSubmit{Text: "hi"}, specTurnSubmit},
 		{"turn result", wire.TurnResult{
 			Outcome: wire.OutcomeChanged,
-			Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Kind: wire.ChangeCreated}},
+			Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Title: "A", Kind: wire.ChangeCreated}},
 			CanKeep: true,
 			CanUndo: true,
 		}, specTurnResult},
@@ -539,7 +540,7 @@ func TestVariableLengthRoundTrip(t *testing.T) {
 		wire.TurnResult{
 			Outcome: wire.OutcomeFailed,
 			Changes: []wire.ChangeEntry{
-				{Surface: wire.SurfaceExtension, Name: "clock", Kind: wire.ChangeUpdated},
+				{Surface: wire.SurfaceExtension, Name: "clock", Title: "Clock ☃", Kind: wire.ChangeUpdated},
 				{Surface: wire.SurfaceLayout, Name: "layout", Kind: wire.ChangeRemoved},
 			},
 			CanKeep: true,

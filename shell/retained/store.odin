@@ -39,8 +39,11 @@ Counters :: struct {
 // Held is one decoded tree and the bytes it aliases, which the store owns.
 @(private)
 Held :: struct {
-	bytes: []byte,
-	view:  abi.Tree,
+	// bytes is the tree that is laid out and painted, and view its decoding.
+	bytes:  []byte,
+	view:   abi.Tree,
+	// source is the tree as the core sent it while bytes is that tree with a mark added, and nil while they are the same.
+	source: []byte,
 }
 
 // Top is a region the shell owns above the column of widgets, as the header is. It is drawn by its owner, not from a
@@ -101,6 +104,9 @@ Store :: struct {
 	order:      [dynamic]^Entry,
 	// listed is each id of the widget list and its position.
 	listed:     map[string]int,
+	// marks is the label of the badge each widget carries because its change is not decided yet. A mark outlives the
+	// widget's tree, so a widget whose tree has not come yet is marked when it does.
+	marks:      map[string]string,
 	// vacated is where removed widgets were painted, which the next frame clears.
 	vacated:    [dynamic]layout.Rect,
 	// force_full repaints everything in the next frame, as when a window comes back.
@@ -142,6 +148,11 @@ destroy :: proc(s: ^Store) {
 		delete(id)
 	}
 	delete(s.listed)
+	for id, label in s.marks {
+		delete(id)
+		delete(label)
+	}
+	delete(s.marks)
 	delete(s.vacated)
 	delete(s.damage)
 	s^ = {}
@@ -151,6 +162,7 @@ destroy :: proc(s: ^Store) {
 release :: proc(h: ^Held) {
 	abi.destroy(h.view)
 	delete(h.bytes)
+	delete(h.source)
 	h^ = {}
 }
 
@@ -199,11 +211,25 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 		s.counters.rejected += 1
 		return .Rejected, decode_err
 	}
+	// A widget whose change is not decided is drawn with its mark, from the tree the core sent. The core's own bytes stay
+	// the source, so clearing the mark brings that tree back.
+	source: []byte
+	if label, marked := s.marks[widget]; marked {
+		if bytes, ok := kit.marked_tree(view, label); ok {
+			if with_mark, mark_err := abi.decode(bytes); mark_err.kind == .None {
+				abi.destroy(view)
+				source, owned, view = owned, bytes, with_mark
+			} else {
+				delete(bytes)
+			}
+		}
+	}
 	e, found := s.entries[widget]
 	if found && root_hash(current(e)^) == view.nodes[0].hash {
 		e.host = host
 		abi.destroy(view)
 		delete(owned)
+		delete(source)
 		s.counters.unchanged += 1
 		return .Unchanged, {}
 	}
@@ -224,8 +250,9 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 		release(&e.latest)
 	}
 	e.latest = Held {
-		bytes = owned,
-		view  = view,
+		bytes  = owned,
+		view   = view,
+		source = source,
 	}
 	e.host = host
 	e.pending = true
@@ -414,7 +441,67 @@ root_hash :: proc(h: Held) -> u64 {
 // get returns the widget's newest tree as supplied to put. The bytes are valid until the next put for the widget.
 get :: proc(s: ^Store, widget: string) -> (bytes: []byte, ok: bool) {
 	e := s.entries[widget] or_return
-	return current(e).bytes, true
+	h := current(e)
+	return source_of(h^), true
+}
+
+// source_of is the tree the core sent for h, without a mark.
+@(private)
+source_of :: proc(h: Held) -> []byte {
+	return h.source if h.source != nil else h.bytes
+}
+
+// Mark is a badge a widget carries until its change is decided.
+Mark :: struct {
+	widget: string,
+	label:  string,
+}
+
+// set_marks gives each widget in marks a badge saying its label, and takes the badge off every widget it does not name,
+// and reports whether any widget's badge changed. marks replaces the previous ones whole, and its strings are copied.
+// A widget's tree is drawn with its mark added, whether the tree is the core's or a host state's, and it is the core's tree
+// that get returns. A mark for a widget that has no tree yet waits for its first one.
+set_marks :: proc(s: ^Store, marks: []Mark) -> (changed: bool) {
+	next := make(map[string]string, context.temp_allocator)
+	for m in marks {
+		next[m.widget] = m.label
+	}
+	touched := make([dynamic]string, context.temp_allocator)
+	for widget, label in s.marks {
+		if now, kept := next[widget]; !kept || now != label {
+			// The old marks are freed below, so the widget id is copied to outlive them.
+			append(&touched, strings.clone(widget, context.temp_allocator))
+		}
+	}
+	for widget, label in next {
+		if before, had := s.marks[widget]; !had || before != label {
+			append(&touched, widget)
+		}
+	}
+	if len(touched) == 0 {
+		return false
+	}
+	for widget, label in s.marks {
+		delete(widget)
+		delete(label)
+	}
+	clear(&s.marks)
+	for widget, label in next {
+		s.marks[strings.clone(widget)] = strings.clone(label)
+	}
+	for widget in touched {
+		e, found := s.entries[widget]
+		if !found {
+			continue
+		}
+		// Putting the core's own tree back through install is what adds or drops the mark, and it is the same path a
+		// tree from the core takes, so the diff, the layout and the damage are the ones a changed tree gets.
+		h := current(e)
+		source := slice.clone(source_of(h^))
+		_, _ = install(s, widget, source, e.host)
+		delete(source)
+	}
+	return true
 }
 
 // widgets returns every widget id in column order, without the core banner. The slice is the caller's; the ids are the

@@ -42,6 +42,9 @@ func render(ptr, n uint32) uint64 {
 }
 `
 
+// notKeptNew is what a widget the open change session created says on its card until Keep or Undo.
+const notKeptNew = "New - not kept yet"
+
 // clockText is what the clock widget shows once the shell holds its tree.
 const clockText = "clock says hello"
 
@@ -168,7 +171,7 @@ func askForTheClock(t *testing.T, d *driver, script string) string {
 	staged := stageExtension(t, "clock", clockView)
 	ask(t, d, "copy "+staged+" clock"+script)
 	waitWidget(t, d, "clock", "clock ", clockText)
-	return waitBar(t, d, "phase=pending", "Created clock")
+	return waitBar(t, d, "phase=pending", "Created Clock (clock)")
 }
 
 func TestAskingForAWidgetShowsItAndTheBarReportsItCreatedAndUndoRemovesBoth(t *testing.T) {
@@ -180,27 +183,30 @@ func TestAskingForAWidgetShowsItAndTheBarReportsItCreatedAndUndoRemovesBoth(t *t
 	line := askForTheClock(t, d, "")
 
 	// The bar names what is on disk, offers both buttons, and is drawn with them. The widget is in the popover.
-	if !strings.Contains(line, "tone=changed keep=enabled undo=enabled") || !strings.HasSuffix(line, `rows="Changed on disk | Created clock"`) {
+	if !strings.Contains(line, "tone=changed keep=enabled undo=enabled") || !strings.HasSuffix(line, `rows="Changed on disk | Created Clock (clock) | Not saved until Keep. Asks and Quit wait."`) {
 		t.Fatalf("the turn created the clock but the bar says %q", line)
 	}
 	requireExists(t, filepath.Join(clock, "view", "main.go"), true)
-	requireDrawn(t, d, "Changed on disk", "Created clock", "Keep", "Undo", clockText)
-	waitComposer(t, d, `tone=changed status="Changed clock"`)
+	// The widget is named by its title with the directory name beside it, says it is not kept yet, and the bar says
+	// nothing is saved until Keep.
+	requireDrawn(t, d, "Changed on disk", "Created Clock", "clock", "Not saved until Keep. Asks and Quit wait.", "Keep", "Undo", clockText, notKeptNew)
+	// The composer leaves the outcome to the bar: no second status and no row for it.
+	waitComposer(t, d, `state=idle tone=none status=""`)
 
 	if reply := d.do("press undo"); reply != "ok sent" {
 		t.Fatalf("press undo: %q", reply)
 	}
 	line = waitBar(t, d, "phase=closed")
-	if !strings.Contains(line, "keep=hidden undo=hidden") || !strings.HasSuffix(line, `rows="Undid the changes"`) {
+	if !strings.Contains(line, "keep=hidden undo=hidden") || !strings.HasSuffix(line, `rows="Removed Clock (clock)"`) {
 		t.Fatalf("undo went through but the bar says %q", line)
 	}
 
 	// The files are gone, and so is the widget, which the watcher removed and the shell dropped.
 	requireExists(t, clock, false)
 	waitNoWidget(t, d, "clock")
-	requireDrawn(t, d, "Undid the changes")
-	requireNotDrawn(t, d, clockText, "Created clock", "Keep")
-	// The composer no longer says the turn changed something.
+	requireDrawn(t, d, "Removed Clock")
+	requireNotDrawn(t, d, clockText, "Created Clock", "Keep", notKeptNew, "Not saved until Keep. Asks and Quit wait.")
+	// Nothing stale is left in the composer.
 	waitComposer(t, d, `tone=none status=""`)
 	// Undo leaves no user widgets, so onboarding returns.
 	waitForStarter(t, d)
@@ -217,12 +223,14 @@ func TestKeepLeavesTheFilesAndTheWidgetAndTheBarSaysSo(t *testing.T) {
 		t.Fatalf("press keep: %q", reply)
 	}
 	line := waitBar(t, d, "phase=closed")
-	if !strings.Contains(line, "keep=hidden undo=hidden") || !strings.HasSuffix(line, `rows="Kept the changes"`) {
+	if !strings.Contains(line, "keep=hidden undo=hidden") || !strings.HasSuffix(line, `rows="Kept new Clock (clock)"`) {
 		t.Fatalf("keep went through but the bar says %q", line)
 	}
 	requireExists(t, filepath.Join(clock, "view", "main.go"), true)
-	requireDrawn(t, d, "Kept the changes", clockText)
-	waitComposer(t, d, `tone=changed status="Changed clock"`)
+	// The widget stays and is no longer marked: it is the user's now.
+	requireDrawn(t, d, "Kept new Clock", clockText)
+	requireNotDrawn(t, d, notKeptNew, "Not saved until Keep. Asks and Quit wait.")
+	waitComposer(t, d, `state=idle tone=none status=""`)
 	// Nothing is left to undo, and the bar offers no button for it.
 	if reply := d.do("press undo"); !strings.HasPrefix(reply, "error: ") {
 		t.Fatalf("press undo after keep: %q", reply)
@@ -258,20 +266,20 @@ func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *test
 	clock := filepath.Join(workspaceOf(home), "clock")
 
 	line := askForTheClock(t, d, " ; fail the model fell over")
-	waitComposer(t, d, `tone=failed status="Failed: the agent failed: the model fell over - partial changes: clock"`)
+	waitComposer(t, d, `tone=failed status="Failed: the agent failed: the model fell over"`)
 	// The bar shows the partial change beside the failure, with both buttons: the failure takes nothing away.
-	if !strings.Contains(line, "tone=failed keep=enabled undo=enabled") || !strings.HasSuffix(line, `rows="Failed - partial changes on disk | Created clock"`) {
+	if !strings.Contains(line, "tone=failed keep=enabled undo=enabled") || !strings.HasSuffix(line, `rows="Partial changes on disk | Created Clock (clock) | Not saved until Keep. Asks and Quit wait."`) {
 		t.Fatalf("the turn failed after writing the clock but the bar says %q", line)
 	}
-	requireDrawn(t, d, "Failed - partial changes on disk", "Created clock", "Keep", "Undo", clockText)
+	requireDrawn(t, d, "Partial changes on disk", "Created Clock", "Keep", "Undo", clockText)
 
 	if reply := d.do("press undo"); reply != "ok sent" {
 		t.Fatalf("press undo: %q", reply)
 	}
-	waitBar(t, d, "phase=closed", `rows="Undid the changes"`)
+	waitBar(t, d, "phase=closed", `rows="Removed Clock (clock)"`)
 	requireExists(t, clock, false)
 	waitNoWidget(t, d, "clock")
-	// The failure is still the turn's story, without the partial change that was taken back.
+	// The failure is still the turn's story, and taking back its changes does not erase it.
 	waitComposer(t, d, `tone=failed status="Failed: the agent failed: the model fell over"`)
 }
 
@@ -340,7 +348,7 @@ func TestTheTrackedSourcePathRefusesUndoOnceHeadMovedAndAllowsItAgainWhenHeadIsB
 		}
 		line := waitBar(t, d, "phase=pending", "keep=enabled undo=enabled", "failed:", "HEAD moved")
 		// The refusal is shown beside the changes, which are still on disk and still undoable.
-		if !strings.Contains(line, button.label+" failed: ") || !strings.Contains(line, "Created clock") {
+		if !strings.Contains(line, button.label+" failed: ") || !strings.Contains(line, "Created Clock (clock)") {
 			t.Fatalf("%s was refused but the bar says %q", button.press, line)
 		}
 		requireExists(t, filepath.Join(clock, "view", "main.go"), true)
@@ -348,14 +356,14 @@ func TestTheTrackedSourcePathRefusesUndoOnceHeadMovedAndAllowsItAgainWhenHeadIsB
 			t.Fatalf("a refused %s moved HEAD to %s, want %s", button.press, head, moved)
 		}
 	}
-	requireDrawn(t, d, "Undo", "Created clock", clockText)
+	requireDrawn(t, d, "Undo", "Created Clock", clockText, notKeptNew)
 
 	// With HEAD back where the turn began, the same Undo goes through.
 	git(t, workspace, "reset", "-q", "--soft", base)
 	if reply := d.do("press undo"); reply != "ok sent" {
 		t.Fatalf("press undo: %q", reply)
 	}
-	waitBar(t, d, "phase=closed", `rows="Undid the changes"`)
+	waitBar(t, d, "phase=closed", `rows="Removed Clock (clock)"`)
 	requireExists(t, clock, false)
 	waitNoWidget(t, d, "clock")
 }

@@ -71,13 +71,6 @@ composer_scenes := [?]Composer_Scene {
 			composer.set_focused(c, true)
 			composer.insert_text(c, "Show several clocks:\nTokyo\nBerlin\nNew York\nLondon\nParis\nManila\nSydney")
 		}},
-	{"composer-changed", proc(c: ^composer.Composer) {
-			composer.set_focused(c, true)
-			composer.insert_text(c, "Add a clock widget")
-			_ = composer.submit(c)
-			changes := [?]wire.Change_Entry{{surface = wire.SURFACE_EXTENSION, name = "clock", kind = wire.CHANGE_CREATED}}
-			composer.apply(c, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes[:]})
-		}},
 	{"composer-nothing", proc(c: ^composer.Composer) {
 			composer.insert_text(c, "Add a clock widget")
 			_ = composer.submit(c)

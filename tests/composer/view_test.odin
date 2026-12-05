@@ -77,7 +77,7 @@ status_run :: proc(v: ^View_Rig) -> (run: draw.Glyph_Run, ok: bool) {
 }
 
 @(test)
-the_composer_takes_a_field_and_a_status_row_at_the_top :: proc(t: ^testing.T) {
+the_composer_takes_a_field_and_a_status_row_only_while_it_has_a_status :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
@@ -88,23 +88,53 @@ the_composer_takes_a_field_and_a_status_row_at_the_top :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.text_top, tokens.FIELD_INSET + tokens.FIELD_PADDING_Y)
 	testing.expect_value(t, g.baseline, g.text_top + 10)
 	testing.expect_value(t, g.line_height, LINE)
+	// With nothing to say there is no status row, so nothing is left between the field and what is under it.
+	testing.expect(t, !composer.has_status(&v.c))
+	testing.expect_value(t, g.height, g.field.y + field_height + tokens.FIELD_INSET)
+	testing.expect_value(t, composer.height(&v.c), g.height)
+	idle := g.height
+
+	type(&v.rig, "x")
+	_ = composer.submit(&v.c)
+	g = composer.geometry(&v.c, WIDTH)
+	testing.expect(t, composer.has_status(&v.c))
 	testing.expect_value(t, g.status.y, g.field.y + field_height + tokens.FIELD_STATUS_GAP)
 	testing.expect_value(t, g.status.h, LINE)
 	testing.expect_value(t, g.height, g.status.y + LINE + tokens.FIELD_INSET)
 	testing.expect_value(t, composer.height(&v.c), g.height)
+	testing.expect_value(t, g.height - idle, tokens.FIELD_STATUS_GAP + LINE)
 }
 
 @(test)
-the_height_does_not_change_with_the_state_so_the_widgets_below_never_move :: proc(t: ^testing.T) {
+the_status_row_collapses_again_when_the_status_goes_empty :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
 	idle := composer.height(&v.c)
 	type(&v.rig, "x")
 	_ = composer.submit(&v.c)
+	composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	testing.expect(t, composer.height(&v.c) > idle)
+	// A turn that changed something leaves the status empty, and the bar says what changed.
+	composer.apply(&v.c, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = {{surface = wire.SURFACE_EXTENSION, name = "clock", kind = wire.CHANGE_CREATED}}})
+	testing.expect(t, !composer.has_status(&v.c))
 	testing.expect_value(t, composer.height(&v.c), idle)
+	paint(&v)
+	_, drawn := status_run(&v)
+	testing.expect(t, !drawn)
+}
+
+@(test)
+the_height_follows_the_status_row_and_not_its_text_so_a_long_reason_moves_nothing :: proc(t: ^testing.T) {
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	type(&v.rig, "x")
+	_ = composer.submit(&v.c)
+	composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	working := composer.height(&v.c)
 	composer.apply(&v.c, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = "a very long reason"})
-	testing.expect_value(t, composer.height(&v.c), idle)
+	testing.expect_value(t, composer.height(&v.c), working)
 }
 
 @(test)
@@ -283,7 +313,6 @@ each_outcome_has_its_own_dot_color :: proc(t: ^testing.T) {
 		fill:   draw.Fill,
 	}
 	cases := [?]Case {
-		{wire.Turn_Result{outcome = wire.OUTCOME_CHANGED}, .Status_Ok},
 		{wire.Turn_Result{outcome = wire.OUTCOME_CHANGED_NOTHING}, .Status_Unavailable},
 		{wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = "no"}, .Failure},
 	}
@@ -297,6 +326,15 @@ each_outcome_has_its_own_dot_color :: proc(t: ^testing.T) {
 		paint(&v)
 		testing.expect_value(t, len(quads(&v, c.fill)), 1)
 	}
+	// A turn that changed something has no status, so it draws no dot: the bar says what changed.
+	v: View_Rig
+	view_setup(&v)
+	defer view_teardown(&v)
+	type(&v.rig, "x")
+	_ = composer.submit(&v.c)
+	composer.apply(&v.c, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED})
+	paint(&v)
+	testing.expect_value(t, len(quads(&v, .Status_Ok)), 0)
 }
 
 @(test)
@@ -738,7 +776,8 @@ maximum_multiline_paste_stays_usable_and_can_be_stopped :: proc(t: ^testing.T) {
 	defer view_teardown(&v)
 	type(&v.rig, strings.repeat("a\n", 32768, context.temp_allocator))
 	paint(&v)
-	testing.expect_value(t, composer.height(&v.c), 6 * LINE + 2 * tokens.FIELD_PADDING_Y + tokens.FIELD_STATUS_GAP + LINE + 2 * tokens.FIELD_INSET)
+	// With nothing to say there is no status row under the field.
+	testing.expect_value(t, composer.height(&v.c), 6 * LINE + 2 * tokens.FIELD_PADDING_Y + 2 * tokens.FIELD_INSET)
 	composer.run_command(&v.c, .Move_Up)
 	testing.expect_value(t, textfield.caret(&v.c.field), 65534)
 	testing.expect(t, composer.submit(&v.c))

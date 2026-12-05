@@ -857,7 +857,7 @@ changebar_line :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	rows := changebar.lines(b)
 	texts := make([]string, len(rows), context.temp_allocator)
 	for row, i in rows {
-		texts[i] = row.text
+		texts[i] = row.text if row.detail == "" else fmt.tprintf("%s (%s)", row.text, row.detail)
 	}
 	tone := "none"
 	if len(rows) > 0 {

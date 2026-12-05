@@ -56,6 +56,7 @@ ACTION_UNDO :: u8(2)
 Change_Entry :: struct {
 	surface: u8,
 	name: string,
+	title: string,
 	kind: u8,
 }
 Widget_Entry :: struct {
@@ -283,6 +284,7 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 @(private)
 destroy_change_entry :: proc(r: Change_Entry) {
 	delete(r.name)
+	delete(r.title)
 }
 
 @(private)
@@ -452,7 +454,7 @@ decode_turn_result :: proc(payload: []byte) -> (msg: Message, err: Error) {
 	}
 	count_changes: int
 	count_changes, ok = read_count(payload, &off)
-	if !ok || count_changes > (len(payload) - off) / 6 {
+	if !ok || count_changes > (len(payload) - off) / 10 {
 		err.kind = .Protocol
 		return
 	}
@@ -464,6 +466,11 @@ decode_turn_result :: proc(payload: []byte) -> (msg: Message, err: Error) {
 			return
 		}
 		m.changes[i_changes].name, ok = read_string(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+		m.changes[i_changes].title, ok = read_string(payload, &off)
 		if !ok {
 			err.kind = .Protocol
 			return
@@ -506,6 +513,7 @@ write_turn_result :: proc(w: io.Writer, m: Turn_Result) -> (err: Error) {
 	for rec in m.changes {
 		append_u8(&payload, rec.surface)
 		append_string(&payload, rec.name)
+		append_string(&payload, rec.title)
 		append_u8(&payload, rec.kind)
 	}
 	append_bool(&payload, m.can_keep)

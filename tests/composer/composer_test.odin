@@ -207,7 +207,7 @@ the_text_cannot_be_edited_while_a_turn_runs :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_changed_outcome_names_what_changed_and_clears_the_composer :: proc(t: ^testing.T) {
+a_changed_outcome_leaves_what_changed_to_the_bar_and_clears_the_composer :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)
 	defer teardown(&r)
@@ -216,46 +216,25 @@ a_changed_outcome_names_what_changed_and_clears_the_composer :: proc(t: ^testing
 	accepted(&r)
 	composer.apply(&r.c, changed_result("clock"))
 	testing.expect_value(t, composer.state(&r.c), composer.State.Idle)
-	status_is(t, &r, "Changed clock", .Changed)
+	// The Keep/Undo bar says what changed, so the status does not say it a second time.
+	status_is(t, &r, "", .None)
 	testing.expect_value(t, textfield.display(&r.c.field), "")
 }
 
 @(test)
-a_changed_outcome_lists_a_few_names_and_counts_the_rest :: proc(t: ^testing.T) {
+a_changed_outcome_names_nothing_however_many_things_changed_or_none_were_listed :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)
 	defer teardown(&r)
 	type(&r, "x")
 	_ = composer.submit(&r.c)
-	composer.apply(&r.c, changed_result("clock", "weather", "notes"))
-	status_is(t, &r, "Changed clock, weather, notes", .Changed)
+	composer.apply(&r.c, changed_result("clock", "weather", "notes", "a", "b"))
+	status_is(t, &r, "", .None)
 
 	type(&r, "y")
 	_ = composer.submit(&r.c)
-	composer.apply(&r.c, changed_result("a", "b", "c", "d", "e"))
-	status_is(t, &r, "Changed a, b, c and 2 more", .Changed)
-}
-
-@(test)
-a_name_changed_twice_is_listed_once :: proc(t: ^testing.T) {
-	r: Rig
-	setup(&r)
-	defer teardown(&r)
-	type(&r, "x")
-	_ = composer.submit(&r.c)
-	composer.apply(&r.c, changed_result("clock", "clock", "notes"))
-	status_is(t, &r, "Changed clock, notes", .Changed)
-}
-
-@(test)
-a_changed_outcome_with_no_listed_changes_still_says_changed :: proc(t: ^testing.T) {
-	r: Rig
-	setup(&r)
-	defer teardown(&r)
-	type(&r, "x")
-	_ = composer.submit(&r.c)
 	composer.apply(&r.c, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED})
-	status_is(t, &r, "Changed the workspace", .Changed)
+	status_is(t, &r, "", .None)
 }
 
 @(test)
@@ -300,7 +279,7 @@ a_failed_turn_with_no_reason_still_says_it_failed :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_failed_turn_reports_the_partial_changes_it_left :: proc(t: ^testing.T) {
+a_failed_turn_says_why_and_leaves_the_partial_changes_to_the_bar :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)
 	defer teardown(&r)
@@ -310,7 +289,7 @@ a_failed_turn_reports_the_partial_changes_it_left :: proc(t: ^testing.T) {
 	result.outcome = wire.OUTCOME_FAILED
 	result.detail = "the agent failed"
 	composer.apply(&r.c, result)
-	status_is(t, &r, "Failed: the agent failed - partial changes: clock", .Failed)
+	status_is(t, &r, "Failed: the agent failed", .Failed)
 }
 
 @(test)
@@ -402,9 +381,9 @@ typing_after_an_outcome_leaves_the_outcome_showing :: proc(t: ^testing.T) {
 	defer teardown(&r)
 	type(&r, "a")
 	_ = composer.submit(&r.c)
-	composer.apply(&r.c, changed_result("clock"))
+	composer.apply(&r.c, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED_NOTHING})
 	type(&r, "b")
-	status_is(t, &r, "Changed clock", .Changed)
+	status_is(t, &r, "Changed nothing", .Nothing)
 }
 
 @(test)
@@ -544,7 +523,7 @@ a_selection_can_be_cut_and_pasted_over :: proc(t: ^testing.T) {
 }
 
 @(test)
-an_undone_turns_changed_status_is_cleared_because_it_no_longer_holds :: proc(t: ^testing.T) {
+a_decision_on_the_changes_leaves_no_stale_changed_text_and_the_composer_takes_no_room :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)
 	defer teardown(&r)
@@ -552,16 +531,13 @@ an_undone_turns_changed_status_is_cleared_because_it_no_longer_holds :: proc(t: 
 	testing.expect(t, composer.submit(&r.c))
 	accepted(&r)
 	composer.apply(&r.c, changed_result("clock"))
-	status_is(t, &r, "Changed clock", .Changed)
-	// A refused Undo leaves the changes on disk, so the status still holds.
-	testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true}))
-	status_is(t, &r, "Changed clock", .Changed)
-	// Keep does not change what the turn did.
-	testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = true}))
-	status_is(t, &r, "Changed clock", .Changed)
-	// Undo puts the workspace back, so the line that said it changed something goes, and the bar says what happened.
-	testing.expect(t, composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
-	status_is(t, &r, "", .None)
+	// The composer does not take an answer to Keep or Undo: those are the bar's, and nothing here goes stale.
+	for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+		testing.expect(t, !composer.is_turn_message(wire.Change_Action_Result{action = action, ok = true}))
+		testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = action, ok = true}))
+		status_is(t, &r, "", .None)
+		testing.expect(t, !composer.has_status(&r.c))
+	}
 }
 
 @(test)
@@ -577,7 +553,7 @@ an_undo_answer_while_a_turn_runs_leaves_the_running_status :: proc(t: ^testing.T
 }
 
 @(test)
-an_undone_failed_turn_still_says_it_failed_without_the_changes_it_took_back :: proc(t: ^testing.T) {
+a_failed_turn_still_says_it_failed_after_its_changes_are_decided :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)
 	defer teardown(&r)
@@ -588,8 +564,9 @@ an_undone_failed_turn_still_says_it_failed_without_the_changes_it_took_back :: p
 	failed.outcome = wire.OUTCOME_FAILED
 	failed.detail = "the agent failed: boom"
 	composer.apply(&r.c, failed)
-	status_is(t, &r, "Failed: the agent failed: boom - partial changes: clock", .Failed)
-	testing.expect(t, composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
+	status_is(t, &r, "Failed: the agent failed: boom", .Failed)
+	// The failure is a fact about the turn, so Undo of what it left behind does not erase it.
+	testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
 	status_is(t, &r, "Failed: the agent failed: boom", .Failed)
 }
 

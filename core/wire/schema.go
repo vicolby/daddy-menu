@@ -144,11 +144,18 @@ type TurnStatus struct {
 // Kind reports the turn status frame kind.
 func (TurnStatus) Kind() uint16 { return KindTurnStatus }
 
+// MaxTitleRunes bounds a ChangeEntry's Title, which the core cuts to that many characters.
+const MaxTitleRunes = 60
+
 // ChangeEntry is one workspace surface a turn changed.
 // Name is the extension id for SurfaceExtension and the top-level entry name for every other surface.
+// Title is the display title of the extension's widget as the core last rendered it, one clean line of at most
+// MaxTitleRunes characters. It is empty for every other surface and for an extension the core has no title for, and
+// the shell then names the change by Name.
 type ChangeEntry struct {
 	Surface uint8
 	Name    string
+	Title   string
 	Kind    uint8
 }
 

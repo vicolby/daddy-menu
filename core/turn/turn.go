@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
 
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/changesession"
@@ -22,6 +24,16 @@ type Sender interface {
 	Send(msg any) error
 }
 
+// titleWait bounds how long a turn result waits for the widgets of changed extensions to be built and titled.
+const titleWait = 30 * time.Second
+
+// Titles names the widgets of changed extensions for the turn result. A *registry.Registry is one.
+type Titles interface {
+	// Titles returns the display title of each of the extensions ids names that has one. An extension the source does
+	// not know, or whose widget has no title, is left out.
+	Titles(ctx context.Context, ids []string) map[string]string
+}
+
 // Config is what a Runner needs.
 type Config struct {
 	// Workspace is the extension workspace: the change session's subject and the agent's working directory.
@@ -29,6 +41,9 @@ type Config struct {
 	Sessions  changesession.Adapter
 	Agent     agent.Agent
 	Out       Sender
+	// Titles, when set, supplies the display title each changed extension is reported with. Without it, or for an
+	// extension it has no title for, the result carries the extension's id alone.
+	Titles Titles
 }
 
 // Runner runs at most one turn at a time on one workspace.
@@ -127,6 +142,7 @@ func (r *Runner) run(ctx context.Context, text string) {
 	for _, c := range changes {
 		result.Changes = append(result.Changes, entry(c))
 	}
+	r.title(ctx, result.Changes)
 	switch {
 	case changesErr != nil:
 		// The session cannot say what changed, so the turn says nothing about it and leaves the user the choice.
@@ -162,6 +178,51 @@ func (r *Runner) run(ctx context.Context, text string) {
 	r.running = false
 	r.send(result)
 	r.mu.Unlock()
+}
+
+// title gives each extension change the display title the runner's source has for it. A source that is slow or that
+// fails costs the change its title and nothing else: the shell names it by its id.
+func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
+	if r.cfg.Titles == nil {
+		return
+	}
+	var ids []string
+	for _, c := range changes {
+		if c.Surface == wire.SurfaceExtension {
+			ids = append(ids, c.Name)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	// A user's Stop cancels ctx, and the partial changes it leaves are still named by their titles. Only the core
+	// shutting down, which cancels ctx without a Stop, ends the wait early.
+	r.mu.Lock()
+	stopped := r.stopped
+	r.mu.Unlock()
+	if stopped {
+		ctx = context.WithoutCancel(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, titleWait)
+	defer cancel()
+	titles := r.cfg.Titles.Titles(ctx, ids)
+	for i, c := range changes {
+		if c.Surface == wire.SurfaceExtension {
+			changes[i].Title = cleanTitle(titles[c.Name])
+		}
+	}
+}
+
+// cleanTitle is a title made safe to show on one line: line breaks, tabs and other control characters become spaces,
+// invalid UTF-8 becomes U+FFFD, runs of spaces collapse, the ends are trimmed, and a cut at wire.MaxTitleRunes lands
+// between characters.
+func cleanTitle(title string) string {
+	title = strings.ToValidUTF8(title, "\uFFFD")
+	title = strings.Join(strings.FieldsFunc(title, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
+	if runes := []rune(title); len(runes) > wire.MaxTitleRunes {
+		title = strings.TrimSpace(string(runes[:wire.MaxTitleRunes]))
+	}
+	return title
 }
 
 // stop requests cancellation without dropping the change session or unlocking the next turn.

@@ -250,8 +250,8 @@ nil_message :: proc(t: ^testing.T) {
 // spec_turn_submit is composer text "hi": length 8, kind 3, text length 2, then the bytes.
 spec_turn_submit := []byte{8, 0, 0, 0, 3, 0, 2, 0, 0, 0, 'h', 'i'}
 
-// spec_turn_result is a changed outcome with one created extension "a", both actions available, and no detail.
-spec_turn_result := []byte{20, 0, 0, 0, 5, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 1, 1, 1, 0, 0, 0, 0}
+// spec_turn_result is a changed outcome with one created extension "a" titled "A", both actions available, and no detail.
+spec_turn_result := []byte{25, 0, 0, 0, 5, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'A', 1, 1, 1, 0, 0, 0, 0}
 
 @(test)
 golden_turn_submit :: proc(t: ^testing.T) {
@@ -270,7 +270,7 @@ golden_turn_submit :: proc(t: ^testing.T) {
 
 @(test)
 golden_turn_result :: proc(t: ^testing.T) {
-	changes := []wire.Change_Entry{{surface = wire.SURFACE_EXTENSION, name = "a", kind = wire.CHANGE_CREATED}}
+	changes := []wire.Change_Entry{{surface = wire.SURFACE_EXTENSION, name = "a", title = "A", kind = wire.CHANGE_CREATED}}
 	got, werr := write_bytes(wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
 	defer delete(got)
 	testing.expect(t, werr.kind == .None)
@@ -284,6 +284,7 @@ golden_turn_result :: proc(t: ^testing.T) {
 	testing.expect(t, value.outcome == wire.OUTCOME_CHANGED)
 	testing.expect(t, len(value.changes) == 1)
 	testing.expect(t, value.changes[0].name == "a")
+	testing.expect(t, value.changes[0].title == "A")
 	testing.expect(t, value.can_keep && value.can_undo)
 	testing.expect(t, value.detail == "")
 }

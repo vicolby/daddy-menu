@@ -138,6 +138,22 @@ a_second_submit_and_more_typing_are_ignored_while_a_turn_runs :: proc(t: ^testin
 }
 
 @(test)
+a_turn_that_changed_things_leaves_the_composer_empty_and_the_bar_says_what_changed :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	say_to(&r, "type add a clock")
+	say_to(&r, "submit")
+	core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	core_says(&r, a_clock_was_created())
+	testing.expect(t, strings.contains(field_line(t, &r), `tone=none status="" text=""`), field_line(t, &r))
+	testing.expect(t, strings.contains(field_line(t, &r), "state=idle"))
+	testing.expect(t, drawn_text(&r, "Created clock"))
+	testing.expect(t, !drawn_text(&r, "Changed clock"))
+}
+
+@(test)
 outcomes_show_truthfully :: proc(t: ^testing.T) {
 	Case :: struct {
 		result: wire.Turn_Result,
@@ -147,7 +163,6 @@ outcomes_show_truthfully :: proc(t: ^testing.T) {
 	cases := [?]Case {
 		{wire.Turn_Result{outcome = wire.OUTCOME_CHANGED_NOTHING}, `tone=nothing status="Changed nothing" text="add a clock"`, "Changed nothing"},
 		{wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = "the agent failed"}, `tone=failed status="Failed: the agent failed" text="add a clock"`, "Failed: the agent failed"},
-		{wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = {{surface = wire.SURFACE_EXTENSION, name = "clock", kind = wire.CHANGE_CREATED}}}, `tone=changed status="Changed clock" text=""`, "Changed clock"},
 	}
 	for c in cases {
 		r: Composer_Rig
@@ -304,7 +319,7 @@ the_keep_undo_bar_shows_what_the_core_reported_and_is_drawn_with_its_buttons :: 
 	core_says(&r, a_clock_was_created())
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled height="), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock"`), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Not saved until Keep. Asks and Quit wait."`), line)
 	for text in ([?]string{"Changed on disk", "Created clock", "Keep", "Undo"}) {
 		testing.expect(t, drawn_text(&r, text), text)
 	}
@@ -331,8 +346,8 @@ pressing_a_bar_button_sends_the_action_and_the_answer_ends_the_decision :: proc(
 	core_says(&r, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=closed tone=changed keep=hidden undo=hidden "), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Undid the changes"`), line)
-	testing.expect(t, drawn_text(&r, "Undid the changes"))
+	testing.expect(t, strings.has_suffix(line, `rows="Removed clock"`), line)
+	testing.expect(t, drawn_text(&r, "Removed clock"))
 	testing.expect(t, !drawn_text(&r, "Keep"))
 }
 
@@ -347,7 +362,7 @@ a_refused_undo_is_shown_beside_the_changes_and_can_be_pressed_again :: proc(t: ^
 	core_says(&r, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true, detail = strings.clone("HEAD moved")})
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled "), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Undo failed: HEAD moved"`), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Not saved until Keep. Asks and Quit wait. | Undo failed: HEAD moved"`), line)
 	testing.expect_value(t, say_to(&r, "press undo").head, "ok sent")
 	testing.expect_value(t, len(r.actions), 2)
 }

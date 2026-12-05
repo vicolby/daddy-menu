@@ -50,6 +50,57 @@ host_tree :: proc(state: Host_State, title: string, allocator := context.allocat
 	return out[:]
 }
 
+// NOT_KEPT_NEW and NOT_KEPT_EDITED are what a widget of the open change session says on its card until the change is
+// decided: a widget the session created, and one it changed.
+NOT_KEPT_NEW :: "New - not kept yet"
+NOT_KEPT_EDITED :: "Edited - not kept yet"
+
+// MARK_KEY is the key of the row marked_tree adds, and MARK_KEY + 1 that of the badge in it. A tree that already has a
+// node with either is left unmarked.
+MARK_KEY :: u64(0x444d5f4d41524b)
+
+// marked_tree encodes view with a badge saying label, alone in a row so it is as wide as its text and no wider, as the
+// first child of its root, for a widget the user has not
+// decided on yet. Every other node keeps its key, props and handler, so a press on the marked widget goes where it
+// would have gone, and the root's hash changes so the store sees a different tree. A prop the decoder skipped is not
+// carried. ok is false when the marked tree cannot be made, as when a node already has MARK_KEY, and the widget is then
+// shown as it is. The result is the caller's.
+marked_tree :: proc(view: abi.Tree, label: string, allocator := context.allocator) -> (out: []byte, ok: bool) {
+	if len(view.nodes) == 0 {
+		return nil, false
+	}
+	for node in view.nodes {
+		if node.key == MARK_KEY || node.key == MARK_KEY + 1 {
+			return nil, false
+		}
+	}
+	badge_hash := mix(mix(SEED, u64(abi.Node_Kind.Badge)), hash_text(label))
+	row_hash := mix(mix(SEED, u64(abi.Node_Kind.Row)), badge_hash)
+	bytes := make([dynamic]byte, allocator)
+	put_u16(&bytes, abi.ABI_MAJOR)
+	put_u16(&bytes, abi.ABI_MINOR)
+	put_u32(&bytes, u32(len(view.nodes) + 2))
+	for node, i in view.nodes {
+		parent, hash := node.parent, node.hash
+		if i == 0 {
+			hash = mix(hash, row_hash)
+		} else if parent != abi.ROOT_PARENT && parent >= 1 {
+			// The row and the badge took indexes 1 and 2, so every node after the root moves down two places.
+			parent += 2
+		}
+		props := abi.node_props(view, node)
+		put_node_header(&bytes, node.key, node.kind, parent, hash, len(props))
+		for prop in props {
+			put_prop(&bytes, prop)
+		}
+		if i == 0 {
+			put_node(&bytes, MARK_KEY, .Row, 0, row_hash, "", nil)
+			put_node(&bytes, MARK_KEY + 1, .Badge, 1, badge_hash, label, nil)
+		}
+	}
+	return bytes[:], true
+}
+
 // Core_Banner is what the shell says above every widget during core recovery or downtime. The widgets under it keep
 // their last real trees.
 Core_Banner :: enum u8 {
@@ -128,6 +179,37 @@ hash_text :: proc(text: string) -> u64 {
 		h = mix(h, u64(b))
 	}
 	return h
+}
+
+@(private)
+put_node_header :: proc(out: ^[dynamic]byte, key: u64, kind: abi.Node_Kind, parent: u32, hash: u64, props: int) {
+	put_u64(out, key)
+	append(out, u8(kind))
+	put_u32(out, parent)
+	put_u64(out, hash)
+	put_u16(out, u16(props))
+}
+
+// put_prop encodes one decoded prop with the value type it was decoded with.
+@(private)
+put_prop :: proc(out: ^[dynamic]byte, prop: abi.Prop) {
+	put_u16(out, u16(prop.id))
+	switch value in prop.value {
+	case u32:
+		append(out, u8(abi.Prop_Type.U32))
+		put_u32(out, value)
+	case f32:
+		append(out, u8(abi.Prop_Type.F32))
+		put_u32(out, transmute(u32)value)
+	case string:
+		append(out, u8(abi.Prop_Type.String))
+		put_u32(out, u32(len(value)))
+		append(out, ..transmute([]byte)value)
+	case []byte:
+		append(out, u8(abi.Prop_Type.Bytes))
+		put_u32(out, u32(len(value)))
+		append(out, ..value)
+	}
 }
 
 @(private)

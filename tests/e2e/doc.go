@@ -86,7 +86,8 @@
 // staged extension (a go.mod and a view module) into the workspace, the watcher builds it, and the widget appears in the
 // shell's retained trees. They read the bar through the driver's `changebar` command, press its buttons with `press keep`
 // and `press undo`, and check the disk and a full repaint (`redraw`) for what the bar and the popover draw. They cover
-// Undo (files and widget go), Keep (both stay), a turn that changed nothing, a failed turn with a partial change that Undo
+// Undo (files and widget go), Keep (both stay), the widget's title in the bar and its not-kept-yet mark before and after
+// the decision, that no status is left behind in the composer, a turn that changed nothing, a failed turn with a partial change that Undo
 // takes back, and the two git guards. The guards need the tracked-source change session, which a core built with the
 // devtrigger tag runs when DM_DEV_CHANGE_SESSION is "git", over a workspace that is a clean git work tree: a dirty tree
 // refuses the turn before the agent runs, and Undo is refused once HEAD has moved and goes through when HEAD is back.

@@ -284,8 +284,8 @@ func (s *server) invalidate() (uint64, bool) {
 	return s.gen, s.inst != nil
 }
 
-// loadServer builds and instantiates the extension's server module. A failure is the sanitized text that answers the
-// invokes waiting for it.
+// loadServer builds and instantiates the extension's server module. Its sanitized failure remains available for
+// host disclosure; runCall applies the turn policy before answering waiting invokes.
 func (r *Registry) loadServer(ctx context.Context, id string, s *server, gen uint64) (*exthost.Instance, error) {
 	r.trackBuilds([]watcher.Module{{Extension: id, Kind: watcher.Server}})
 	dir := filepath.Join(r.cfg.Workspace, id, "server")

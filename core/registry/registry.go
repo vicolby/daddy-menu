@@ -113,8 +113,8 @@ type widget struct {
 	needShown bool
 	// tree is the latest rendered tree or host error card, before notices. It is nil while stopped.
 	tree []byte
-	// viewNotice and serverNotice are the sanitized reasons the latest swap of the view or server module failed while
-	// the previous instance kept serving. They are attached to the widget's card until a swap of that module succeeds.
+	// viewNotice and serverNotice retain sanitized view-swap and server-build failures across renders, so rendering
+	// the serving instance does not erase a failure notice.
 	viewNotice, serverNotice string
 	// srv is the widget's server module, which has its own lock: an action runs for up to 20 s and never holds mu.
 	srv server
@@ -479,7 +479,8 @@ func (r *Registry) Titles(ctx context.Context, ids []string) map[string]string {
 }
 
 // Deliver sends event to the extension's on_event, renders, and sends the new tree unless it is unchanged.
-// Input for an unknown extension, an extension that shows an error card, or a view that exports no on_event is ignored.
+// Host build-failure detail presses are handled directly. Other input for an unknown extension, an extension that
+// shows an error card, or a view that exports no on_event is ignored.
 // A view whose instance was cut off ignores input until its next shown event, which runs on a fresh instance.
 // A call that cuts the instance off is reported with wire.WidgetStopped.
 // Deliveries to one widget are serialized, and a slow widget does not hold up the others.

@@ -47,7 +47,8 @@ type Config struct {
 
 // Widgets is what the turn runner tells the widget host about a turn. A *registry.Registry is one.
 type Widgets interface {
-	// BeginTurn is called once the turn is accepted, before the agent starts.
+	// BeginTurn runs after the change session opens, before acceptance is reported or the agent starts.
+	// ctx cancels any readiness wait when the turn is stopped.
 	BeginTurn(ctx context.Context) error
 	// EndTurn is called after the agent has exited, before the result is sent. ctx is not canceled by a stopped turn.
 	EndTurn(ctx context.Context, changes ...changesession.Change) error

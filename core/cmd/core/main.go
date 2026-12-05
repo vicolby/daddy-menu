@@ -238,7 +238,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 }
 
 // turnWidgets hands the turn runner's start and end to the registry, which exists only once the launch render is
-// done. A turn that begins before then is passed on when the registry arrives.
+// done. A pre-launch turn waits here before starting its agent; stopping it cancels only that wait.
 type turnWidgets struct {
 	ctx   context.Context
 	ready chan struct{}

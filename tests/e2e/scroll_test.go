@@ -63,3 +63,31 @@ func TestWheelingOverTheWidgetsScrollsATallColumnIntoView(t *testing.T) {
 		t.Fatalf("the last row is still drawn at y=%v after scrolling back to the top", y)
 	}
 }
+
+func TestAWidgetATurnCreatesScrollsIntoViewWhenTheColumnIsScrolledPastIt(t *testing.T) {
+	d := startComposerIn(t, shortTemp(t))
+	rows := make([]view.Node, 30)
+	for i := range rows {
+		rows[i] = view.Text(fmt.Sprintf("row %d", i+1))
+	}
+	tree, err := view.Finish(view.Card("Long", rows...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A host widget named after every other sorts last in the column, so a widget the turn creates lands above it.
+	if reply := d.do(fmt.Sprintf("put-tree zzz %x", tree)); reply != "ok stored" {
+		t.Fatalf("put-tree answered %q", reply)
+	}
+	if reply := d.do("scroll 180 300 10000"); reply != "ok moved" {
+		t.Fatalf("a wheel over the widgets answered %q", reply)
+	}
+
+	askForTheClock(t, d, "")
+
+	frame := fullFrame(t, d)
+	bar, barShown := glyphRow(frame, "Keep or Undo to ask again or quit.")
+	clock, clockShown := glyphRow(frame, clockText)
+	if !barShown || !clockShown || clock <= bar || clock >= 480 {
+		t.Fatalf("the created widget is not in view under the bar (clock at y=%v drawn %v, bar at y=%v):\n%s", clock, clockShown, bar, frame)
+	}
+}

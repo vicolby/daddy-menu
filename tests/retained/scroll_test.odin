@@ -2,6 +2,7 @@ package retained_test
 
 import "core:testing"
 import "../../shell/draw"
+import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/retained"
 
@@ -147,4 +148,102 @@ a_hidden_column_does_not_scroll :: proc(t: ^testing.T) {
 	retained.set_visible(&f.store, true)
 	testing.expect(t, paint(&f))
 	testing.expect_value(t, rect_of(t, &f, "a", 1).y, TOP)
+}
+
+// ROOMY is a window that holds one marked widget under the top region but not the whole column.
+ROOMY :: f32(130)
+
+// edited marks widget with the badge an edited widget carries.
+edited :: proc(widget: string) -> retained.Mark {
+	return retained.Mark{widget, kit.NOT_KEPT_EDITED}
+}
+
+@(test)
+a_widget_marked_above_the_window_scrolls_into_view :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	testing.expect(t, retained.scroll_by(&f.store, 10000))
+	testing.expect(t, paint(&f))
+	testing.expect(t, rect_of(t, &f, "a", 1).y < TOP)
+
+	testing.expect(t, retained.set_marks(&f.store, {edited("a")}))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, rect_of(t, &f, "a", 1).y, TOP)
+	below_the_top(t, &f)
+}
+
+@(test)
+a_widget_marked_below_the_window_scrolls_into_view_with_the_bottom_inset :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	retained.set_height(&f.store, ROOMY)
+
+	testing.expect(t, retained.set_marks(&f.store, {edited("b")}))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, bottom_of(t, &f, "b"), ROOMY - INSET)
+}
+
+@(test)
+a_marked_widget_taller_than_the_window_comes_into_view_top_first :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+
+	testing.expect(t, retained.set_marks(&f.store, {edited("b")}))
+	testing.expect(t, paint(&f))
+	testing.expect(t, bottom_of(t, &f, "b") > SHORT - INSET, "the marked widget fits the window")
+	testing.expect_value(t, rect_of(t, &f, "b", 1).y, TOP)
+}
+
+@(test)
+a_mark_already_shown_does_not_pull_the_column_back :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	testing.expect(t, retained.set_marks(&f.store, {edited("a")}))
+	testing.expect(t, paint(&f))
+	testing.expect(t, retained.scroll_by(&f.store, 10000))
+	testing.expect(t, paint(&f))
+	scrolled := rect_of(t, &f, "a", 1).y
+
+	// The user scrolled away from it, and the same mark arriving again leaves the column where they put it.
+	testing.expect(t, !retained.set_marks(&f.store, {edited("a")}))
+	put(t, &f, "a", column("one", "two!"))
+	testing.expect(t, !paint(&f), "the change to a widget out of view painted")
+	testing.expect_value(t, rect_of(t, &f, "a", 1).y, scrolled)
+}
+
+@(test)
+a_marked_widget_whose_tree_comes_later_scrolls_into_view_when_it_does :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+
+	testing.expect(t, retained.set_marks(&f.store, {retained.Mark{"d", kit.NOT_KEPT_NEW}}))
+	testing.expect_value(t, rect_of(t, &f, "a", 1).y, TOP)
+	retained.set_height(&f.store, ROOMY)
+	put(t, &f, "d", column("seven", "eight"))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, bottom_of(t, &f, "d"), ROOMY - INSET)
+}
+
+@(test)
+a_widget_marked_while_the_window_is_hidden_is_in_view_when_it_opens :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	retained.set_height(&f.store, ROOMY)
+	retained.set_visible(&f.store, false)
+	testing.expect(t, retained.set_marks(&f.store, {edited("c")}))
+	retained.set_visible(&f.store, true)
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, bottom_of(t, &f, "c"), ROOMY - INSET)
 }

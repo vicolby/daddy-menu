@@ -115,6 +115,8 @@ Store :: struct {
 	// marks is the label of the badge each widget carries because its change is not decided yet. A mark outlives the
 	// widget's tree, so a widget whose tree has not come yet is marked when it does.
 	marks:      map[string]string,
+	// reveal is the widget the next prepared frame scrolls into view, because it gained a mark, and empty for none.
+	reveal:     string,
 	// vacated is where removed widgets were painted, which the next frame clears.
 	vacated:    [dynamic]layout.Rect,
 	// force_full repaints everything in the next frame, as when a window comes back.
@@ -161,6 +163,7 @@ destroy :: proc(s: ^Store) {
 		delete(label)
 	}
 	delete(s.marks)
+	delete(s.reveal)
 	delete(s.vacated)
 	delete(s.damage)
 	s^ = {}
@@ -471,6 +474,8 @@ Mark :: struct {
 // and reports whether any widget's badge changed. marks replaces the previous ones whole, and its strings are copied.
 // A widget's tree is drawn with its mark added, whether the tree is the core's or a host state's, and it is the core's tree
 // that get returns. A mark for a widget that has no tree yet waits for its first one.
+// The topmost widget that gains a mark is scrolled into view in the next frame the window shows, so the change the user
+// is asked to keep or undo is in sight. A mark that stays leaves the column where the user scrolled it.
 set_marks :: proc(s: ^Store, marks: []Mark) -> (changed: bool) {
 	next := make(map[string]string, context.temp_allocator)
 	for m in marks {
@@ -490,6 +495,27 @@ set_marks :: proc(s: ^Store, marks: []Mark) -> (changed: bool) {
 	}
 	if len(touched) == 0 {
 		return false
+	}
+	reveal, reveal_at := "", max(int)
+	for widget, label in next {
+		if before, had := s.marks[widget]; had && before == label {
+			continue
+		}
+		// A widget without a tree yet counts as below every widget that has one.
+		at := len(s.order)
+		for e, i in s.order {
+			if e.id == widget {
+				at = i
+				break
+			}
+		}
+		if at < reveal_at || (at == reveal_at && widget < reveal) {
+			reveal, reveal_at = widget, at
+		}
+	}
+	if _, still := next[s.reveal]; reveal != "" || !still {
+		delete(s.reveal)
+		s.reveal = strings.clone(reveal)
 	}
 	for widget, label in s.marks {
 		delete(widget)

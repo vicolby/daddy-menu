@@ -89,14 +89,31 @@ prepare :: proc(s: ^Store) {
 	}
 	// How far the column can scroll depends on its height, so every widget is laid out before any is placed.
 	extent: f32
+	reveal_y, reveal_h: f32
+	revealing := false
 	for e, i in s.order {
 		prepare_entry(s, e)
+		if s.reveal != "" && e.id == s.reveal {
+			reveal_y, reveal_h, revealing = extent, layout_of(e).nodes[0].rect.h, true
+		}
 		extent += layout_of(e).nodes[0].rect.h
 		if i < len(s.order) - 1 {
 			extent += tokens.GAP
 		}
 	}
 	s.scroll_max = max(top + extent + tokens.POPOVER_INSET - s.height, 0) if s.height > 0 && len(s.order) > 0 else 0
+	// A widget that gained a mark comes into view with the least movement, its top first when it is taller than the
+	// window, and keeps the inset the column ends with under it.
+	if revealing {
+		shown := s.height - top - tokens.POPOVER_INSET
+		if reveal_y < s.scroll {
+			s.scroll = reveal_y
+		} else if reveal_y + reveal_h > s.scroll + shown {
+			s.scroll = min(reveal_y, reveal_y + reveal_h - shown)
+		}
+		delete(s.reveal)
+		s.reveal = ""
+	}
 	s.scroll = clamp(s.scroll, 0, s.scroll_max)
 	y := top - s.scroll
 	for e, i in s.order {

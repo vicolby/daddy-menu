@@ -65,7 +65,7 @@ const (
 	KindProgress
 	KindStatus
 	// KindIconButton is a button drawn as an icon. Its text is the accessible label and is never drawn.
-	// Directly inside a card it sits at the card's top right corner and takes no space in the card's flow.
+	// It requires a KindCard parent and PropIcon set to IconRefresh; other parents or icons are rejected.
 	KindIconButton
 )
 
@@ -125,7 +125,7 @@ const (
 	DecodeUnknownMajor
 	// DecodeEmptyTree is a tree with no root node.
 	DecodeEmptyTree
-	// DecodeBadParent is a parent index that does not describe a pre-order tree.
+	// DecodeBadParent is an invalid pre-order parent or an icon button without a KindCard parent.
 	DecodeBadParent
 	// DecodeUnknownKind is a node kind this version does not know.
 	DecodeUnknownKind
@@ -143,6 +143,7 @@ const (
 	DecodeTrailingBytes
 	// DecodeDuplicateKey is a key used by two nodes in one tree.
 	DecodeDuplicateKey
+	// DecodeInvalidIcon is a missing icon on an icon button or any PropIcon value other than IconRefresh.
 	DecodeInvalidIcon
 )
 

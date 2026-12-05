@@ -257,6 +257,7 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 
 // rebase_text finds in the new tree the text a run of node i showed in the old one. A clean node has the same text, at
 // another address, so the run keeps its place in the node's text.
+// Host-owned runs follow layout.Text_Run's lifetime contract and need no rebasing.
 @(private)
 rebase_text :: proc(old: abi.Tree, run: layout.Text_Run, new: abi.Tree, i: int) -> (out: string, ok: bool) {
 	text := run.text

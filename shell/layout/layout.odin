@@ -2,10 +2,10 @@
 // It is pure: text is measured through a Measurer, and every spacing and size comes from tokens.
 //
 // Box and column stack their children, box with no gap; a row places them side by side.
-// Children of a stack take its full width. A row gives each child its preferred width, shares what is left among the
+// Flow children of a stack take its full width. A row gives each child its preferred width, shares what is left among the
 // children that grow (containers and progress), and when space runs short shrinks text, statuses, and containers before labels.
 // Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
-// the height of its lines; card titles and badge and button labels stay on one line and end in an ellipsis when cut short.
+// the height of its lines; card titles, badge labels, and labels on text buttons stay on one line and end in an ellipsis when cut short.
 // Children of a leaf kind take no space and carry no runs.
 package layout
 
@@ -43,7 +43,8 @@ Measurer :: struct {
 	metrics: proc(data: rawptr, style: tokens.Text_Style) -> Font_Metrics,
 }
 
-// Text_Run is one line of text to draw. text aliases the view tree's input.
+// Text_Run is one line of text to draw. text aliases the view tree's input except for .Icon runs,
+// which reference static host glyphs from tokens and remain valid after the view tree's input is freed.
 // When ellipsis is set, tokens.ELLIPSIS follows text, and width covers both.
 // x and y are the top left of the line, and baseline is the y of its baseline.
 Text_Run :: struct {

@@ -91,7 +91,7 @@ func Decode(data []byte) (Tree, error) {
 		if !ok {
 			return tree, fail(DecodeUnknownKind)
 		}
-		if !validParent(nodes, i) {
+		if !validParent(nodes, i) || (n.Kind == KindIconButton && (i == 0 || nodes[n.Parent].Kind != KindCard)) {
 			return tree, fail(DecodeBadParent)
 		}
 		var seen uint64
@@ -104,6 +104,9 @@ func Decode(data []byte) (Tree, error) {
 			if known {
 				n.Props = append(n.Props, prop)
 			}
+		}
+		if n.Kind == KindIconButton && seen&propBit(PropIcon) == 0 {
+			return tree, fail(DecodeInvalidIcon)
 		}
 		if def.Interactive && (seen&propBit(PropHandler) == 0 || seen&propBit(PropPayload) == 0) {
 			return tree, fail(DecodeMissingInteractiveProp)
@@ -171,6 +174,9 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 	switch prop.Type {
 	case TypeU32:
 		prop.U32 = binary.LittleEndian.Uint32(value)
+		if prop.ID == PropIcon && Icon(prop.U32) != IconRefresh {
+			return prop, false, 0, fail(DecodeInvalidIcon)
+		}
 	case TypeF32:
 		prop.F32 = math.Float32frombits(binary.LittleEndian.Uint32(value))
 	case TypeString:

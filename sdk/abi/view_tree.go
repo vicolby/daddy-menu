@@ -106,7 +106,6 @@ const (
 )
 
 // Icon is the picture an icon button draws.
-// An icon this version does not know draws nothing, and its button still takes input.
 type Icon uint32
 
 // The icons. Zero is never an icon.
@@ -144,6 +143,7 @@ const (
 	DecodeTrailingBytes
 	// DecodeDuplicateKey is a key used by two nodes in one tree.
 	DecodeDuplicateKey
+	DecodeInvalidIcon
 )
 
 // Scalar is a fixed-size field type.
@@ -257,6 +257,7 @@ var errorDefs = []Member{
 	{Name: "MissingInteractiveProp", Value: uint64(DecodeMissingInteractiveProp)},
 	{Name: "TrailingBytes", Value: uint64(DecodeTrailingBytes)},
 	{Name: "DuplicateKey", Value: uint64(DecodeDuplicateKey)},
+	{Name: "InvalidIcon", Value: uint64(DecodeInvalidIcon)},
 }
 
 // ViewTreeSchema is the view tree encoding the generator and the Go codec share.

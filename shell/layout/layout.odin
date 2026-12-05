@@ -212,8 +212,7 @@ intrinsic :: proc(c: ^Context, i: int) {
 		c.pref[i] = label_width(c, text, .Body) + 2 * tokens.BUTTON_PADDING_X
 		c.min[i] = c.pref[i]
 	case .Icon_Button:
-		c.pref[i] = tokens.ICON_BUTTON_SIZE
-		c.min[i] = c.pref[i]
+		return
 	case .Status:
 		c.pref[i] = tokens.STATUS_DOT
 		c.min[i] = c.pref[i]
@@ -273,7 +272,7 @@ assign_widths :: proc(c: ^Context, i: int) {
 	#partial switch c.view.nodes[i].kind {
 	case .Box, .Column:
 		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
-			c.nodes[child].rect.w = tokens.ICON_BUTTON_SIZE if c.view.nodes[child].kind == .Icon_Button else w
+			c.nodes[child].rect.w = w
 		}
 	case .Card:
 		inner := max(0, w - 2 * tokens.CARD_PADDING)
@@ -340,20 +339,18 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		label(c, i, text, .Body, tokens.BUTTON_PADDING_X, tokens.BUTTON_PADDING_Y, w - 2 * tokens.BUTTON_PADDING_X) or_return
 	case .Icon_Button:
 		node.rect.h = tokens.ICON_BUTTON_SIZE
-		glyph := icon_glyph(c.view, i)
-		if glyph != "" {
-			gw := measure(c.m, glyph, .Icon)
-			gy := (tokens.ICON_BUTTON_SIZE - c.line_height[.Icon]) / 2
-			append(&c.runs, Text_Run {
-				node     = i,
-				style    = .Icon,
-				text     = glyph,
-				x        = max(0, (w - gw) / 2),
-				y        = gy,
-				baseline = gy + c.ascent[.Icon],
-				width    = gw,
-			}) or_return
-		}
+		glyph := tokens.ICON_GLYPH_REFRESH
+		gw := measure(c.m, glyph, .Icon)
+		gy := (tokens.ICON_BUTTON_SIZE - c.line_height[.Icon]) / 2
+		append(&c.runs, Text_Run {
+			node     = i,
+			style    = .Icon,
+			text     = glyph,
+			x        = max(0, (w - gw) / 2),
+			y        = gy,
+			baseline = gy + c.ascent[.Icon],
+			width    = gw,
+		}) or_return
 	case .Status:
 		lh := c.line_height[.Body]
 		lead := max(tokens.STATUS_DOT, lh)
@@ -698,22 +695,6 @@ has_anchored :: proc(c: ^Context, card: int) -> bool {
 @(private)
 icon_reserve :: proc() -> f32 {
 	return tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.GAP
-}
-
-// icon_glyph is the glyph of an icon button's icon, or empty for an icon this version does not know.
-@(private)
-icon_glyph :: proc(tree: abi.Tree, i: int) -> string {
-	for prop in abi.node_props(tree, tree.nodes[i]) {
-		if prop.id == .Icon {
-			if v, ok := prop.value.(u32); ok {
-				switch abi.Icon(v) {
-				case .Refresh:
-					return tokens.ICON_GLYPH_REFRESH
-				}
-			}
-		}
-	}
-	return ""
 }
 
 // text_prop is a node's text, or empty when it has none.

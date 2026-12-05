@@ -119,3 +119,54 @@ icon_button_outside_its_box_is_not_hit :: proc(t: ^testing.T) {
 	_, activated := retained.button_up(&f.store, icon.x - 2, icon.y + icon.h / 2)
 	testing.expect(t, !activated)
 }
+
+@(test)
+refresh_update_reuses_the_icon_run_after_freeing_the_old_tree :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	put(t, &f, "usage", usage_card("presses=0"))
+	testing.expect(t, paint(&f))
+	icon := rect_of(t, &f, "usage", 3)
+	for text in ([?]string{"presses=1", "presses=2"}) {
+		before := f.store.counters
+		put(t, &f, "usage", usage_card(text))
+		testing.expect(t, paint(&f))
+		testing.expect_value(t, f.store.counters.full_layouts, before.full_layouts)
+		testing.expect_value(t, f.store.counters.subtree_layouts - before.subtree_layouts, 1)
+		testing.expect_value(t, f.store.counters.nodes_laid_out - before.nodes_laid_out, 1)
+		testing.expect_value(t, rect_of(t, &f, "usage", 3), icon)
+		retained.set_visible(&f.store, false)
+		retained.set_visible(&f.store, true)
+		testing.expect(t, paint(&f))
+		testing.expect_value(t, glyph_of(t, &f, tokens.ICON_GLYPH_REFRESH).fill, draw.Fill.Text_Secondary)
+		testing.expect_value(t, glyph_of(t, &f, text).text, text)
+	}
+}
+
+@(test)
+refresh_label_and_handler_update_preserves_the_anchored_button :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	put(t, &f, "usage", usage_card("presses=0"))
+	testing.expect(t, paint(&f))
+	before := f.store.counters
+	icon := rect_of(t, &f, "usage", 3)
+	put(t, &f, "usage", encode({
+		{key = 1, kind = .Card, parent = -1, text = "Claude usage"},
+		{key = 2, kind = .Text, parent = 0, text = "presses=0"},
+		{key = 3, kind = .Icon_Button, parent = 0, text = "Reload usage", icon = u32(abi.Icon.Refresh), handler = 6, payload = {2}},
+	}))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, f.store.counters.full_layouts, before.full_layouts)
+	testing.expect_value(t, f.store.counters.nodes_laid_out - before.nodes_laid_out, 1)
+	testing.expect_value(t, rect_of(t, &f, "usage", 3), icon)
+	testing.expect_value(t, glyph_of(t, &f, tokens.ICON_GLYPH_REFRESH).fill, draw.Fill.Text_Secondary)
+	x, y := icon.x + icon.w / 2, icon.y + icon.h / 2
+	retained.button_down(&f.store, x, y)
+	msg, ok := retained.button_up(&f.store, x, y)
+	testing.expect(t, ok)
+	testing.expect_value(t, msg.handler, u32(6))
+	testing.expect_value(t, msg.payload[0], u8(2))
+}

@@ -751,17 +751,20 @@ card_holding_only_an_icon_button_is_tall_enough_for_it :: proc(t: ^testing.T) {
 }
 
 @(test)
-icon_button_outside_a_card_is_a_square_in_the_flow :: proc(t: ^testing.T) {
-	b: Builder
-	defer free_builder(&b)
-	col := add(&b, .Column, -1)
-	first := add(&b, .Text, col, "ab")
-	icon := add(&b, .Icon_Button, col, "Refresh")
-	out := lay(t, &b, 200)
-	defer layout.destroy(out)
-
-	size := tokens.ICON_BUTTON_SIZE
-	expect_rect(t, out.nodes[icon].rect, {0, LINE + tokens.GAP, size, size})
-	testing.expect_value(t, out.nodes[col].rect.h, LINE + tokens.GAP + size)
-	_ = first
+icon_button_stays_at_the_card_corner_inside_each_container :: proc(t: ^testing.T) {
+	for kind in ([?]abi.Node_Kind{.Box, .Row, .Column, .Card}) {
+		b: Builder
+		defer free_builder(&b)
+		parent := add(&b, kind, -1)
+		add(&b, .Text, parent, "above")
+		card := add(&b, .Card, parent, "Usage")
+		add(&b, .Text, card, "ab")
+		icon := add(&b, .Icon_Button, card, "Refresh")
+		out := lay(t, &b, 200)
+		defer layout.destroy(out)
+		r := out.nodes[card].rect
+		size, inset := tokens.ICON_BUTTON_SIZE, tokens.ICON_BUTTON_INSET
+		expect_rect(t, out.nodes[icon].rect, {r.x + r.w - inset - size, r.y + inset, size, size})
+		expect_sane(t, out)
+	}
 }

@@ -191,11 +191,15 @@ func TestRefreshIconButtonSitsAtTheCardCornerAndActivatesOnRelease(t *testing.T)
 		t.Fatalf("glyph fill %q after cancel, want Text_Secondary", g.fill)
 	}
 
+	fullLayouts := counterOf(t, d, "full_layouts")
 	d.do("pointer-down " + target)
 	if got := d.do("pointer-up " + target); got != "ok" {
 		t.Fatal(got)
 	}
 	waitText(t, d, "presses=1")
+	if got := counterOf(t, d, "full_layouts"); got != fullLayouts {
+		t.Fatalf("refresh laid out the whole widget: %d -> %d", fullLayouts, got)
+	}
 	after := drawLines(t, d)
 	if g, _ := glyphRun(t, after, refreshGlyph); g.fill != "Text_Secondary" || strings.Contains(strings.Join(after, "\n"), " Badge\n") {
 		t.Fatalf("the press did not clear: %+v", g)

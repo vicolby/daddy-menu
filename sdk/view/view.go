@@ -66,7 +66,7 @@ func Button(label string, handler uint32, payload []byte) Node {
 
 // IconButton is a kit button drawn as icon, with no visible label. Pressing it sends handler and payload to on_event.
 // label names the action for assistive technology and is never drawn, so say what the press does, such as "Refresh".
-// Directly inside a Card it sits at the card's top right corner in the secondary color and takes no room in the card's flow.
+// It must be directly inside a Card, where it sits at the card's top right corner in the secondary color and takes no room in the card's flow.
 // Use abi.IconRefresh for a refresh action.
 func IconButton(icon abi.Icon, label string, handler uint32, payload []byte) Node {
 	n := labeled(abi.KindIconButton, label)

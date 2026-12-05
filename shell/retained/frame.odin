@@ -245,7 +245,7 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 		}
 		for run in base.runs[base.nodes[i].first_run:][:base.nodes[i].run_count] {
 			moved := run
-			moved.text = rebase_text(old, run.text, new, i) or_return
+			moved.text = rebase_text(old, run, new, i) or_return
 			append(&runs, moved)
 		}
 	}
@@ -258,9 +258,10 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 // rebase_text finds in the new tree the text a run of node i showed in the old one. A clean node has the same text, at
 // another address, so the run keeps its place in the node's text.
 @(private)
-rebase_text :: proc(old: abi.Tree, text: string, new: abi.Tree, i: int) -> (out: string, ok: bool) {
-	if text == "" {
-		return "", true
+rebase_text :: proc(old: abi.Tree, run: layout.Text_Run, new: abi.Tree, i: int) -> (out: string, ok: bool) {
+	text := run.text
+	if text == "" || run.style == .Icon {
+		return text, true
 	}
 	was, now := text_of(old, i), text_of(new, i)
 	offset := int(uintptr(raw_data(text)) - uintptr(raw_data(was)))

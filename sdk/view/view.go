@@ -64,6 +64,19 @@ func Button(label string, handler uint32, payload []byte) Node {
 	return n
 }
 
+// IconButton is a kit button drawn as icon, with no visible label. Pressing it sends handler and payload to on_event.
+// label names the action for assistive technology and is never drawn, so say what the press does, such as "Refresh".
+// Directly inside a Card it sits at the card's top right corner in the secondary color and takes no room in the card's flow.
+// Use abi.IconRefresh for a refresh action.
+func IconButton(icon abi.Icon, label string, handler uint32, payload []byte) Node {
+	n := labeled(abi.KindIconButton, label)
+	n.props = appendU32(n.props, abi.PropIcon, uint32(icon))
+	n.props = appendU32(n.props, abi.PropHandler, handler)
+	n.props = appendBlob(n.props, abi.PropPayload, abi.TypeBytes, payload)
+	n.propCount += 3
+	return n
+}
+
 // Progress is a kit progress bar. value is a fraction of the whole.
 func Progress(value float32) Node {
 	props := appendPropHeader(nil, abi.PropValue, abi.TypeF32)

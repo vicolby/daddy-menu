@@ -27,6 +27,8 @@ const (
 	kindText   = 4
 	kindButton = 7
 
+	kindIconButton = 10
+
 	typeU32    = 1
 	typeF32    = 2
 	typeString = 3
@@ -37,6 +39,7 @@ const (
 	propState   = 3
 	propHandler = 4
 	propPayload = 5
+	propIcon    = 6
 
 	propUnknown = 999
 	noParent    = 0xFFFFFFFF
@@ -121,6 +124,10 @@ func validFixtures(t *testing.T) map[string][]byte {
 	return map[string][]byte{
 		"root_only": finish(t, view.Box()),
 		"widget":    finish(t, widget()),
+		"icon_button": finish(t, view.Card("Usage",
+			view.IconButton(abi.IconRefresh, "Refresh", 7, []byte{1, 2}),
+			view.Progress(0.5),
+		)),
 		"unknown_minor": rawTree(1, 99,
 			root(
 				rawProp{id: propUnknown, typ: typeU32, val: u32Value(7)},
@@ -242,7 +249,7 @@ func outcome(data []byte) string {
 
 func TestSchemaPins(t *testing.T) {
 	s := abi.ViewTreeSchema()
-	if s.Major != 1 || s.Minor != 0 || s.RootParent != noParent {
+	if s.Major != 1 || s.Minor != 1 || s.RootParent != noParent {
 		t.Fatalf("version or sentinel: %+v", s)
 	}
 	if s.Tree.Size != 8 || s.Node.Size != 23 || s.Prop.Size != 3 {
@@ -252,7 +259,7 @@ func TestSchemaPins(t *testing.T) {
 	for _, k := range s.Kinds {
 		kinds = append(kinds, fmt.Sprintf("%s=%d/%v", k.Name, k.Value, k.Interactive))
 	}
-	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false"
+	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true"
 	if got := strings.Join(kinds, " "); got != want {
 		t.Fatalf("kinds %s", got)
 	}
@@ -666,5 +673,62 @@ func writeFixture(t *testing.T, path string, data []byte) {
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIconButtonCarriesIconLabelHandlerAndPayload(t *testing.T) {
+	payload := []byte{9, 8}
+	data := finish(t, view.IconButton(abi.IconRefresh, "Refresh usage", 42, payload))
+	payload[0] = 0
+	n := decode(t, data).Nodes[0]
+	if n.Kind != abi.KindIconButton || len(n.Props) != 4 {
+		t.Fatalf("node %+v", n)
+	}
+	var label string
+	var icon, handler uint32
+	var got []byte
+	for _, p := range n.Props {
+		switch p.ID {
+		case abi.PropText:
+			label = p.Str
+		case abi.PropIcon:
+			icon = p.U32
+		case abi.PropHandler:
+			handler = p.U32
+		case abi.PropPayload:
+			got = p.Bytes
+		}
+	}
+	if label != "Refresh usage" || abi.Icon(icon) != abi.IconRefresh || handler != 42 || string(got) != "\x09\x08" {
+		t.Fatalf("label %q icon %d handler %d payload %x", label, icon, handler, got)
+	}
+}
+
+func TestIconButtonWithoutHandlerOrPayloadIsRefused(t *testing.T) {
+	icon := rawProp{id: propIcon, typ: typeU32, val: u32Value(1)}
+	handler := rawProp{id: propHandler, typ: typeU32, val: u32Value(1)}
+	for name, props := range map[string][]rawProp{
+		"none":    {icon, strProp(propText, "Refresh")},
+		"handler": {icon, strProp(propText, "Refresh"), handler},
+	} {
+		data := rawTree(1, 1, root(), rawNode{key: 2, kind: kindIconButton, parent: 0, hash: 3, props: props})
+		_, err := abi.Decode(data)
+		var de *abi.DecodeError
+		if !errors.As(err, &de) || de.Kind != abi.DecodeMissingInteractiveProp {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestIconButtonKeepsAccessibleLabelAfterUnknownIcon(t *testing.T) {
+	// A later minor may add icons. The tree still decodes and keeps the label and handler.
+	data := rawTree(1, 1, root(), rawNode{key: 2, kind: kindIconButton, parent: 0, hash: 3, props: []rawProp{
+		{id: propIcon, typ: typeU32, val: u32Value(999)},
+		strProp(propText, "Sync"),
+		{id: propHandler, typ: typeU32, val: u32Value(1)},
+		{id: propPayload, typ: typeBytes, val: lenValue("")},
+	}})
+	if n := decode(t, data).Nodes[1]; n.Kind != abi.KindIconButton || len(n.Props) != 4 {
+		t.Fatalf("node %+v", n)
 	}
 }

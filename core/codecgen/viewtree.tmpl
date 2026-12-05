@@ -36,6 +36,10 @@ Status_State :: enum u32 {
 {{range .States}}	{{.Name}} = {{.Value}},
 {{end}}}
 
+Icon :: enum u32 {
+{{range .Icons}}	{{.Name}} = {{.Value}},
+{{end}}}
+
 // Prop_Value is one decoded value. Strings and bytes alias the decoded input.
 Prop_Value :: union {
 	u32,

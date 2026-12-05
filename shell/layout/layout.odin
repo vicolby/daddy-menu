@@ -211,6 +211,9 @@ intrinsic :: proc(c: ^Context, i: int) {
 	case .Button:
 		c.pref[i] = label_width(c, text, .Body) + 2 * tokens.BUTTON_PADDING_X
 		c.min[i] = c.pref[i]
+	case .Icon_Button:
+		c.pref[i] = tokens.ICON_BUTTON_SIZE
+		c.min[i] = c.pref[i]
 	case .Status:
 		c.pref[i] = tokens.STATUS_DOT
 		c.min[i] = c.pref[i]
@@ -223,14 +226,26 @@ intrinsic :: proc(c: ^Context, i: int) {
 		c.pref[i] = tokens.PROGRESS_MIN_WIDTH
 	case .Box, .Column, .Card:
 		lo, hi: f32
+		anchored := false
 		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+			if is_anchored(c, child) {
+				anchored = true
+				continue
+			}
 			lo = max(lo, c.min[child])
 			hi = max(hi, c.pref[child])
 		}
 		if kind == .Card {
-			hi = max(hi, label_width(c, text, .Title))
+			title := label_width(c, text, .Title)
 			lo += 2 * tokens.CARD_PADDING
-			hi += 2 * tokens.CARD_PADDING
+			hi = max(hi, title) + 2 * tokens.CARD_PADDING
+			if anchored {
+				// The title stops short of the button, and the button keeps its inset from the right edge.
+				lo = max(lo, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
+				if title > 0 {
+					hi = max(hi, tokens.CARD_PADDING + title + icon_reserve())
+				}
+			}
 		}
 		c.min[i] = lo
 		c.pref[i] = hi
@@ -258,12 +273,12 @@ assign_widths :: proc(c: ^Context, i: int) {
 	#partial switch c.view.nodes[i].kind {
 	case .Box, .Column:
 		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
-			c.nodes[child].rect.w = w
+			c.nodes[child].rect.w = tokens.ICON_BUTTON_SIZE if c.view.nodes[child].kind == .Icon_Button else w
 		}
 	case .Card:
 		inner := max(0, w - 2 * tokens.CARD_PADDING)
 		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
-			c.nodes[child].rect.w = inner
+			c.nodes[child].rect.w = tokens.ICON_BUTTON_SIZE if is_anchored(c, child) else inner
 		}
 	case .Row:
 		distribute(c, i, w)
@@ -323,6 +338,22 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		lh := c.line_height[.Body]
 		node.rect.h = lh + 2 * tokens.BUTTON_PADDING_Y
 		label(c, i, text, .Body, tokens.BUTTON_PADDING_X, tokens.BUTTON_PADDING_Y, w - 2 * tokens.BUTTON_PADDING_X) or_return
+	case .Icon_Button:
+		node.rect.h = tokens.ICON_BUTTON_SIZE
+		glyph := icon_glyph(c.view, i)
+		if glyph != "" {
+			gw := measure(c.m, glyph, .Icon)
+			gy := (tokens.ICON_BUTTON_SIZE - c.line_height[.Icon]) / 2
+			append(&c.runs, Text_Run {
+				node     = i,
+				style    = .Icon,
+				text     = glyph,
+				x        = max(0, (w - gw) / 2),
+				y        = gy,
+				baseline = gy + c.ascent[.Icon],
+				width    = gw,
+			}) or_return
+		}
 	case .Status:
 		lh := c.line_height[.Body]
 		lead := max(tokens.STATUS_DOT, lh)
@@ -336,7 +367,11 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 	case .Card:
 		if text != "" {
 			c.head[i] = c.line_height[.Title]
-			label(c, i, text, .Title, tokens.CARD_PADDING, tokens.CARD_PADDING, w - 2 * tokens.CARD_PADDING) or_return
+			room := w - 2 * tokens.CARD_PADDING
+			if has_anchored(c, i) {
+				room = w - tokens.CARD_PADDING - icon_reserve()
+			}
+			label(c, i, text, .Title, tokens.CARD_PADDING, tokens.CARD_PADDING, room) or_return
 		}
 	}
 	node.run_count = len(c.runs) - node.first_run
@@ -353,6 +388,9 @@ container_height :: proc(c: ^Context, i: int) {
 	h: f32
 	count := 0
 	for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+		if is_anchored(c, child) {
+			continue
+		}
 		ch := c.nodes[child].rect.h
 		h = max(h, ch) if kind == .Row else h + ch
 		count += 1
@@ -365,6 +403,9 @@ container_height :: proc(c: ^Context, i: int) {
 			h += tokens.CARD_TITLE_GAP
 		}
 		h += c.head[i] + 2 * tokens.CARD_PADDING
+		if has_anchored(c, i) {
+			h = max(h, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
+		}
 	}
 	c.nodes[i].rect.h = h
 }
@@ -403,11 +444,18 @@ position :: proc(c: ^Context, i: int) {
 	}
 	count := 0
 	for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
-		count += 1
+		if !is_anchored(c, child) {
+			count += 1
+		}
 	}
 	gap := row_gap(node.rect.w, count) if kind == .Row else stack_gap(kind)
 	for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
 		r := &c.nodes[child].rect
+		if is_anchored(c, child) {
+			r.x = node.rect.x + node.rect.w - tokens.ICON_BUTTON_INSET - tokens.ICON_BUTTON_SIZE
+			r.y = node.rect.y + tokens.ICON_BUTTON_INSET
+			continue
+		}
 		r.x, r.y = x, y
 		if kind == .Row {
 			x += r.w + gap
@@ -623,6 +671,49 @@ row_gap :: proc(w: f32, count: int) -> f32 {
 		return 0
 	}
 	return min(tokens.GAP, w / f32(count - 1))
+}
+
+// is_anchored reports an icon button that is a direct child of a card. It takes no room in the card's flow:
+// the card puts it at its top right corner.
+@(private)
+is_anchored :: proc(c: ^Context, i: int) -> bool {
+	if c.view.nodes[i].kind != .Icon_Button || !c.shown[i] || u64(c.view.nodes[i].parent) >= u64(i) {
+		return false
+	}
+	return c.view.nodes[c.view.nodes[i].parent].kind == .Card
+}
+
+// has_anchored reports a card with an anchored icon button.
+@(private)
+has_anchored :: proc(c: ^Context, card: int) -> bool {
+	for child := c.first_child[card]; child >= 0; child = c.next_sibling[child] {
+		if is_anchored(c, child) {
+			return true
+		}
+	}
+	return false
+}
+
+// icon_reserve is the width an anchored button takes from the right edge of its card, with the gap before it.
+@(private)
+icon_reserve :: proc() -> f32 {
+	return tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.GAP
+}
+
+// icon_glyph is the glyph of an icon button's icon, or empty for an icon this version does not know.
+@(private)
+icon_glyph :: proc(tree: abi.Tree, i: int) -> string {
+	for prop in abi.node_props(tree, tree.nodes[i]) {
+		if prop.id == .Icon {
+			if v, ok := prop.value.(u32); ok {
+				switch abi.Icon(v) {
+				case .Refresh:
+					return tokens.ICON_GLYPH_REFRESH
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // text_prop is a node's text, or empty when it has none.

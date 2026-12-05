@@ -11,7 +11,7 @@ button_down :: proc(s: ^Store, x, y: f32) {
 		return
 	}
 	hit, ok := hit_test(s, x, y)
-	if !ok || hit.kind != .Button {
+	if !ok || !is_button(hit.kind) {
 		return
 	}
 	if hit.handler == nil {
@@ -57,7 +57,7 @@ button_up :: proc(s: ^Store, x, y: f32) -> (msg: wire.Input, ok: bool) {
 		return
 	}
 	hit, found := hit_test(s, x, y)
-	if !found || hit.kind != .Button {
+	if !found || !is_button(hit.kind) {
 		return
 	}
 	e := s.entries[hit.widget]
@@ -75,11 +75,17 @@ button_unchanged :: proc(e: ^Entry, view: abi.Tree) -> bool {
 		if old.key == key {
 			for node in view.nodes {
 				if node.key == key {
-					return node.kind == .Button && node.hash == old.hash
+					return is_button(node.kind) && node.hash == old.hash
 				}
 			}
 			break
 		}
 	}
 	return false
+}
+
+// is_button reports the kinds a press can capture.
+@(private)
+is_button :: proc(kind: abi.Node_Kind) -> bool {
+	return kind == .Button || kind == .Icon_Button
 }

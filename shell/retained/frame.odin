@@ -419,7 +419,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 			continue
 		}
 		button := kit.Button_State.Normal
-		if node.kind == .Button {
+		if node.kind == .Button || node.kind == .Icon_Button {
 			if e.pressed == node.key {
 				button = .Pressed
 			}
@@ -433,7 +433,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 				x        = run.x,
 				baseline = run.baseline + e.next_y,
 				width    = run.width,
-				fill     = kit.fill_of(node.kind),
+				fill     = kit.fill_of(node.kind, button),
 				clip     = rect,
 			})
 		}

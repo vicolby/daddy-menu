@@ -22,9 +22,10 @@ package abi
 // their lengths cannot be determined.
 
 // ABIMajor and ABIMinor are the view tree version this package speaks.
+// Minor 1 added the icon button kind and the icon prop.
 const (
 	ABIMajor uint16 = 1
-	ABIMinor uint16 = 0
+	ABIMinor uint16 = 1
 )
 
 // RootParent is the parent index of the root node.
@@ -63,6 +64,9 @@ const (
 	KindButton
 	KindProgress
 	KindStatus
+	// KindIconButton is a button drawn as an icon. Its text is the accessible label and is never drawn.
+	// Directly inside a card it sits at the card's top right corner and takes no space in the card's flow.
+	KindIconButton
 )
 
 // PropType is the type of one prop value.
@@ -86,6 +90,8 @@ const (
 	PropState
 	PropHandler
 	PropPayload
+	// PropIcon is the Icon an icon button draws.
+	PropIcon
 )
 
 // StatusState is the state a status node reports.
@@ -97,6 +103,16 @@ const (
 	StateUnavailable
 	StateSignInRequired
 	StateStale
+)
+
+// Icon is the picture an icon button draws.
+// An icon this version does not know draws nothing, and its button still takes input.
+type Icon uint32
+
+// The icons. Zero is never an icon.
+const (
+	// IconRefresh is the clockwise arrow for a refresh action.
+	IconRefresh Icon = iota + 1
 )
 
 // DecodeErrorKind is why a tree was refused.
@@ -202,6 +218,7 @@ type Schema struct {
 	PropTypes  []Member
 	Props      []PropDef
 	States     []Member
+	Icons      []Member
 	Errors     []Member
 }
 
@@ -215,6 +232,7 @@ var kindDefs = []KindDef{
 	{Name: "Button", Value: KindButton, Interactive: true},
 	{Name: "Progress", Value: KindProgress},
 	{Name: "Status", Value: KindStatus},
+	{Name: "IconButton", Value: KindIconButton, Interactive: true},
 }
 
 var propDefs = []PropDef{
@@ -223,6 +241,7 @@ var propDefs = []PropDef{
 	{Name: "State", ID: PropState, Type: TypeU32},
 	{Name: "Handler", ID: PropHandler, Type: TypeU32},
 	{Name: "Payload", ID: PropPayload, Type: TypeBytes},
+	{Name: "Icon", ID: PropIcon, Type: TypeU32},
 }
 
 var errorDefs = []Member{
@@ -275,6 +294,9 @@ func ViewTreeSchema() Schema {
 			{Name: "Unavailable", Value: uint64(StateUnavailable)},
 			{Name: "SignInRequired", Value: uint64(StateSignInRequired)},
 			{Name: "Stale", Value: uint64(StateStale)},
+		},
+		Icons: []Member{
+			{Name: "Refresh", Value: uint64(IconRefresh)},
 		},
 		Errors: errorDefs,
 	}

@@ -136,11 +136,11 @@ func TestEntryPointsAreTheExportedNamesOfTheSDKPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"view.Card", "view.Button", "view.Status", "view.Finish", "view.Node.Key", "view.EventShown", "view.DecodeEvent",
+		"view.Card", "view.Button", "view.IconButton", "view.Status", "view.Finish", "view.Node.Key", "view.EventShown", "view.DecodeEvent",
 		"widget.OnEvent", "widget.OnMessage", "widget.Context.Invoke", "widget.Context.InvokeExtension", "widget.Message",
 		"server.Action", "server.Do", "server.Get", "server.Post", "server.Exec", "server.ReadFile", "server.WriteFile", "server.Log",
 		"server.ErrLimit", "server.Header.Set",
-		"abi.StateOK", "abi.StateUnavailable", "abi.StateSignInRequired", "abi.StateStale",
+		"abi.StateOK", "abi.StateUnavailable", "abi.StateSignInRequired", "abi.StateStale", "abi.IconRefresh",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("entry points lack %s", want)

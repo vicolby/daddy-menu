@@ -14,6 +14,7 @@ Valid_Fixture :: struct {
 
 // valid_fixtures is sorted by name, the order the mutation digest walks.
 valid_fixtures := [?]Valid_Fixture {
+	{"icon_button", #load("testdata/valid/icon_button.bin"), #load("testdata/valid/icon_button.dump", string)},
 	{"root_only", #load("testdata/valid/root_only.bin"), #load("testdata/valid/root_only.dump", string)},
 	{"unknown_minor", #load("testdata/valid/unknown_minor.bin"), #load("testdata/valid/unknown_minor.dump", string)},
 	{"widget", #load("testdata/valid/widget.bin"), #load("testdata/valid/widget.dump", string)},
@@ -71,7 +72,7 @@ outcome :: proc(data: []byte) -> string {
 @(test)
 schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, abi.ABI_MAJOR == 1)
-	testing.expect(t, abi.ABI_MINOR == 0)
+	testing.expect(t, abi.ABI_MINOR == 1)
 	testing.expect(t, abi.ROOT_PARENT == 0xFFFFFFFF)
 	testing.expect(t, abi.TREE_HEADER_SIZE == 8)
 	testing.expect(t, abi.NODE_HEADER_SIZE == 23)
@@ -79,6 +80,9 @@ schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, u8(abi.Node_Kind.Box) == 1)
 	testing.expect(t, u8(abi.Node_Kind.Button) == 7)
 	testing.expect(t, u8(abi.Node_Kind.Status) == 9)
+	testing.expect(t, u8(abi.Node_Kind.Icon_Button) == 10)
+	testing.expect(t, u16(abi.Prop_Id.Icon) == 6)
+	testing.expect(t, u32(abi.Icon.Refresh) == 1)
 	testing.expect(t, u16(abi.Prop_Id.Handler) == 4)
 	testing.expect(t, u32(abi.Status_State.Stale) == 4)
 }
@@ -135,7 +139,7 @@ failed_decode_is_empty :: proc(t: ^testing.T) {
 
 @(test)
 props_are_per_node :: proc(t: ^testing.T) {
-	tree, err := abi.decode(valid_fixtures[2].data)
+	tree, err := abi.decode(valid_fixtures[3].data)
 	defer abi.destroy(tree)
 	testing.expect(t, err.kind == .None)
 	root := tree.nodes[0]

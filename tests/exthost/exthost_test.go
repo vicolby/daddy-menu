@@ -186,12 +186,12 @@ func TestModuleWithoutABIVersionIsRefused(t *testing.T) {
 }
 
 func TestMarkerNameMatchesTheSDKVersion(t *testing.T) {
-	if got := abi.MarkerName(abi.ABIMajor, abi.ABIMinor); got != "dm_abi_1_0" {
+	if got := abi.MarkerName(abi.ABIMajor, abi.ABIMinor); got != "dm_abi_1_1" {
 		// marker_wasip1.go spells the export as a literal; the view fixture loading below proves it matches the SDK.
-		t.Fatalf("MarkerName = %q, want dm_abi_1_0, the literal in sdk/abi/marker_wasip1.go", got)
+		t.Fatalf("MarkerName = %q, want dm_abi_1_1, the literal in sdk/abi/marker_wasip1.go", got)
 	}
-	major, minor, ok := abi.ParseMarker("dm_abi_1_0")
-	if !ok || major != 1 || minor != 0 {
+	major, minor, ok := abi.ParseMarker("dm_abi_1_1")
+	if !ok || major != 1 || minor != 1 {
 		t.Fatalf("ParseMarker = %d.%d, %v", major, minor, ok)
 	}
 	for _, bad := range []string{"dm_abi_", "dm_abi_1", "dm_abi_a_0", "dm_abi_01_0", "dm_abi_1_0_0", "dm_abi_70000_0", "render"} {
@@ -480,7 +480,7 @@ func TestInstantiationRunsUnderItsDeadline(t *testing.T) {
 func TestOnlyDeclaredEntryPointsCanBeCalled(t *testing.T) {
 	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
 	in := load(t, h, "view")
-	for _, export := range []string{"malloc", "_initialize", "dm_abi_1_0", "nope", exthost.Instantiate, exthost.Render + "x"} {
+	for _, export := range []string{"malloc", "_initialize", "dm_abi_1_1", "nope", exthost.Instantiate, exthost.Render + "x"} {
 		var ne *exthost.NoExportError
 		if _, err := in.Call(context.Background(), export, nil); !errors.As(err, &ne) {
 			t.Errorf("Call(%q) = %v, want *NoExportError", export, err)

@@ -11,7 +11,7 @@ import "core:unicode/utf8"
 BYTE_ORDER :: endian.Byte_Order.Little
 
 ABI_MAJOR :: u16(1)
-ABI_MINOR :: u16(0)
+ABI_MINOR :: u16(1)
 
 // ROOT_PARENT is the parent index of the root node.
 ROOT_PARENT :: u32(4294967295)
@@ -30,6 +30,7 @@ Node_Kind :: enum u8 {
 	Button = 7,
 	Progress = 8,
 	Status = 9,
+	Icon_Button = 10,
 }
 
 Prop_Type :: enum u8 {
@@ -45,6 +46,7 @@ Prop_Id :: enum u16 {
 	State = 3,
 	Handler = 4,
 	Payload = 5,
+	Icon = 6,
 }
 
 Status_State :: enum u32 {
@@ -52,6 +54,10 @@ Status_State :: enum u32 {
 	Unavailable = 2,
 	Sign_In_Required = 3,
 	Stale = 4,
+}
+
+Icon :: enum u32 {
+	Refresh = 1,
 }
 
 // Prop_Value is one decoded value. Strings and bytes alias the decoded input.
@@ -380,6 +386,8 @@ kind_info :: proc(kind: u8) -> (known: bool, interactive: bool) {
 		return true, false
 	case u8(Node_Kind.Status):
 		return true, false
+	case u8(Node_Kind.Icon_Button):
+		return true, true
 	}
 	return false, false
 }
@@ -397,6 +405,8 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 		return .U32, true
 	case u16(Prop_Id.Payload):
 		return .Bytes, true
+	case u16(Prop_Id.Icon):
+		return .U32, true
 	}
 	return
 }

@@ -140,7 +140,9 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	// The runner exists before the registry does, so it asks for titles through a holder the registry is put in once it is up.
 	titles := newTitleSource()
 	defer titles.set(nil)
+	widgets := &turnWidgets{}
 	runner := turn.New(turn.Config{
+		Widgets:   widgets,
 		Workspace: workspace,
 		Titles:    titles,
 		Sessions:  devSessions(snapshot.Adapter{Store: store}, stderr),
@@ -219,6 +221,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	titles.set(reg)
 	events.ready(ctx, reg)
+	widgets.attach(reg)
 	if reg != nil {
 		armDevTrigger(reg)
 		if watch != nil {
@@ -231,6 +234,44 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	}
 	fmt.Fprintln(stderr, "core: shell gone, exiting")
 	return nil
+}
+
+// turnWidgets hands the turn runner's start and end to the registry, which exists only once the launch render is
+// done. A turn that begins before then is passed on when the registry arrives.
+type turnWidgets struct {
+	mu     sync.Mutex
+	reg    *registry.Registry
+	active bool
+}
+
+func (t *turnWidgets) BeginTurn() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.active = true
+	if t.reg != nil {
+		t.reg.BeginTurn()
+	}
+}
+
+func (t *turnWidgets) EndTurn(ctx context.Context) error {
+	t.mu.Lock()
+	t.active = false
+	reg := t.reg
+	t.mu.Unlock()
+	if reg == nil {
+		return nil
+	}
+	return reg.EndTurn(ctx)
+}
+
+// attach makes reg the registry the turns are told about, or none.
+func (t *turnWidgets) attach(reg *registry.Registry) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.reg = reg
+	if reg != nil && t.active {
+		reg.BeginTurn()
+	}
 }
 
 // applyChanges swaps each batch of changed modules the watcher reports into the registry, until the watcher stops. The

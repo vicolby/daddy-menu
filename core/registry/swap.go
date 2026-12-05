@@ -6,13 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/sdk/abi"
-	"github.com/vicolby/daddy-menu/sdk/view"
 )
 
 // changed is which modules of one extension a batch names.
@@ -45,6 +42,7 @@ func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
 	if err != nil {
 		return err
 	}
+	r.touch(ids, named, created)
 	var jobIDs []string
 	var jobs []*widget
 	for i, id := range ids {
@@ -147,7 +145,7 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 	}
 	if len(w.tree) > 0 {
 		// The notices changed what the card shows even when the view kept serving, so the tree is sent again.
-		if err := r.apply(id, w, outcome{inst: w.inst, tree: w.tree, root: rootHash(w.tree)}); err != nil {
+		if err := r.refresh(id, w); err != nil {
 			return err
 		}
 	}
@@ -188,30 +186,6 @@ func (r *Registry) installView(ctx context.Context, id string, w *widget, next *
 	}
 	w.needShown = true
 	return true, err
-}
-
-// withNotice attaches the widget's failure notices to its base tree and returns the tree to
-// send and its root hash. Without a notice it returns tree and root unchanged.
-func (r *Registry) withNotice(id string, w *widget, tree []byte, root uint64) ([]byte, uint64) {
-	var reasons []string
-	for _, n := range []string{w.viewNotice, w.serverNotice} {
-		if n != "" && !slices.Contains(reasons, n) {
-			reasons = append(reasons, n)
-		}
-	}
-	if len(reasons) == 0 {
-		return tree, root
-	}
-	notice, err := view.Finish(view.Status(abi.StateUnavailable, strings.Join(reasons, "\n")))
-	var grafted []byte
-	if err == nil {
-		grafted, err = abi.AppendRootChild(tree, notice)
-	}
-	if err != nil {
-		r.logf("registry: %s: attach the build error: %v", id, err)
-		return tree, root
-	}
-	return grafted, rootHash(grafted)
 }
 
 // rootHash returns the root hash of an encoded tree the registry already validated, or zero.

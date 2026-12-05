@@ -81,6 +81,10 @@ type Registry struct {
 	// titles is the card title each extension's own view last rendered, kept after the widget is removed so a change
 	// that removed it can still be named. It is guarded by mu.
 	titles map[string]string
+	// building, touched, and masked are guarded by mu. See BeginTurn.
+	building bool
+	touched  map[string]bool
+	masked   map[string]changed
 }
 
 // widget is one extension the registry runs.
@@ -99,6 +103,11 @@ type widget struct {
 	// stopped is set while the widget's instance is cut off, until its next shown event gives it a fresh one.
 	stopped bool
 	retired bool
+	// failed is the sanitized reason of the error card the widget shows, empty while it has an instance or is stopped.
+	failed string
+	// turnFailure is set while the widget's current build failure began in a turn, and expanded while its detail is open.
+	// Both are cleared once the failure is gone.
+	turnFailure, expanded bool
 	// needShown is set until the widget's current instance has been sent the shown event.
 	needShown bool
 	// tree is the latest rendered tree or host error card, before notices. It is nil while stopped.
@@ -386,8 +395,12 @@ func (r *Registry) apply(id string, w *widget, o outcome) error {
 	if o.inst != nil && !o.stopped {
 		r.noteTitle(id, o.tree)
 	}
+	w.failed = ""
 	if o.inst == nil {
 		w.viewNotice = ""
+		if !o.stopped {
+			w.failed = o.reason
+		}
 	}
 	if o.stopped {
 		w.stopped, w.needShown, w.sent = true, true, false
@@ -398,7 +411,7 @@ func (r *Registry) apply(id string, w *widget, o outcome) error {
 		return nil
 	}
 	w.stopped = false
-	tree, root := r.withNotice(id, w, o.tree, o.root)
+	tree, root := r.present(id, w, o.tree, o.root)
 	if w.sent && w.root == root {
 		w.noteFirst()
 		return nil
@@ -509,6 +522,9 @@ func (r *Registry) Shown(ctx context.Context) error {
 func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.Event) error {
 	if w.retired {
 		return nil
+	}
+	if event.Kind == abi.EventPress && event.Handler == DetailsHandler && w.turnFailure && w.tree != nil {
+		return r.toggleDetails(id, w)
 	}
 	fresh := false
 	if w.inst == nil {

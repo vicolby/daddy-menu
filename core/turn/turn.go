@@ -40,6 +40,17 @@ type Config struct {
 	// Titles, when set, supplies the display title each changed extension is reported with. Without it, or for an
 	// extension it has no title for, the result carries the extension's id alone.
 	Titles Titles
+	// Widgets, when set, is told when the agent starts and when it has ended, so the popover can treat a widget the
+	// agent is still writing as unfinished.
+	Widgets Widgets
+}
+
+// Widgets is what the turn runner tells the widget host about a turn. A *registry.Registry is one.
+type Widgets interface {
+	// BeginTurn is called once the turn is accepted, before the agent starts.
+	BeginTurn()
+	// EndTurn is called after the agent has exited, before the result is sent. ctx is not canceled by a stopped turn.
+	EndTurn(ctx context.Context) error
 }
 
 // Runner runs at most one turn at a time on one workspace.
@@ -127,6 +138,11 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	}
 	r.mu.Lock()
 	r.active = session
+	r.mu.Unlock()
+	if r.cfg.Widgets != nil {
+		r.cfg.Widgets.BeginTurn()
+	}
+	r.mu.Lock()
 	r.send(wire.TurnStatus{State: wire.TurnAccepted})
 	r.mu.Unlock()
 
@@ -136,6 +152,11 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	end := r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
 		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
 	})
+
+	if r.cfg.Widgets != nil {
+		// A stopped turn has a canceled ctx, and its widgets still leave the building state.
+		_ = r.cfg.Widgets.EndTurn(context.WithoutCancel(ctx))
+	}
 
 	result := wire.TurnResult{Outcome: wire.OutcomeChangedNothing, Changes: []wire.ChangeEntry{}}
 	changes, changesErr := session.Changes()

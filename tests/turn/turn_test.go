@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -94,7 +95,24 @@ type rig struct {
 	received  chan any
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { return newRigTitled(t, nil) }
+
+// titleBook is a turn.Titles that answers from a fixed table and records what it was asked.
+type titleBook struct {
+	mu     sync.Mutex
+	titles map[string]string
+	asked  [][]string
+}
+
+func (b *titleBook) Titles(_ context.Context, ids []string) map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.asked = append(b.asked, append([]string(nil), ids...))
+	return b.titles
+}
+
+// newRigTitled is newRig with titles naming the extensions a turn changed.
+func newRigTitled(t *testing.T, titles turn.Titles) *rig {
 	t.Helper()
 	// t.TempDir paths can pass the 104-byte socket path limit.
 	scratch, err := os.MkdirTemp("", "dm")
@@ -144,6 +162,7 @@ func newRig(t *testing.T) *rig {
 		Sessions:  r.sessions,
 		Agent:     fake.Adapter{Command: fakeAgentBinary},
 		Out:       srv,
+		Titles:    titles,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel

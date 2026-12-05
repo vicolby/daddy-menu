@@ -63,7 +63,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 14 {
+	if len(s.Messages) != 15 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -402,14 +402,15 @@ var specTurnSubmit = []byte{
 	2, 0, 0, 0, 'h', 'i',
 }
 
-// specTurnResult is a changed outcome with one created extension "a", both actions available, and no detail:
-// length 20, kind 5, outcome 1, one change (surface 1, name length 1 and "a", kind 1), can keep 1, can undo 1, detail length 0.
+// specTurnResult is a changed outcome with one created extension "a" titled "A", both actions available, and no detail:
+// length 25, kind 5, outcome 1, one change (surface 1, name length 1 and "a", title length 1 and "A", kind 1), can keep 1,
+// can undo 1, detail length 0.
 var specTurnResult = []byte{
-	20, 0, 0, 0,
+	25, 0, 0, 0,
 	5, 0,
 	1,
 	1, 0, 0, 0,
-	1, 1, 0, 0, 0, 'a', 1,
+	1, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'A', 1,
 	1, 1,
 	0, 0, 0, 0,
 }
@@ -500,7 +501,7 @@ func TestGoldenTurnMessages(t *testing.T) {
 		{"turn submit", wire.TurnSubmit{Text: "hi"}, specTurnSubmit},
 		{"turn result", wire.TurnResult{
 			Outcome: wire.OutcomeChanged,
-			Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Kind: wire.ChangeCreated}},
+			Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Title: "A", Kind: wire.ChangeCreated}},
 			CanKeep: true,
 			CanUndo: true,
 		}, specTurnResult},
@@ -539,7 +540,7 @@ func TestVariableLengthRoundTrip(t *testing.T) {
 		wire.TurnResult{
 			Outcome: wire.OutcomeFailed,
 			Changes: []wire.ChangeEntry{
-				{Surface: wire.SurfaceExtension, Name: "clock", Kind: wire.ChangeUpdated},
+				{Surface: wire.SurfaceExtension, Name: "clock", Title: "Clock ☃", Kind: wire.ChangeUpdated},
 				{Surface: wire.SurfaceLayout, Name: "layout", Kind: wire.ChangeRemoved},
 			},
 			CanKeep: true,
@@ -617,5 +618,24 @@ func TestListCountIsBoundedBeforeAllocation(t *testing.T) {
 				t.Fatalf("allocated %d bytes for a malformed %d-byte frame", allocated, len(data))
 			}
 		})
+	}
+}
+
+func TestSessionChangesWireContract(t *testing.T) {
+	want := []byte{17, 0, 0, 0, 15, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 1}
+	msg := wire.SessionChanges{Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Kind: wire.ChangeCreated}}}
+	var out bytes.Buffer
+	if err := wire.Write(&out, msg); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), want) {
+		t.Fatalf("frame %v want %v", out.Bytes(), want)
+	}
+	got, err := wire.Read(bytes.NewReader(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, msg) {
+		t.Fatalf("decoded %#v", got)
 	}
 }

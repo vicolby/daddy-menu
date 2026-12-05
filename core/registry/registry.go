@@ -19,6 +19,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -40,6 +41,9 @@ func (e *UnavailableError) Unwrap() error { return e.Err }
 
 // Config configures a Registry.
 type Config struct {
+	// BeforeRefresh publishes session membership before widget updates, even when root-hash deduplication sends no tree.
+	// An error aborts reconciliation; the callback must not re-enter the registry.
+	BeforeRefresh func() error
 	// Workspace is the extension workspace.
 	Workspace string
 	// StateDir is the runtime state directory, which holds the module and compilation caches.
@@ -74,6 +78,9 @@ type Registry struct {
 	tails sync.WaitGroup
 	// ids is the widget list last sent, in built-in column order. It is nil before the first list.
 	ids []string
+	// titles is the card title each extension's own view last rendered, kept after the widget is removed so a change
+	// that removed it can still be named. It is guarded by mu.
+	titles map[string]string
 }
 
 // widget is one extension the registry runs.
@@ -136,6 +143,7 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 		host:      host,
 		sanitizer: newSanitizer(home, cfg.Workspace, resolved(cfg.Workspace), cfg.StateDir, resolved(cfg.StateDir)),
 		widgets:   map[string]*widget{},
+		titles:    map[string]string{},
 	}
 	if err := r.Sync(ctx); err != nil {
 		r.Close()
@@ -292,6 +300,11 @@ func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget,
 	if err != nil {
 		return nil, nil, nil, &UnavailableError{Err: err}
 	}
+	if r.cfg.BeforeRefresh != nil {
+		if err := r.cfg.BeforeRefresh(); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	created = map[string]bool{}
 	r.mu.Lock()
 	removed := map[string]*widget{}
@@ -370,6 +383,9 @@ func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) 
 // failure's notice, so a render of that instance does not clear it.
 func (r *Registry) apply(id string, w *widget, o outcome) error {
 	w.inst, w.tree = o.inst, o.tree
+	if o.inst != nil && !o.stopped {
+		r.noteTitle(id, o.tree)
+	}
 	if o.inst == nil {
 		w.viewNotice = ""
 	}
@@ -393,6 +409,56 @@ func (r *Registry) apply(id string, w *widget, o outcome) error {
 	w.root, w.sent = root, true
 	w.noteFirst()
 	return nil
+}
+
+// noteTitle remembers the card title of a tree an extension's own view rendered. An error card is the core's tree, not
+// a title the widget chose, so callers pass only trees a view rendered.
+func (r *Registry) noteTitle(id string, tree []byte) {
+	title := cardTitle(tree)
+	r.mu.Lock()
+	r.titles[id] = title
+	r.mu.Unlock()
+}
+
+// cardTitle is the title of the first card in an encoded view tree, or "" when it has none.
+func cardTitle(tree []byte) string {
+	decoded, err := abi.Decode(tree)
+	if err != nil {
+		return ""
+	}
+	for _, n := range decoded.Nodes {
+		if n.Kind != abi.KindCard {
+			continue
+		}
+		for _, p := range n.Props {
+			if p.ID == abi.PropText && p.Type == abi.TypeString {
+				return p.Str
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+// Titles returns the card title each of ids last rendered, leaving out an extension with none. It first makes the
+// registry match the workspace, so an extension the agent wrote a moment ago, before the watcher's batch arrived, is
+// built and titled, and one it removed is still known by the title it showed. A successful titleless render clears the
+// cached title; a failed or canceled refresh retains any title already recorded.
+func (r *Registry) Titles(ctx context.Context, ids []string) map[string]string {
+	modules := make([]watcher.Module, 0, len(ids))
+	for _, id := range ids {
+		modules = append(modules, watcher.Module{Extension: id, Kind: watcher.View})
+	}
+	_ = r.Swap(ctx, modules)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if title := r.titles[id]; title != "" {
+			out[id] = title
+		}
+	}
+	return out
 }
 
 // Deliver sends event to the extension's on_event, renders, and sends the new tree unless it is unchanged.
@@ -483,13 +549,14 @@ func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.
 	return nil
 }
 
-// finish applies o unless ctx ended, in which case o's instance is closed and nothing is sent.
 func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) error {
 	if err := ctx.Err(); err != nil {
 		if o.inst != nil {
 			o.inst.Close(ctx)
 		}
-		w.inst, w.tree = nil, nil
+		if w.inst != nil {
+			return errors.Join(err, r.apply(id, w, outcome{stopped: true}))
+		}
 		return err
 	}
 	return r.apply(id, w, o)

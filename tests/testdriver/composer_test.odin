@@ -4,6 +4,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import "../../shell/popover"
+import "../treegen"
 import "../../shell/session"
 import "../../shell/testdriver"
 import wire "../../shell/wire"
@@ -138,6 +139,22 @@ a_second_submit_and_more_typing_are_ignored_while_a_turn_runs :: proc(t: ^testin
 }
 
 @(test)
+a_turn_that_changed_things_leaves_the_composer_empty_and_the_bar_says_what_changed :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	say_to(&r, "type add a clock")
+	say_to(&r, "submit")
+	core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	core_says(&r, a_clock_was_created())
+	testing.expect(t, strings.contains(field_line(t, &r), `tone=none status="" text=""`), field_line(t, &r))
+	testing.expect(t, strings.contains(field_line(t, &r), "state=idle"))
+	testing.expect(t, drawn_text(&r, "Created clock"))
+	testing.expect(t, !drawn_text(&r, "Changed clock"))
+}
+
+@(test)
 outcomes_show_truthfully :: proc(t: ^testing.T) {
 	Case :: struct {
 		result: wire.Turn_Result,
@@ -147,7 +164,6 @@ outcomes_show_truthfully :: proc(t: ^testing.T) {
 	cases := [?]Case {
 		{wire.Turn_Result{outcome = wire.OUTCOME_CHANGED_NOTHING}, `tone=nothing status="Changed nothing" text="add a clock"`, "Changed nothing"},
 		{wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = "the agent failed"}, `tone=failed status="Failed: the agent failed" text="add a clock"`, "Failed: the agent failed"},
-		{wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = {{surface = wire.SURFACE_EXTENSION, name = "clock", kind = wire.CHANGE_CREATED}}}, `tone=changed status="Changed clock" text=""`, "Changed clock"},
 	}
 	for c in cases {
 		r: Composer_Rig
@@ -304,7 +320,7 @@ the_keep_undo_bar_shows_what_the_core_reported_and_is_drawn_with_its_buttons :: 
 	core_says(&r, a_clock_was_created())
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled height="), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock"`), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Not saved until Keep. Asks and Quit wait."`), line)
 	for text in ([?]string{"Changed on disk", "Created clock", "Keep", "Undo"}) {
 		testing.expect(t, drawn_text(&r, text), text)
 	}
@@ -331,8 +347,8 @@ pressing_a_bar_button_sends_the_action_and_the_answer_ends_the_decision :: proc(
 	core_says(&r, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=closed tone=changed keep=hidden undo=hidden "), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Undid the changes"`), line)
-	testing.expect(t, drawn_text(&r, "Undid the changes"))
+	testing.expect(t, strings.has_suffix(line, `rows="Removed clock"`), line)
+	testing.expect(t, drawn_text(&r, "Removed clock"))
 	testing.expect(t, !drawn_text(&r, "Keep"))
 }
 
@@ -347,7 +363,7 @@ a_refused_undo_is_shown_beside_the_changes_and_can_be_pressed_again :: proc(t: ^
 	core_says(&r, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true, detail = strings.clone("HEAD moved")})
 	line := bar_line(t, &r)
 	testing.expect(t, strings.has_prefix(line, "phase=pending tone=changed keep=enabled undo=enabled "), line)
-	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Undo failed: HEAD moved"`), line)
+	testing.expect(t, strings.has_suffix(line, `rows="Changed on disk | Created clock | Not saved until Keep. Asks and Quit wait. | Undo failed: HEAD moved"`), line)
 	testing.expect_value(t, say_to(&r, "press undo").head, "ok sent")
 	testing.expect_value(t, len(r.actions), 2)
 }
@@ -372,4 +388,94 @@ the_keep_command_sends_keep_without_a_button :: proc(t: ^testing.T) {
 	testing.expect_value(t, say_to(&r, "keep").head, "ok")
 	testing.expect_value(t, len(r.actions), 1)
 	testing.expect_value(t, r.actions[0], wire.ACTION_KEEP)
+}
+
+@(test)
+live_widgets_are_marked_while_the_composer_is_still_writing :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	say_to(&r, "type add a clock")
+	say_to(&r, "submit")
+	core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	core_says(&r, wire.Turn_Status{state = wire.TURN_WORKING, detail = strings.clone("Writing files")})
+	result := a_clock_was_created()
+	core_says(&r, wire.Session_Changes{changes = result.changes})
+	core_says(&r, wire.Widget_Tree{extension_id = strings.clone("clock"), tree = treegen.encode({{key = 42, kind = .Text, parent = -1, text = "hello"}})})
+	testing.expect(t, strings.contains(field_line(t, &r), `state=running tone=running status="Writing files"`))
+	testing.expect(t, drawn_text(&r, "New - not kept yet"))
+	testing.expect(t, drawn_text(&r, "hello"))
+	testing.expect(t, strings.contains(bar_line(t, &r), "phase=none"))
+	core_says(&r, wire.Session_Changes{})
+	say_to(&r, "redraw")
+	testing.expect(t, !drawn_text(&r, "New - not kept yet"))
+	result = a_clock_was_created()
+	core_says(&r, wire.Session_Changes{changes = result.changes})
+	say_to(&r, "redraw")
+	testing.expect(t, drawn_text(&r, "New - not kept yet"))
+	session.push_core_change(&r.inbox, .Down, "gone")
+	say_to(&r, "redraw")
+	testing.expect(t, !drawn_text(&r, "New - not kept yet"))
+}
+
+@(test)
+successful_keep_and_undo_clear_failed_and_stopped_status_through_the_driver :: proc(t: ^testing.T) {
+	for outcome in ([?]u8{wire.OUTCOME_FAILED, wire.OUTCOME_STOPPED}) {
+		for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+			r: Composer_Rig
+			composer_setup(&r)
+			defer composer_teardown(&r)
+			say_to(&r, "open-popover")
+			say_to(&r, "type add a clock")
+			say_to(&r, "submit")
+			core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+			result := a_clock_was_created()
+			result.outcome = outcome
+			core_says(&r, result)
+			say_to(&r, "redraw")
+			status := "Failed" if outcome == wire.OUTCOME_FAILED else "Stopped"
+			testing.expect(t, drawn_text(&r, status))
+			testing.expect_value(t, say_to(&r, "press keep" if action == wire.ACTION_KEEP else "press undo").head, "ok sent")
+			core_says(&r, wire.Change_Action_Result{action = action, open = true})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, status))
+			core_says(&r, wire.Change_Action_Result{action = action, ok = true})
+			testing.expect(t, strings.contains(field_line(t, &r), `state=idle tone=none status=""`))
+			testing.expect(t, !drawn_text(&r, status))
+		}
+	}
+}
+
+@(test)
+known_live_marks_survive_an_unavailable_final_diff_until_the_decision :: proc(t: ^testing.T) {
+	for outcome in ([?]u8{wire.OUTCOME_FAILED, wire.OUTCOME_STOPPED}) {
+		for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+			r: Composer_Rig
+			composer_setup(&r)
+			defer composer_teardown(&r)
+			say_to(&r, "open-popover")
+			say_to(&r, "type add a clock")
+			say_to(&r, "submit")
+			core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+			result := a_clock_was_created()
+			core_says(&r, wire.Session_Changes{changes = result.changes})
+			core_says(&r, wire.Widget_Tree{extension_id = strings.clone("clock"), tree = treegen.encode({{key = 42, kind = .Text, parent = -1, text = "hello"}})})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, "New - not kept yet"))
+			core_says(&r, wire.Turn_Result{outcome = outcome, can_keep = true, can_undo = true, detail = strings.clone("could not read the changes: HEAD moved")})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, "New - not kept yet"))
+			testing.expect(t, drawn_text(&r, "The changes could not be read"))
+			testing.expect(t, !drawn_text(&r, "Created clock"))
+			testing.expect_value(t, say_to(&r, "press keep" if action == wire.ACTION_KEEP else "press undo").head, "ok sent")
+			core_says(&r, wire.Change_Action_Result{action = action, open = true})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, "New - not kept yet"))
+			core_says(&r, wire.Change_Action_Result{action = action, ok = true})
+			say_to(&r, "redraw")
+			testing.expect(t, !drawn_text(&r, "New - not kept yet"))
+			testing.expect(t, drawn_text(&r, "Kept the changes" if action == wire.ACTION_KEEP else "Undid the changes"))
+		}
+	}
 }

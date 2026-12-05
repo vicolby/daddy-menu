@@ -137,8 +137,12 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 	if dir != "" {
 		claudeState = statedir.Agent(dir, "claude")
 	}
+	// The runner exists before the registry does, so it asks for titles through a holder the registry is put in once it is up.
+	titles := newTitleSource()
+	defer titles.set(nil)
 	runner := turn.New(turn.Config{
 		Workspace: workspace,
+		Titles:    titles,
 		Sessions:  devSessions(snapshot.Adapter{Store: store}, stderr),
 		Agent:     devAgent(claude.New(claude.Config{StateDir: claudeState}), stderr),
 		Out:       srv,
@@ -201,7 +205,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 			fmt.Fprintf(stderr, "core: workspace watcher: %v\n", err)
 			watch = nil
 		}
-		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr, Deadlines: devDeadlines(stderr)})
+		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr, Deadlines: devDeadlines(stderr), BeforeRefresh: runner.WorkspaceChanged})
 		if err != nil {
 			var unavailable *registry.UnavailableError
 			if ctx.Err() != nil || errors.Is(err, wire.ErrClosed) {
@@ -213,6 +217,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 			}
 		}
 	}
+	titles.set(reg)
 	events.ready(ctx, reg)
 	if reg != nil {
 		armDevTrigger(reg)
@@ -356,4 +361,35 @@ func (e *earlyEvents) enqueue(ctx context.Context, id string, event abi.Event) {
 			logDeliver(e.stderr, e.reg.Deliver(ctx, id, event))
 		}
 	}()
+}
+
+// titleSource is the turn runner's view of the registry, which does not exist until the launch render has run. A turn
+// can end before that, so Titles waits for set, as long as the turn result is willing to wait. When there is no registry
+// no extension has a title and the turn result names the slug alone.
+type titleSource struct {
+	once  sync.Once
+	ready chan struct{}
+	reg   *registry.Registry
+}
+
+func newTitleSource() *titleSource { return &titleSource{ready: make(chan struct{})} }
+
+// set makes reg, or no registry when it is nil, the source of titles, and releases the turns waiting for it.
+func (t *titleSource) set(reg *registry.Registry) {
+	t.once.Do(func() {
+		t.reg = reg
+		close(t.ready)
+	})
+}
+
+func (t *titleSource) Titles(ctx context.Context, ids []string) map[string]string {
+	select {
+	case <-t.ready:
+	case <-ctx.Done():
+		return nil
+	}
+	if t.reg == nil {
+		return nil
+	}
+	return t.reg.Titles(ctx, ids)
 }

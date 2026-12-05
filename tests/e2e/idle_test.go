@@ -251,7 +251,7 @@ func TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses(t *testing.T)
 	if reply := d.do("submit"); reply != "ok sent" {
 		t.Fatalf("submit: %q", reply)
 	}
-	waitComposer(t, d, `tone=changed`)
+	waitBar(t, d, "phase=pending")
 	kept := app.snapshot().counters["wire_received"]
 	if reply := d.do("keep"); reply != "ok" {
 		t.Fatalf("keep: %q", reply)

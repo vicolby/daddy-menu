@@ -8,7 +8,8 @@
 // While a turn is in flight, including cancellation, the field cannot be edited and a submit does nothing, so the
 // one turn the core allows at a time is also the one the composer allows. Turn progress and outcomes come from the
 // core's reports; local submit and Quit notices describe shell state. The status line never says a turn changed
-// something the core did not report.
+// something the core did not report, and it never says what changed at all: the Keep/Undo bar is the one place that
+// does, so a turn that changed the workspace leaves the status empty. An empty status takes no room.
 package composer
 
 import "core:strings"
@@ -28,9 +29,6 @@ WORKING :: "Working…"
 // MAX_STATUS_BYTES bounds the status text, which is the core's or the agent's words, so it cannot grow the shell.
 MAX_STATUS_BYTES :: 512
 
-// MAX_LISTED_CHANGES is how many changed names the outcome lists before it counts the rest.
-MAX_LISTED_CHANGES :: 3
-
 // State is where the turn the composer started stands.
 State :: enum {
 	// Idle is no turn in flight. The field can be edited and a submit goes to the core.
@@ -49,8 +47,6 @@ Tone :: enum {
 	None,
 	// Running is a turn in flight.
 	Running,
-	// Changed is a turn that changed the workspace on disk.
-	Changed,
 	// Nothing is a turn that ended and left the workspace as it found it.
 	Nothing,
 	// Not_Started is a submit that never became a turn.
@@ -125,9 +121,6 @@ Composer :: struct {
 	state:       State,
 	status_text: string,
 	tone:        Tone,
-	// failure is the reason the last failed turn gave, kept so the status can still say the turn failed after an Undo
-	// took its partial changes back.
-	failure:     string,
 	focused:     bool,
 	// scroll is the vertical offset; manual_scroll lets wheel scrolling read text without moving the caret.
 	scroll:      f32,
@@ -148,7 +141,6 @@ init :: proc(c: ^Composer, host: Host) {
 destroy :: proc(c: ^Composer) {
 	textfield.destroy(&c.field)
 	delete(c.status_text)
-	delete(c.failure)
 	c^ = {}
 }
 
@@ -375,8 +367,13 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 	case wire.Turn_Result:
 		return apply_result(c, m)
 	case wire.Change_Action_Result:
-		return apply_action(c, m)
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Turn_Stop, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input:
+		if !m.ok || c.state != .Idle || !has_status(c) {
+			return false
+		}
+		set_status(c, .None)
+		changed(c)
+		return true
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Turn_Stop, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input, wire.Session_Changes:
 	}
 	return false
 }
@@ -434,101 +431,31 @@ apply_status :: proc(c: ^Composer, m: wire.Turn_Status) -> bool {
 	return true
 }
 
-// Undo invalidates claims about changes on disk without erasing whether the turn failed or was stopped.
-@(private)
-apply_action :: proc(c: ^Composer, m: wire.Change_Action_Result) -> bool {
-	if c.state != .Idle || m.action != wire.ACTION_UNDO || !m.ok || c.tone == .None {
-		return false
-	}
-	if c.tone == .Stopped {
-		set_status(c, .Stopped, "Stopped")
-	} else if c.tone == .Failed {
-		reason := strings.concatenate({": ", c.failure}) if c.failure != "" else ""
-		defer delete(reason)
-		set_status(c, .Failed, "Failed", reason)
-	} else {
-		set_status(c, .None)
-	}
-	changed(c)
-	return true
-}
-
 @(private)
 apply_result :: proc(c: ^Composer, m: wire.Turn_Result) -> bool {
 	if c.state == .Idle {
 		return false
 	}
 	c.state = .Idle
-	names := change_names(m.changes)
-	defer delete(names)
+	reason := strings.concatenate({": ", m.detail}) if m.detail != "" else ""
+	defer delete(reason)
 	switch m.outcome {
 	case wire.OUTCOME_CHANGED:
-		// The request is done, so the field is ready for the next.
+		// The request is done, so the field is ready for the next. What changed is the Keep/Undo bar's to say.
 		textfield.clear(&c.field)
 		c.upstream = false
 		c.preferred_x = nil
 		c.scroll = 0
-		if names == "" {
-			set_status(c, .Changed, "Changed the workspace")
-		} else {
-			set_status(c, .Changed, "Changed ", names)
-		}
+		set_status(c, .None)
 	case wire.OUTCOME_STOPPED:
-		partial := strings.concatenate({" - partial changes: ", names}) if names != "" else ""
-		defer delete(partial)
-		reason := strings.concatenate({": ", m.detail}) if m.detail != "" else ""
-		defer delete(reason)
-		set_status(c, .Stopped, "Stopped", reason, partial)
+		set_status(c, .Stopped, "Stopped", reason)
 	case wire.OUTCOME_CHANGED_NOTHING:
 		set_status(c, .Nothing, "Changed nothing")
 	case:
-		delete(c.failure)
-		c.failure = one_line(m.detail)
-		reason := strings.concatenate({": ", m.detail}) if m.detail != "" else ""
-		defer delete(reason)
-		partial := strings.concatenate({" - partial changes: ", names}) if names != "" else ""
-		defer delete(partial)
-		set_status(c, .Failed, "Failed", reason, partial)
+		set_status(c, .Failed, "Failed", reason)
 	}
 	changed(c)
 	return true
-}
-
-// change_names lists what a turn changed, once each and in order, as "a, b, c and 2 more". The caller owns it.
-@(private)
-change_names :: proc(changes: []wire.Change_Entry) -> string {
-	seen := make([dynamic]string)
-	defer {
-		for name in seen {
-			delete(name)
-		}
-		delete(seen)
-	}
-	for entry in changes {
-		name := one_line(entry.name)
-		duplicate := name == ""
-		for other in seen {
-			duplicate ||= other == name
-		}
-		if duplicate {
-			delete(name)
-		} else {
-			append(&seen, name)
-		}
-	}
-	listed := seen[:min(len(seen), MAX_LISTED_CHANGES)]
-	out := strings.join(listed, ", ")
-	if len(seen) == len(listed) {
-		return out
-	}
-	defer delete(out)
-	more := strings.builder_make()
-	defer strings.builder_destroy(&more)
-	strings.write_string(&more, out)
-	strings.write_string(&more, " and ")
-	strings.write_int(&more, len(seen) - len(listed))
-	strings.write_string(&more, " more")
-	return strings.clone(strings.to_string(more))
 }
 
 // set_status makes the parts, joined, the status, cleaned to one line and cut to MAX_STATUS_BYTES.

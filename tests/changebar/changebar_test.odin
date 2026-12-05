@@ -44,9 +44,17 @@ teardown :: proc(r: ^Rig) {
 	changebar.destroy(&r.b)
 }
 
-entry :: proc(kind: u8, name: string, surface: u8 = wire.SURFACE_EXTENSION) -> wire.Change_Entry {
-	return {surface = surface, name = name, kind = kind}
+entry :: proc(kind: u8, name: string, surface: u8 = wire.SURFACE_EXTENSION, title := "") -> wire.Change_Entry {
+	return {surface = surface, name = name, title = title, kind = kind}
 }
+
+// titled is a change to an extension the core knows by a display title.
+titled :: proc(kind: u8, name, title: string) -> wire.Change_Entry {
+	return entry(kind, name, title = title)
+}
+
+// NOT_SAVED is the line that says the changes are not saved until Keep, and what waits until the user decides.
+NOT_SAVED :: "Not saved until Keep. Asks and Quit wait."
 
 // result is a turn result the core reports with the session open.
 result :: proc(outcome: u8, changes: ..wire.Change_Entry) -> wire.Turn_Result {
@@ -58,7 +66,7 @@ result :: proc(outcome: u8, changes: ..wire.Change_Entry) -> wire.Turn_Result {
 row_texts :: proc(r: ^Rig) -> string {
 	texts := make([]string, len(changebar.lines(&r.b)), context.temp_allocator)
 	for row, i in changebar.lines(&r.b) {
-		texts[i] = row.text
+		texts[i] = row.text if row.detail == "" else strings.concatenate({row.text, " (", row.detail, ")"}, context.temp_allocator)
 	}
 	return strings.join(texts, " | ", context.temp_allocator)
 }
@@ -90,14 +98,14 @@ a_turn_that_changed_things_names_each_one_and_offers_keep_and_undo :: proc(t: ^t
 		entry(wire.CHANGE_REMOVED, "layout", wire.SURFACE_LAYOUT),
 	)))
 	testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.Pending)
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock, weather | Updated starter | Removed layout")
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Created weather | Updated starter | Removed layout | " + NOT_SAVED)
 	testing.expect(t, changebar.enabled(&r.b, .Keep))
 	testing.expect(t, changebar.enabled(&r.b, .Undo))
 	testing.expect(t, changebar.height(&r.b) > 0)
 }
 
 @(test)
-a_long_list_of_names_is_counted_and_a_name_is_listed_once :: proc(t: ^testing.T) {
+a_long_list_of_changes_is_counted_and_a_change_is_listed_once :: proc(t: ^testing.T) {
 	r: Rig
 	setup(&r)
 	defer teardown(&r)
@@ -108,8 +116,81 @@ a_long_list_of_names_is_counted_and_a_name_is_listed_once :: proc(t: ^testing.T)
 		entry(wire.CHANGE_CREATED, "c"),
 		entry(wire.CHANGE_CREATED, "d"),
 		entry(wire.CHANGE_CREATED, "e"),
+		entry(wire.CHANGE_CREATED, "f"),
 	))
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created a, b, c and 2 more")
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created a | Created b | Created c | Created d | and 2 more | " + NOT_SAVED)
+	// The same name changed two ways is two changes.
+	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "a"), entry(wire.CHANGE_UPDATED, "a")))
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created a | Updated a | " + NOT_SAVED)
+}
+
+@(test)
+a_change_is_named_by_the_display_title_with_the_slug_beside_it :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
+		titled(wire.CHANGE_CREATED, "claudeusage", "Claude usage - Pro"),
+		titled(wire.CHANGE_UPDATED, "starter", "Ask for a widget"),
+		titled(wire.CHANGE_REMOVED, "clock", "Clock"),
+	))
+	testing.expect_value(
+		t,
+		row_texts(&r),
+		"Changed on disk | Created Claude usage - Pro (claudeusage) | Updated Ask for a widget (starter) | Removed Clock (clock) | " + NOT_SAVED,
+	)
+	// The title is the row's text and the slug is its secondary text, so the slug is drawn quieter beside it.
+	rows := changebar.lines(&r.b)
+	testing.expect_value(t, rows[1].text, "Created Claude usage - Pro")
+	testing.expect_value(t, rows[1].detail, "claudeusage")
+}
+
+@(test)
+a_change_with_no_title_falls_back_to_its_slug_and_repeats_nothing :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
+		entry(wire.CHANGE_CREATED, "claudeusage"),
+		titled(wire.CHANGE_UPDATED, "starter", "starter"),
+		entry(wire.CHANGE_UPDATED, "AGENTS.md", wire.SURFACE_INSTRUCTIONS),
+		titled(wire.CHANGE_CREATED, "blank", " \n "),
+	))
+	testing.expect_value(
+		t,
+		row_texts(&r),
+		"Changed on disk | Created claudeusage | Created blank | Updated starter | Updated AGENTS.md | " + NOT_SAVED,
+	)
+	for row in changebar.lines(&r.b)[1:5] {
+		testing.expect_value(t, row.detail, "")
+	}
+}
+
+@(test)
+a_title_from_the_core_is_shown_on_one_line :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, titled(wire.CHANGE_CREATED, "clock", "Two\nline\x00 title")))
+	testing.expect_value(t, changebar.lines(&r.b)[1].text, "Created Two line title")
+}
+
+@(test)
+the_bar_says_the_changes_are_not_saved_until_keep_and_what_waits :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "clock")))
+	rows := changebar.lines(&r.b)
+	testing.expect_value(t, rows[len(rows) - 1].text, NOT_SAVED)
+	// It is one line, and it fits the bar, so it is not cut.
+	testing.expect(t, f32(len(NOT_SAVED)) * 7 < WIDTH - 2 * tokens.FIELD_INSET - 2 * tokens.FIELD_PADDING_X - tokens.STATUS_DOT - tokens.STATUS_GAP)
+	// It stays while the core answers, and goes once the decision is made.
+	testing.expect(t, changebar.press(&r.b, .Keep))
+	testing.expect(t, strings.contains(row_texts(&r), "Not saved"))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = true})
+	testing.expect(t, !strings.contains(row_texts(&r), "Not saved"))
 }
 
 @(test)
@@ -118,7 +199,7 @@ a_name_from_disk_is_shown_on_one_line :: proc(t: ^testing.T) {
 	setup(&r)
 	defer teardown(&r)
 	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "two\nlines\x00")))
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created two lines")
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created two lines | " + NOT_SAVED)
 }
 
 @(test)
@@ -143,7 +224,7 @@ a_failed_turn_shows_its_partial_changes_and_keeps_both_buttons :: proc(t: ^testi
 	defer teardown(&r)
 	changebar.apply(&r.b, result(wire.OUTCOME_FAILED, entry(wire.CHANGE_CREATED, "clock")))
 	testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.Pending)
-	testing.expect_value(t, row_texts(&r), "Failed - partial changes on disk | Created clock")
+	testing.expect_value(t, row_texts(&r), "Partial changes on disk | Created clock | " + NOT_SAVED)
 	testing.expect_value(t, changebar.lines(&r.b)[0].tone, changebar.Tone.Failed)
 	testing.expect(t, changebar.enabled(&r.b, .Keep))
 	testing.expect(t, changebar.enabled(&r.b, .Undo))
@@ -155,7 +236,7 @@ a_failed_turn_whose_diff_could_not_be_read_still_offers_the_decision :: proc(t: 
 	setup(&r)
 	defer teardown(&r)
 	changebar.apply(&r.b, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, can_keep = true, can_undo = true})
-	testing.expect_value(t, row_texts(&r), "Failed - the changes could not be read")
+	testing.expect_value(t, row_texts(&r), "The changes could not be read | " + NOT_SAVED)
 	testing.expect(t, changebar.enabled(&r.b, .Undo))
 }
 
@@ -207,7 +288,7 @@ pressing_a_button_sends_the_action_and_turns_the_buttons_off_until_the_core_answ
 	testing.expect(t, changebar.shown(&r.b, .Undo))
 	testing.expect(t, !changebar.enabled(&r.b, .Undo))
 	testing.expect(t, !changebar.enabled(&r.b, .Keep))
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Undoing the changes…")
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | " + NOT_SAVED + " | Undoing the changes…")
 	// A second press while the core has not answered sends nothing.
 	testing.expect(t, !changebar.press(&r.b, .Undo))
 	testing.expect(t, !changebar.press(&r.b, .Keep))
@@ -223,29 +304,137 @@ a_press_no_wire_carried_leaves_the_decision_open_and_says_so :: proc(t: ^testing
 	r.connected = false
 	testing.expect(t, !changebar.press(&r.b, .Keep))
 	testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.Pending)
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Not sent: the core is not connected")
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | " + NOT_SAVED + " | Not sent: the core is not connected")
 	r.connected = true
 	testing.expect(t, changebar.press(&r.b, .Keep))
 	// The notice is replaced, not stacked.
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Keeping the changes…")
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | " + NOT_SAVED + " | Keeping the changes…")
 }
 
 @(test)
-a_kept_or_undone_turn_ends_the_decision_with_what_happened :: proc(t: ^testing.T) {
-	for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+a_kept_or_undone_turn_ends_the_decision_with_rows_that_say_what_happened :: proc(t: ^testing.T) {
+	Case :: struct {
+		action: u8,
+		want:   string,
+	}
+	for c in ([?]Case {
+			{wire.ACTION_KEEP, "Kept new Claude usage - Pro (claudeusage) | Kept changes to Ask for a widget (starter) | Kept removal of Clock (clock)"},
+			{wire.ACTION_UNDO, "Removed Claude usage - Pro (claudeusage) | Reverted Ask for a widget (starter) | Restored Clock (clock)"},
+		}) {
 		r: Rig
 		setup(&r)
 		defer teardown(&r)
-		changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "clock")))
-		testing.expect(t, changebar.press(&r.b, .Keep if action == wire.ACTION_KEEP else .Undo))
-		changebar.apply(&r.b, wire.Change_Action_Result{action = action, ok = true})
+		changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
+			titled(wire.CHANGE_CREATED, "claudeusage", "Claude usage - Pro"),
+			titled(wire.CHANGE_UPDATED, "starter", "Ask for a widget"),
+			titled(wire.CHANGE_REMOVED, "clock", "Clock"),
+		))
+		testing.expect(t, changebar.press(&r.b, .Keep if c.action == wire.ACTION_KEEP else .Undo))
+		changebar.apply(&r.b, wire.Change_Action_Result{action = c.action, ok = true})
 		testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.Closed)
-		want := "Kept the changes" if action == wire.ACTION_KEEP else "Undid the changes"
-		testing.expect_value(t, row_texts(&r), want)
+		testing.expect_value(t, row_texts(&r), c.want)
 		testing.expect_value(t, changebar.lines(&r.b)[0].tone, changebar.Tone.Changed)
+		testing.expect_value(t, changebar.lines(&r.b)[1].tone, changebar.Tone.None)
 		testing.expect(t, !changebar.shown(&r.b, .Keep))
 		testing.expect(t, !changebar.shown(&r.b, .Undo))
 	}
+}
+
+@(test)
+a_decided_row_falls_back_to_the_slug_and_a_turn_with_no_readable_diff_to_a_plain_row :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "claudeusage")))
+	testing.expect(t, changebar.press(&r.b, .Undo))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
+	testing.expect_value(t, row_texts(&r), "Removed claudeusage")
+
+	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	changebar.apply(&r.b, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, can_keep = true, can_undo = true})
+	testing.expect(t, changebar.press(&r.b, .Keep))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = true})
+	testing.expect_value(t, row_texts(&r), "Kept the changes")
+	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	changebar.apply(&r.b, wire.Turn_Result{outcome = wire.OUTCOME_STOPPED, can_keep = true, can_undo = true})
+	testing.expect(t, changebar.press(&r.b, .Undo))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
+	testing.expect_value(t, row_texts(&r), "Undid the changes")
+}
+
+@(test)
+a_long_list_of_decided_changes_is_counted :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
+		entry(wire.CHANGE_CREATED, "a"),
+		entry(wire.CHANGE_CREATED, "b"),
+		entry(wire.CHANGE_CREATED, "c"),
+		entry(wire.CHANGE_CREATED, "d"),
+		entry(wire.CHANGE_CREATED, "e"),
+		entry(wire.CHANGE_CREATED, "f"),
+	))
+	testing.expect(t, changebar.press(&r.b, .Undo))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
+	testing.expect_value(t, row_texts(&r), "Removed a | Removed b | Removed c | Removed d | and 2 more")
+}
+
+@(test)
+widgets_from_the_open_change_session_are_marked_until_it_is_decided :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
+		entry(wire.CHANGE_CREATED, "clock"),
+		entry(wire.CHANGE_UPDATED, "starter"),
+		entry(wire.CHANGE_REMOVED, "weather"),
+		entry(wire.CHANGE_CREATED, "notes", wire.SURFACE_RECIPES),
+		entry(wire.CHANGE_CREATED, "layout", wire.SURFACE_LAYOUT),
+	))
+	marks := changebar.widget_marks(&r.b)
+	// Only an extension that is still there is a widget the user is deciding about: not a removed one, not a file.
+	testing.expect_value(t, len(marks), 2)
+	testing.expect_value(t, marks[0], changebar.Widget_Mark{"clock", .New})
+	testing.expect_value(t, marks[1], changebar.Widget_Mark{"starter", .Edited})
+
+	// An action under way, and a refusal that leaves the session open, keep the marks.
+	testing.expect(t, changebar.press(&r.b, .Keep))
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 2)
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = false, open = true, detail = "HEAD moved"})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 2)
+
+	// Keep ends them.
+	testing.expect(t, changebar.press(&r.b, .Keep))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = true})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
+}
+
+@(test)
+the_marks_end_with_every_way_the_session_stops_being_open :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "clock")))
+	testing.expect(t, changebar.press(&r.b, .Undo))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
+
+	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "clock")))
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 1)
+	// The next accepted turn, a failed action on a completed session and a core that went away all end the decision.
+	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "clock")))
+	testing.expect(t, changebar.press(&r.b, .Keep))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = false, open = false, detail = "gone"})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
+	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, entry(wire.CHANGE_CREATED, "clock")))
+	testing.expect(t, changebar.core_lost(&r.b))
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
 }
 
 @(test)
@@ -257,12 +446,12 @@ a_refused_action_with_the_session_still_open_shows_the_refusal_beside_the_change
 	testing.expect(t, changebar.press(&r.b, .Undo))
 	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true, detail = "cannot undo: HEAD moved"})
 	testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.Pending)
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Undo failed: cannot undo: HEAD moved")
-	testing.expect_value(t, changebar.lines(&r.b)[2].tone, changebar.Tone.Failed)
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | " + NOT_SAVED + " | Undo failed: cannot undo: HEAD moved")
+	testing.expect_value(t, changebar.lines(&r.b)[3].tone, changebar.Tone.Failed)
 	// It can be tried again, and a second refusal replaces the first.
 	testing.expect(t, changebar.press(&r.b, .Undo))
 	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = false, open = true, detail = "still moved"})
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Undo failed: still moved")
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | " + NOT_SAVED + " | Undo failed: still moved")
 }
 
 @(test)
@@ -338,7 +527,7 @@ the_bar_draws_its_rows_and_buttons_and_a_press_at_a_button_presses_it :: proc(t:
 			append(&texts, run.text)
 		}
 	}
-	testing.expect_value(t, strings.join(texts[:], "|", context.temp_allocator), "Changed on disk|Created clock|Keep|Undo")
+	testing.expect_value(t, strings.join(texts[:], "|", context.temp_allocator), "Changed on disk|Created clock|" + NOT_SAVED + "|Keep|Undo")
 
 	keep, undo := changebar.button_rect(&r.b, top, .Keep), changebar.button_rect(&r.b, top, .Undo)
 	testing.expect(t, keep.w > 0 && keep.h > 0 && undo.w > 0)
@@ -359,6 +548,50 @@ the_bar_draws_its_rows_and_buttons_and_a_press_at_a_button_presses_it :: proc(t:
 	undo = changebar.button_rect(&r.b, top, .Undo)
 	testing.expect(t, changebar.click(&r.b, top, undo.x + undo.w / 2, undo.y + undo.h / 2))
 	testing.expect_value(t, len(r.sent), 1)
+}
+
+@(test)
+the_slug_is_drawn_quieter_beside_the_title_and_the_title_gives_way_first :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, titled(wire.CHANGE_CREATED, "claudeusage", "Claude usage - Pro")))
+	list: draw.Draw_List
+	defer draw.destroy(&list)
+	changebar.emit(&r.b, 0, WIDTH, &list)
+	title, slug: draw.Glyph_Run
+	found_title, found_slug := false, false
+	for op in list.ops {
+		if run, ok := op.(draw.Glyph_Run); ok {
+			switch run.text {
+			case "Created Claude usage - Pro":
+				title, found_title = run, true
+			case "claudeusage":
+				slug, found_slug = run, true
+			}
+		}
+	}
+	testing.expect(t, found_title && found_slug)
+	testing.expect_value(t, title.fill, draw.Fill.Text)
+	testing.expect_value(t, slug.fill, draw.Fill.Text_Secondary)
+	// The slug starts after the title, on the same baseline, and fits the bar.
+	testing.expect(t, slug.x >= title.x + title.width)
+	testing.expect_value(t, slug.baseline, title.baseline)
+	testing.expect(t, slug.x + slug.width <= WIDTH - tokens.FIELD_INSET)
+
+	// A title too long for the bar is cut, and the slug is still drawn in full after it.
+	changebar.apply(&r.b, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, titled(wire.CHANGE_CREATED, "claudeusage", strings.repeat("w", 100, context.temp_allocator))))
+	draw.clear(&list)
+	changebar.emit(&r.b, 0, WIDTH, &list)
+	cut, whole := false, false
+	for op in list.ops {
+		if run, ok := op.(draw.Glyph_Run); ok {
+			cut ||= run.ellipsis && run.x + run.width <= WIDTH - tokens.FIELD_INSET
+			whole ||= run.text == "claudeusage" && run.x + run.width <= WIDTH - tokens.FIELD_INSET
+		}
+	}
+	testing.expect(t, cut && whole)
 }
 
 @(test)
@@ -390,4 +623,16 @@ the_bar_says_when_it_changes :: proc(t: ^testing.T) {
 	testing.expect(t, r.changed > before)
 	before = r.changed
 	testing.expect(t, !changebar.press(&r.b, .Keep) || r.changed > before)
+}
+
+@(test)
+a_known_empty_final_diff_clears_live_membership :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, wire.Session_Changes{changes = {entry(wire.CHANGE_CREATED, "clock")}})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 1)
+	changebar.apply(&r.b, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED_NOTHING})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
+	testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.None)
 }

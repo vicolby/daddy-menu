@@ -137,8 +137,19 @@ arrange :: proc(c: ^Composer, width: f32) -> (g: Geometry, rows: [dynamic]Line) 
 	g.field.h = f32(min(len(rows), MAX_LINES)) * line + 2 * tokens.FIELD_PADDING_Y
 	g.status = {g.text_x, g.field.y + g.field.h + tokens.FIELD_STATUS_GAP, g.inner_width, label.ascent + label.descent + label.leading}
 	g.status_ascent = label.ascent
+	// A status that says nothing takes no row, so nothing is left between the field and what is under it.
+	if !has_status(c) {
+		g.height = g.field.y + g.field.h + tokens.FIELD_INSET
+		return
+	}
 	g.height = g.status.y + g.status.h + tokens.FIELD_INSET
 	return
+}
+
+// has_status is whether the status line says anything, and so takes its row.
+has_status :: proc(c: ^Composer) -> bool {
+	line := status(c)
+	return line.tone != .None && line.text != ""
 }
 
 height :: proc(c: ^Composer, width: f32 = -1) -> f32 {
@@ -236,7 +247,7 @@ emit_region :: proc(data: rawptr, width: f32, list: ^draw.Draw_List) {
 @(private)
 emit_status :: proc(c: ^Composer, g: Geometry, list: ^draw.Draw_List) {
 	line := status(c)
-	if line.tone == .None || line.text == "" {
+	if !has_status(c) {
 		return
 	}
 	dot := min(tokens.STATUS_DOT, g.status.h)
@@ -289,8 +300,6 @@ dot_fill :: proc(tone: Tone) -> draw.Fill {
 		return .Status_Unavailable
 	case .Running:
 		return .Focus
-	case .Changed:
-		return .Status_Ok
 	case .Failed:
 		return .Failure
 	}

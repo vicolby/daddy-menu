@@ -11,6 +11,7 @@ import "core:strings"
 import "core:sync"
 import "../changebar"
 import "../composer"
+import "../kit"
 import "../popover"
 import "../retained"
 import wire "../wire"
@@ -136,7 +137,23 @@ drain :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer = nil, b: ^ch
 		}
 		discard(item)
 	}
+	if b != nil {
+		changed |= mark_widgets(s, b)
+	}
 	return
+}
+
+// mark_widgets makes the store's badges the open change session's: the widgets it created or changed say they are not kept
+// yet, until the bar decides.
+@(private)
+mark_widgets :: proc(s: ^retained.Store, b: ^changebar.Bar) -> bool {
+	widgets := changebar.widget_marks(b)
+	marks := make([]retained.Mark, len(widgets), context.temp_allocator)
+	for w, n in widgets {
+		label := kit.NOT_KEPT_NEW if w.mark == .New else kit.NOT_KEPT_EDITED
+		marks[n] = {widget = w.id, label = label}
+	}
+	return retained.set_marks(s, marks)
 }
 
 // apply is one widget message's effect on the store, and whether it changed anything.

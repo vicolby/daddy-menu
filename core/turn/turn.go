@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/changesession"
@@ -22,6 +23,13 @@ type Sender interface {
 	Send(msg any) error
 }
 
+// Titles names the widgets of changed extensions for the turn result. A *registry.Registry is one.
+type Titles interface {
+	// Titles returns the display title of each of the extensions ids names that has one. An extension the source does
+	// not know, or whose widget has no title, is left out.
+	Titles(ctx context.Context, ids []string) map[string]string
+}
+
 // Config is what a Runner needs.
 type Config struct {
 	// Workspace is the extension workspace: the change session's subject and the agent's working directory.
@@ -29,6 +37,9 @@ type Config struct {
 	Sessions  changesession.Adapter
 	Agent     agent.Agent
 	Out       Sender
+	// Titles, when set, supplies the display title each changed extension is reported with. Without it, or for an
+	// extension it has no title for, the result carries the extension's id alone.
+	Titles Titles
 }
 
 // Runner runs at most one turn at a time on one workspace.
@@ -42,6 +53,7 @@ type Runner struct {
 	cancel    context.CancelFunc
 	stopped   bool
 	pending   changesession.Session
+	active    changesession.Session
 	sessionID string
 }
 
@@ -97,11 +109,11 @@ func (r *Runner) submit(ctx context.Context, text string) {
 	}
 	go func() {
 		defer cancel()
-		r.run(runCtx, text)
+		r.run(ctx, runCtx, text)
 	}()
 }
 
-func (r *Runner) run(ctx context.Context, text string) {
+func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	defer r.wg.Done()
 
 	session, err := r.cfg.Sessions.Begin(r.cfg.Workspace)
@@ -113,12 +125,15 @@ func (r *Runner) run(ctx context.Context, text string) {
 		r.mu.Unlock()
 		return
 	}
+	r.mu.Lock()
+	r.active = session
 	r.send(wire.TurnStatus{State: wire.TurnAccepted})
+	r.mu.Unlock()
 
 	r.mu.Lock()
 	sessionID := r.sessionID
 	r.mu.Unlock()
-	end := r.cfg.Agent.Run(ctx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
+	end := r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
 		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
 	})
 
@@ -127,6 +142,7 @@ func (r *Runner) run(ctx context.Context, text string) {
 	for _, c := range changes {
 		result.Changes = append(result.Changes, entry(c))
 	}
+	r.title(ctx, result.Changes)
 	switch {
 	case changesErr != nil:
 		// The session cannot say what changed, so the turn says nothing about it and leaves the user the choice.
@@ -159,9 +175,45 @@ func (r *Runner) run(ctx context.Context, text string) {
 	}
 	result.CanKeep, result.CanUndo = open, open
 	r.cancel = nil
+	r.active = nil
 	r.running = false
 	r.send(result)
 	r.mu.Unlock()
+}
+
+// title waits for each changed extension's rendered display title. An extension without a known title uses its id.
+// The core's lifetime bounds the lookup: Stop cancels the agent, not the builds that name its partial changes.
+func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
+	if r.cfg.Titles == nil {
+		return
+	}
+	var ids []string
+	for _, c := range changes {
+		if c.Surface == wire.SurfaceExtension {
+			ids = append(ids, c.Name)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	titles := r.cfg.Titles.Titles(ctx, ids)
+	for i, c := range changes {
+		if c.Surface == wire.SurfaceExtension {
+			changes[i].Title = cleanTitle(titles[c.Name])
+		}
+	}
+}
+
+// cleanTitle is a title made safe to show on one line: line breaks, tabs and other control characters become spaces,
+// invalid UTF-8 becomes U+FFFD, runs of spaces collapse, the ends are trimmed, and a cut at wire.MaxTitleRunes lands
+// between characters.
+func cleanTitle(title string) string {
+	title = strings.ToValidUTF8(title, "\uFFFD")
+	title = strings.Join(strings.FieldsFunc(title, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
+	if runes := []rune(title); len(runes) > wire.MaxTitleRunes {
+		title = strings.TrimSpace(string(runes[:wire.MaxTitleRunes]))
+	}
+	return title
 }
 
 // stop requests cancellation without dropping the change session or unlocking the next turn.
@@ -269,4 +321,23 @@ func kind(k changesession.Kind) uint8 {
 		return wire.ChangeRemoved
 	}
 	return wire.ChangeUpdated
+}
+
+// WorkspaceChanged publishes the active session's membership at the registry refresh boundary.
+// An unreadable diff sends no update, preserving the shell's last known membership.
+func (r *Runner) WorkspaceChanged() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active == nil {
+		return nil
+	}
+	changes, err := r.active.Changes()
+	if err != nil {
+		return nil
+	}
+	entries := make([]wire.ChangeEntry, 0, len(changes))
+	for _, c := range changes {
+		entries = append(entries, entry(c))
+	}
+	return r.cfg.Out.Send(wire.SessionChanges{Changes: entries})
 }

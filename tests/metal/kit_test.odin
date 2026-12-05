@@ -65,6 +65,15 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 	for banner in kit.Core_Banner {
 		append(&scenes, Scene{kit.CORE_BANNER_NAMES[banner], kit.banner_tree(banner, "the core stopped 8 times in a row")})
 	}
+	// A widget of the open change session carries its mark as a badge on its card.
+	for label, name in ([?]string{kit.NOT_KEPT_NEW, kit.NOT_KEPT_EDITED}) {
+		card := treegen.encode({{key = 1, kind = .Card, parent = -1, text = "Clock"}, {key = 2, kind = .Text, parent = 0, text = "12:00"}})
+		defer delete(card)
+		view, _ := abi.decode(card)
+		defer abi.destroy(view)
+		marked, _ := kit.marked_tree(view, label)
+		append(&scenes, Scene{"not-kept-new" if name == 0 else "not-kept-edited", marked})
+	}
 	return
 }
 

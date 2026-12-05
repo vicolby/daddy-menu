@@ -111,24 +111,51 @@ emit_row :: proc(b: ^Bar, g: Geometry, row: Row, y: f32, list: ^draw.Draw_List) 
 	x += indent
 	room = max(room - indent, 0)
 
-	text, ellipsis := row.text, false
-	shown_width := b.m.width(b.m.data, text, .Label)
-	if shown_width > room {
-		cut := b.m.width(b.m.data, tokens.ELLIPSIS, .Label)
-		text = text[:b.m.fit(b.m.data, text, .Label, max(room - cut, 0))]
-		ellipsis = true
-		shown_width = b.m.width(b.m.data, text, .Label) + cut
+	// The detail is the quieter text after the row's own, and it keeps its room: a text too long for the bar gives way
+	// first, and a detail longer than half of it is cut too.
+	detail, detail_cut, detail_width := "", false, f32(0)
+	gap := f32(0)
+	if row.detail != "" {
+		gap = tokens.STATUS_GAP
+		detail, detail_cut, detail_width = fitted(b, row.detail, max(room / 2 - gap, 0))
 	}
+	text, ellipsis, text_width := fitted(b, row.text, max(room - detail_width - gap, 0))
 	append(&list.ops, draw.Glyph_Run {
 		text     = text,
 		style    = .Label,
 		ellipsis = ellipsis,
 		x        = x,
 		baseline = y + g.ascent,
-		width    = shown_width,
+		width    = text_width,
 		fill     = .Text if row.tone == .None else .Text_Secondary,
 		clip     = layout.Rect{g.text_x, y, g.inner_width, g.row_height},
 	})
+	if detail != "" {
+		append(&list.ops, draw.Glyph_Run {
+			text     = detail,
+			style    = .Label,
+			ellipsis = detail_cut,
+			x        = x + text_width + gap,
+			baseline = y + g.ascent,
+			width    = detail_width,
+			fill     = .Text_Secondary,
+			clip     = layout.Rect{g.text_x, y, g.inner_width, g.row_height},
+		})
+	}
+}
+
+// fitted is text cut to fit room points, with an ellipsis when it was cut, and the width it takes.
+@(private)
+fitted :: proc(b: ^Bar, text: string, room: f32) -> (shown: string, ellipsis: bool, width: f32) {
+	shown = text
+	width = b.m.width(b.m.data, text, .Label)
+	if width > room {
+		cut := b.m.width(b.m.data, tokens.ELLIPSIS, .Label)
+		shown = text[:b.m.fit(b.m.data, text, .Label, max(room - cut, 0))]
+		ellipsis = true
+		width = b.m.width(b.m.data, shown, .Label) + cut
+	}
+	return
 }
 
 @(private)

@@ -5,10 +5,12 @@ import "core:testing"
 import "../../shell/changebar"
 import "../../shell/composer"
 import "../../shell/draw"
+import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/retained"
 import "../../shell/session"
 import "../../shell/wire"
+import "../treegen"
 
 // Rig is a composer with a host that accepts every submit, a store, and the inbox between the wire and them.
 Rig :: struct {
@@ -144,6 +146,7 @@ Bar_Rig :: struct {
 	using rig: Rig,
 	bar:       changebar.Bar,
 	actions:   [dynamic]u8,
+	painter:   draw.Recording_Painter,
 }
 
 bar_setup :: proc(r: ^Bar_Rig) {
@@ -157,6 +160,7 @@ bar_setup :: proc(r: ^Bar_Rig) {
 
 bar_teardown :: proc(r: ^Bar_Rig) {
 	delete(r.actions)
+	draw.destroy_recording(&r.painter)
 	changebar.destroy(&r.bar)
 	teardown(&r.rig)
 }
@@ -172,7 +176,8 @@ a_turn_result_reaches_the_composer_and_the_bar_and_an_action_answer_reaches_the_
 	session.push(&r.inbox, wire.Turn_Status{state = wire.TURN_ACCEPTED})
 	session.push(&r.inbox, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
 	testing.expect(t, session.drain(&r.inbox, &r.store, &r.c, &r.bar))
-	testing.expect_value(t, composer.status(&r.c).text, "Changed clock")
+	// The bar says what changed, so the composer has nothing stale to say about it.
+	testing.expect_value(t, composer.status(&r.c).text, "")
 	testing.expect_value(t, changebar.phase(&r.bar), changebar.Phase.Pending)
 	testing.expect(t, changebar.press(&r.bar, .Undo))
 	testing.expect_value(t, r.actions[0], wire.ACTION_UNDO)
@@ -180,9 +185,79 @@ a_turn_result_reaches_the_composer_and_the_bar_and_an_action_answer_reaches_the_
 	session.push(&r.inbox, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
 	testing.expect(t, session.drain(&r.inbox, &r.store, &r.c, &r.bar))
 	testing.expect_value(t, changebar.phase(&r.bar), changebar.Phase.Closed)
-	testing.expect_value(t, changebar.lines(&r.bar)[0].text, "Undid the changes")
-	// The turn's changes are back where they were, so the composer no longer says the turn changed something.
+	testing.expect_value(t, changebar.lines(&r.bar)[0].text, "Removed clock")
 	testing.expect_value(t, composer.status(&r.c).text, "")
+}
+
+tree_of :: proc(title: string) -> []byte {
+	return treegen.encode({{key = 1, kind = .Card, parent = -1, text = title}})
+}
+
+has_text :: proc(r: ^Bar_Rig, text: string) -> bool {
+	retained.set_visible(&r.store, true)
+	retained.repaint(&r.store)
+	_ = retained.paint(&r.store, draw.recording_painter(&r.painter))
+	for op in r.painter.last.list.ops {
+		if run, ok := op.(draw.Glyph_Run); ok && run.text == text {
+			return true
+		}
+	}
+	return false
+}
+
+@(test)
+widgets_of_the_open_change_session_are_marked_until_it_is_decided :: proc(t: ^testing.T) {
+	r: Bar_Rig
+	bar_setup(&r)
+	defer bar_teardown(&r)
+	retained.set_width(&r.store, 400)
+	started(&r)
+	changes := make([]wire.Change_Entry, 2)
+	changes[0] = {surface = wire.SURFACE_EXTENSION, name = strings.clone("clock"), kind = wire.CHANGE_CREATED}
+	changes[1] = {surface = wire.SURFACE_EXTENSION, name = strings.clone("weather"), kind = wire.CHANGE_UPDATED}
+	session.push(&r.inbox, wire.Widget_Tree{extension_id = strings.clone("clock"), tree = tree_of("Clock")})
+	session.push(&r.inbox, wire.Widget_Tree{extension_id = strings.clone("weather"), tree = tree_of("Weather")})
+	session.push(&r.inbox, wire.Widget_Tree{extension_id = strings.clone("notes"), tree = tree_of("Notes")})
+	session.push(&r.inbox, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
+	testing.expect(t, session.drain(&r.inbox, &r.store, &r.c, &r.bar))
+	testing.expect(t, has_text(&r, kit.NOT_KEPT_NEW))
+	testing.expect(t, has_text(&r, kit.NOT_KEPT_EDITED))
+	sum, _ := retained.summary(&r.store, "notes")
+	testing.expect_value(t, sum.nodes, 1)
+
+	// Keep clears the marks: the widgets are the user's now.
+	session.push(&r.inbox, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = true})
+	testing.expect(t, session.drain(&r.inbox, &r.store, &r.c, &r.bar))
+	for id in ([?]string{"clock", "weather"}) {
+		sum, _ = retained.summary(&r.store, id)
+		testing.expect_value(t, sum.nodes, 1)
+	}
+}
+
+@(test)
+a_refused_decision_keeps_the_marks_and_a_core_that_goes_away_drops_them :: proc(t: ^testing.T) {
+	r: Bar_Rig
+	bar_setup(&r)
+	defer bar_teardown(&r)
+	started(&r)
+	changes := make([]wire.Change_Entry, 1)
+	changes[0] = {surface = wire.SURFACE_EXTENSION, name = strings.clone("clock"), kind = wire.CHANGE_CREATED}
+	session.push(&r.inbox, wire.Widget_Tree{extension_id = strings.clone("clock"), tree = tree_of("Clock")})
+	session.push(&r.inbox, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes, can_keep = true, can_undo = true})
+	_ = session.drain(&r.inbox, &r.store, &r.c, &r.bar)
+	sum, _ := retained.summary(&r.store, "clock")
+	testing.expect_value(t, sum.nodes, 3)
+
+	testing.expect(t, changebar.press(&r.bar, .Keep))
+	session.push(&r.inbox, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = false, open = true, detail = strings.clone("tree moved")})
+	_ = session.drain(&r.inbox, &r.store, &r.c, &r.bar)
+	sum, _ = retained.summary(&r.store, "clock")
+	testing.expect_value(t, sum.nodes, 3)
+
+	session.push_core_change(&r.inbox, .Down, "crashed")
+	_ = session.drain(&r.inbox, &r.store, &r.c, &r.bar)
+	sum, _ = retained.summary(&r.store, "clock")
+	testing.expect_value(t, sum.nodes, 1)
 }
 
 @(test)

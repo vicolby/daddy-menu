@@ -166,7 +166,7 @@ The user's choice to return the extension workspace to its state before a turn, 
 _Avoid_: rollback, revert, reject
 
 **Keep/Undo bar**:
-The popover control that reports what a turn actually changed on disk and offers Keep and Undo.
+The popover control that reports what a turn actually changed on disk and offers Keep and Undo. Its titles, widget marks, and decision states follow [the turn data flow](ARCHITECTURE.md#data-flow).
 _Avoid_: diff view, approval prompt
 
 ### Defaults and guidance

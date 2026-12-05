@@ -38,7 +38,8 @@ const (
 	// KindInput is the shell sending a user interaction with a node that takes input.
 	KindInput uint16 = 13
 	// KindTurnStop is the shell canceling the current turn.
-	KindTurnStop uint16 = 14
+	KindTurnStop       uint16 = 14
+	KindSessionChanges uint16 = 15
 )
 
 // ProtocolMajor and ProtocolMinor are the protocol version this host speaks.
@@ -144,11 +145,18 @@ type TurnStatus struct {
 // Kind reports the turn status frame kind.
 func (TurnStatus) Kind() uint16 { return KindTurnStatus }
 
+// MaxTitleRunes bounds a ChangeEntry's Title, which the core cuts to that many characters.
+const MaxTitleRunes = 60
+
 // ChangeEntry is one workspace surface a turn changed.
 // Name is the extension id for SurfaceExtension and the top-level entry name for every other surface.
+// In turn results, Title is the display title of the extension's widget as the core last rendered it, one clean line of at most
+// MaxTitleRunes characters. It is empty for every other surface and for an extension the core has no title for, and
+// the shell then names the change by Name.
 type ChangeEntry struct {
 	Surface uint8
 	Name    string
+	Title   string
 	Kind    uint8
 }
 
@@ -164,6 +172,14 @@ type TurnResult struct {
 
 // Kind reports the turn result frame kind.
 func (TurnResult) Kind() uint16 { return KindTurnResult }
+
+// SessionChanges reports the active change session's live diff before registry refresh, independently of tree deduplication.
+// Changes replaces the previous membership list, including when empty. Entries carry no titles; TurnResult supplies them.
+type SessionChanges struct {
+	Changes []ChangeEntry
+}
+
+func (SessionChanges) Kind() uint16 { return KindSessionChanges }
 
 // Keep is the shell asking to keep a turn's changes.
 type Keep struct{}
@@ -276,6 +292,6 @@ func Schema() codecgen.Schema {
 			{Name: "ActionKeep", Type: codecgen.U8, Value: uint64(ActionKeep)},
 			{Name: "ActionUndo", Type: codecgen.U8, Value: uint64(ActionUndo)},
 		},
-		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}, Input{}, TurnStop{}),
+		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}, Input{}, TurnStop{}, SessionChanges{}),
 	}
 }

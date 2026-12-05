@@ -26,7 +26,7 @@ Bar_Scene :: struct {
 }
 
 created_clock :: proc() -> wire.Turn_Result {
-	@(static) changes := [?]wire.Change_Entry{{surface = wire.SURFACE_EXTENSION, name = "clock", kind = wire.CHANGE_CREATED}}
+	@(static) changes := [?]wire.Change_Entry{{surface = wire.SURFACE_EXTENSION, name = "clock", title = "Clock", kind = wire.CHANGE_CREATED}}
 	return wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes[:], can_keep = true, can_undo = true}
 }
 
@@ -36,7 +36,7 @@ bar_scenes := [?]Bar_Scene {
 		}},
 	{"changebar-mixed", proc(b: ^changebar.Bar) {
 			@(static) changes := [?]wire.Change_Entry {
-				{surface = wire.SURFACE_EXTENSION, name = "clock", kind = wire.CHANGE_CREATED},
+				{surface = wire.SURFACE_EXTENSION, name = "clock", title = "Clock", kind = wire.CHANGE_CREATED},
 				{surface = wire.SURFACE_EXTENSION, name = "weather", kind = wire.CHANGE_CREATED},
 				{surface = wire.SURFACE_EXTENSION, name = "notes", kind = wire.CHANGE_UPDATED},
 				{surface = wire.SURFACE_LAYOUT, name = "layout.toml", kind = wire.CHANGE_UPDATED},

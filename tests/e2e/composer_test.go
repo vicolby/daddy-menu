@@ -142,12 +142,13 @@ func TestTheComposerSubmitsATurnAndShowsItRunAndChangeTheWorkspace(t *testing.T)
 		t.Fatal(err)
 	}
 	line = waitComposer(t, d, `state=idle`)
-	if !strings.Contains(line, `tone=changed status="Changed NOTES.md" text=""`) {
+	// The bar says what changed, so the composer does not say it again: its status is empty and takes no row.
+	if !strings.Contains(line, `tone=none status="" text=""`) {
 		t.Fatalf("the turn changed NOTES.md but the composer says %q", line)
 	}
-	if !strings.Contains(drawn(d), `"Changed NOTES.md"`) {
-		t.Fatalf("the outcome is not drawn:\n%s", drawn(d))
-	}
+	waitBar(t, d, "phase=pending", "NOTES.md")
+	requireDrawn(t, d, "Created NOTES.md")
+	requireNotDrawn(t, d, "Changed NOTES.md")
 }
 
 func TestTheComposerSaysSoWhenATurnChangedNothing(t *testing.T) {
@@ -199,7 +200,7 @@ func TestTheComposerReportsASubmitTheCoreWillNotStart(t *testing.T) {
 	d := startComposer(t)
 	d.do("type write NOTES.md hello")
 	d.do("submit")
-	waitComposer(t, d, `tone=changed`)
+	waitBar(t, d, "phase=pending")
 	// The change is neither kept nor undone yet, so the core starts no other turn.
 	d.do("type write MORE.md hello")
 	if reply := d.do("submit"); reply != "ok sent" {
@@ -340,7 +341,7 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 	scratch := shortTemp(t)
 	pidFile, release := filepath.Join(scratch, "pid"), filepath.Join(scratch, "release")
 	staged := stageExtension(t, "clock", clockView)
-	script := "copy " + staged + " clock ; pid " + pidFile + " ; wait " + release + " ; write LATE.md should-not-exist"
+	script := "copy " + staged + " clock ; text Writing files ; pid " + pidFile + " ; wait " + release + " ; write LATE.md should-not-exist"
 	ask(t, d, script)
 	waitFile(t, pidFile)
 	// This fixture is first compiled after the agent copies it. Allow a cold
@@ -350,7 +351,8 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 		time.Sleep(20 * time.Millisecond)
 	}
 	waitWidget(t, d, "clock", "clock ", clockText)
-	waitComposer(t, d, "state=running")
+	waitComposer(t, d, `state=running tone=running status="Writing files"`)
+	requireDrawn(t, d, notKeptNew)
 	frame := fullFrame(t, d)
 	if strings.Contains(frame, `"Locked"`) || !strings.Contains(frame, `"Stop"`) {
 		t.Fatalf("busy composer should show Stop alone:\n%s", frame)
@@ -393,7 +395,7 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 	if _, err := os.Stat(filepath.Join(workspaceOf(home), "clock")); !os.IsNotExist(err) {
 		t.Fatalf("Undo left partial files: %v", err)
 	}
-	waitComposer(t, d, "tone=stopped")
+	waitComposer(t, d, `tone=none status=""`)
 }
 
 func TestTheCappedComposerCanScrollWithoutMovingTheCaret(t *testing.T) {

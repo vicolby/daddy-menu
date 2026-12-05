@@ -1,12 +1,76 @@
 package turn_test
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vicolby/daddy-menu/core/wire"
 )
+
+type waitingTitles struct {
+	entered chan context.Context
+	release chan struct{}
+}
+
+func (b *waitingTitles) Titles(ctx context.Context, _ []string) map[string]string {
+	b.entered <- ctx
+	select {
+	case <-b.release:
+		return map[string]string{"weather": "Weather now"}
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// Stop ends the agent, while the core must still name its partial changes by
+// their display titles (issue 75). Core shutdown must cancel that work instead.
+func TestTitleLookupSurvivesStopButEndsOnCoreShutdown(t *testing.T) {
+	for _, shutdown := range []bool{false, true} {
+		name := "stop"
+		if shutdown {
+			name = "shutdown"
+		}
+		t.Run(name, func(t *testing.T) {
+			book := &waitingTitles{entered: make(chan context.Context, 1), release: make(chan struct{})}
+			r := newRigTitled(t, book)
+			defer close(book.release)
+			r.submit("write weather/view/main.go package main")
+			var lookup context.Context
+			select {
+			case lookup = <-book.entered:
+			case <-time.After(hangGuard):
+				t.Fatal("the turn never requested its widget titles")
+			}
+			if shutdown {
+				r.cancel()
+				select {
+				case <-lookup.Done():
+				case <-time.After(hangGuard):
+					t.Fatal("core shutdown left the title lookup running")
+				}
+				return
+			}
+			if err := r.client.Send(wire.TurnStop{}); err != nil {
+				t.Fatal(err)
+			}
+			// The wire is ordered: a rejected submit proves Stop was handled.
+			r.submit("text another request")
+			for r.nextStatus().State != wire.TurnRejected {
+			}
+			if err := lookup.Err(); err != nil {
+				t.Fatalf("Stop discarded the pending display title: %v", err)
+			}
+			book.release <- struct{}{}
+			got := r.result()
+			if got.Outcome != wire.OutcomeStopped || got.Changes[0].Title != "Weather now" {
+				t.Fatalf("stopped turn lost its display title: %+v", got)
+			}
+		})
+	}
+}
 
 func TestATurnResultCarriesTheDisplayTitleTheCoreKnowsForEachExtension(t *testing.T) {
 	book := &titleBook{titles: map[string]string{"weather": "Weather now", "clock": "Clock"}}

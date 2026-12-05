@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 
 	"github.com/vicolby/daddy-menu/core/agent"
@@ -23,9 +22,6 @@ import (
 type Sender interface {
 	Send(msg any) error
 }
-
-// titleWait bounds how long a turn result waits for the widgets of changed extensions to be built and titled.
-const titleWait = 30 * time.Second
 
 // Titles names the widgets of changed extensions for the turn result. A *registry.Registry is one.
 type Titles interface {
@@ -113,11 +109,11 @@ func (r *Runner) submit(ctx context.Context, text string) {
 	}
 	go func() {
 		defer cancel()
-		r.run(runCtx, text)
+		r.run(ctx, runCtx, text)
 	}()
 }
 
-func (r *Runner) run(ctx context.Context, text string) {
+func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	defer r.wg.Done()
 
 	session, err := r.cfg.Sessions.Begin(r.cfg.Workspace)
@@ -137,7 +133,7 @@ func (r *Runner) run(ctx context.Context, text string) {
 	r.mu.Lock()
 	sessionID := r.sessionID
 	r.mu.Unlock()
-	end := r.cfg.Agent.Run(ctx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
+	end := r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
 		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
 	})
 
@@ -185,8 +181,8 @@ func (r *Runner) run(ctx context.Context, text string) {
 	r.mu.Unlock()
 }
 
-// title gives each extension change the display title the runner's source has for it. A source that is slow or that
-// fails costs the change its title and nothing else: the shell names it by its id.
+// title waits for each changed extension's rendered display title. A failed or titleless view uses its id.
+// The core's lifetime bounds the lookup: Stop cancels the agent, not the builds that name its partial changes.
 func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
 	if r.cfg.Titles == nil {
 		return
@@ -200,16 +196,6 @@ func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
 	if len(ids) == 0 {
 		return
 	}
-	// A user's Stop cancels ctx, and the partial changes it leaves are still named by their titles. Only the core
-	// shutting down, which cancels ctx without a Stop, ends the wait early.
-	r.mu.Lock()
-	stopped := r.stopped
-	r.mu.Unlock()
-	if stopped {
-		ctx = context.WithoutCancel(ctx)
-	}
-	ctx, cancel := context.WithTimeout(ctx, titleWait)
-	defer cancel()
 	titles := r.cfg.Titles.Titles(ctx, ids)
 	for i, c := range changes {
 		if c.Surface == wire.SurfaceExtension {

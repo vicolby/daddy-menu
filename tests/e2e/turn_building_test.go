@@ -572,6 +572,81 @@ exec "$DM_REAL_TINYGO" "$@"
 	waitFile(t, agentStarted)
 }
 
+func TestStopDuringLaunchCompletesBeforeTheLaunchBuild(t *testing.T) {
+	t.Log("Stop contract: a canceled pre-start turn unlocks the composer before launch compilation is released and never starts its agent")
+	home, gate := shortTemp(t), shortTemp(t)
+	coldModuleCache(home)
+	tinygo, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+if [ "$1" = build ]; then
+ case "$PWD" in
+  */starter/view)
+   touch "$DM_TURN_GATE/started"
+   while [ ! -f "$DM_TURN_GATE/release" ]; do sleep 0.01; done
+   ;;
+ esac
+fi
+exec "$DM_REAL_TINYGO" "$@"
+`
+	writeSource(t, filepath.Join(gate, "tinygo"), script)
+	if err := os.Chmod(filepath.Join(gate, "tinygo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, logs, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t),
+		"PATH="+gate+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"DM_REAL_TINYGO="+tinygo, "DM_TURN_GATE="+gate)
+	release := filepath.Join(gate, "release")
+	t.Cleanup(func() { touchFile(t, release) })
+	logs.waitFor(`shell: connected to core`)
+	logs.waitFor(`^core: popover visible=false$`)
+	waitFile(t, filepath.Join(gate, "started"))
+	if reply := d.do("open-popover"); reply != "ok" {
+		t.Fatalf("open-popover: %s", reply)
+	}
+	agentStarted := filepath.Join(gate, "agent-started")
+	r := turnRig{d: d}
+	for i := 0; i < 2; i++ {
+		if reply := d.do("key select-all"); reply != "ok" {
+			t.Fatalf("select request: %s", reply)
+		}
+		r.run(t, "signal "+agentStarted+" ; write LATE.md should-not-exist")
+		waitComposer(t, d, "state=sending")
+		if reply := d.do("press stop"); reply != "ok sent" {
+			t.Fatalf("Stop: %s", reply)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		line := composerLine(d)
+		for !strings.Contains(line, "state=idle tone=stopped") && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			line = composerLine(d)
+		}
+		if !strings.Contains(line, "state=idle tone=stopped") {
+			t.Fatalf("Stop waited for the blocked launch build: %s", line)
+		}
+		if _, err := os.Stat(agentStarted); !os.IsNotExist(err) {
+			t.Fatalf("canceled pre-start turn started its agent: %v", err)
+		}
+	}
+	touchFile(t, release)
+	waitForStarter(t, d)
+	if _, err := os.Stat(filepath.Join(workspaceOf(home), "LATE.md")); !os.IsNotExist(err) {
+		t.Fatalf("canceled agent edited after readiness: %v", err)
+	}
+	laterStarted := filepath.Join(gate, "later-started")
+	if reply := d.do("key select-all"); reply != "ok" {
+		t.Fatalf("select request: %s", reply)
+	}
+	r.run(t, "signal "+laterStarted)
+	waitFile(t, laterStarted)
+	waitComposer(t, d, "state=idle tone=nothing")
+	if _, err := os.Stat(agentStarted); !os.IsNotExist(err) {
+		t.Fatalf("canceled agent resumed after launch: %v", err)
+	}
+}
+
 func TestCoreDisconnectCancelsTheFinalTurnRebuild(t *testing.T) {
 	home := shortTemp(t)
 	tinygo, err := exec.LookPath("tinygo")

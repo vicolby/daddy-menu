@@ -25,10 +25,14 @@ const (
 
 // BeginTurn marks the start of a turn. Until EndTurn, no build failure is shown: a widget that fails to build says it is
 // building, because the agent may still be writing it and the failure is not news.
-func (r *Registry) BeginTurn() {
+func (r *Registry) BeginTurn(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.building = true
+	return nil
 }
 
 func (r *Registry) EndTurn(ctx context.Context, changes ...changesession.Change) error {

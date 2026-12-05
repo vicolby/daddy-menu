@@ -48,7 +48,7 @@ type Config struct {
 // Widgets is what the turn runner tells the widget host about a turn. A *registry.Registry is one.
 type Widgets interface {
 	// BeginTurn is called once the turn is accepted, before the agent starts.
-	BeginTurn()
+	BeginTurn(ctx context.Context) error
 	// EndTurn is called after the agent has exited, before the result is sent. ctx is not canceled by a stopped turn.
 	EndTurn(ctx context.Context, changes ...changesession.Change) error
 }
@@ -136,25 +136,26 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.mu.Unlock()
 		return
 	}
-	r.mu.Lock()
-	r.active = session
-	r.mu.Unlock()
-	if r.cfg.Widgets != nil {
-		r.cfg.Widgets.BeginTurn()
+	err = agentCtx.Err()
+	if err == nil && r.cfg.Widgets != nil {
+		err = r.cfg.Widgets.BeginTurn(agentCtx)
 	}
-	r.mu.Lock()
-	r.send(wire.TurnStatus{State: wire.TurnAccepted})
-	r.mu.Unlock()
-
-	r.mu.Lock()
-	sessionID := r.sessionID
-	r.mu.Unlock()
-	end := r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
-		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
-	})
+	var end agent.End
+	if err != nil {
+		end = agent.End{Reason: agent.StopFailed, Error: err.Error()}
+	} else {
+		r.mu.Lock()
+		r.active = session
+		r.send(wire.TurnStatus{State: wire.TurnAccepted})
+		sessionID := r.sessionID
+		r.mu.Unlock()
+		end = r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
+			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
+		})
+	}
 
 	changes, changesErr := session.Changes()
-	if r.cfg.Widgets != nil {
+	if err == nil && r.cfg.Widgets != nil {
 		// A stopped turn has a canceled ctx, and its widgets still leave the building state.
 		_ = r.cfg.Widgets.EndTurn(context.WithoutCancel(ctx), changes...)
 	}

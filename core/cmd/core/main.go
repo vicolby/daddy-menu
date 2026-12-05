@@ -245,13 +245,20 @@ type turnWidgets struct {
 	reg   *registry.Registry
 }
 
-func (t *turnWidgets) BeginTurn() {
+func (t *turnWidgets) BeginTurn(ctx context.Context) error {
 	select {
 	case <-t.ready:
-		if t.reg != nil {
-			t.reg.BeginTurn()
+		if err := t.ctx.Err(); err != nil {
+			return err
 		}
+		if t.reg != nil {
+			return t.reg.BeginTurn(ctx)
+		}
+		return ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-t.ctx.Done():
+		return t.ctx.Err()
 	}
 }
 

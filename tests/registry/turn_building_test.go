@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -260,7 +261,24 @@ func TestABuildFailureOutsideATurnIsStillShownAtOnce(t *testing.T) {
 
 func (r *rig) beginTurn(reg *registry.Registry) {
 	r.t.Helper()
-	reg.BeginTurn()
+	if err := reg.BeginTurn(context.Background()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestACanceledTurnCannotEnterTheBuildingState(t *testing.T) {
+	r := newRig(t)
+	reg := r.start()
+	r.drain()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := reg.BeginTurn(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled turn start: %v", err)
+	}
+	r.extension("fresh", brokenSource)
+	if card := strings.Join(lastCard(t, r.swap(reg, viewOf("fresh")), "fresh"), "\n"); !strings.Contains(card, "Build failed") {
+		t.Fatalf("canceled turn left build failures masked: %s", card)
+	}
 }
 
 func TestTurnServerBuildErrorsStayBehindHostDisclosure(t *testing.T) {

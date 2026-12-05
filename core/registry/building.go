@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 	"github.com/vicolby/daddy-menu/sdk/view"
@@ -23,24 +24,31 @@ const (
 )
 
 // BeginTurn marks the start of a turn. Until EndTurn, no build failure is shown: a widget that fails to build says it is
-// building, because the agent may still be writing it and the failure is not news. Nothing tracks which extensions the
-// turn touches.
+// building, because the agent may still be writing it and the failure is not news.
 func (r *Registry) BeginTurn() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.building = true
 }
 
-// EndTurn marks the end of a turn and rebuilds the widgets whose failure it hid, from what is on disk, so a failure
-// that was fixed leaves no trace and one that is still there is shown in person's words with its detail behind a
-// button. It returns once those widgets have been sent. ctx bounds the rebuild, and so does the registry's lifetime.
-func (r *Registry) EndTurn(ctx context.Context) error {
+func (r *Registry) EndTurn(ctx context.Context, changes ...changesession.Change) error {
+	var pending []watcher.Module
+	for _, change := range changes {
+		if change.Surface == changesession.SurfaceExtension {
+			pending = append(pending, watcher.Affected(r.cfg.Workspace, change.Name)...)
+		}
+	}
+	r.trackBuilds(pending)
 	r.mu.Lock()
 	r.building = false
-	masked := r.masked
-	r.masked = nil
+	touched := r.touched
 	r.mu.Unlock()
-	if len(masked) == 0 {
+	defer func() {
+		r.mu.Lock()
+		r.touched = nil
+		r.mu.Unlock()
+	}()
+	if len(touched) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -48,31 +56,46 @@ func (r *Registry) EndTurn(ctx context.Context) error {
 	stop := context.AfterFunc(r.life, cancel)
 	defer stop()
 	var mods []watcher.Module
-	for _, id := range slices.Sorted(mapKeys(masked)) {
-		if masked[id].view {
+	for _, id := range slices.Sorted(mapKeys(touched)) {
+		if touched[id].view || touched[id].server {
 			mods = append(mods, watcher.Module{Extension: id, Kind: watcher.View})
 		}
-		if masked[id].server {
+		if touched[id].server {
 			mods = append(mods, watcher.Module{Extension: id, Kind: watcher.Server})
 		}
 	}
 	return r.Swap(ctx, mods)
 }
 
-// failureState reports whether the widget's failure is hidden because a turn is running, and remembers what was hidden
-// so EndTurn rebuilds it. A failure that appears while a turn runs is a turn failure for as long as it lasts, so it is
-// worded for a person once the turn ends. w.mu must be held.
 func (r *Registry) failureState(id string, w *widget) bool {
+	modules := []watcher.Module{{Extension: id, Kind: watcher.View}}
+	if w.serverNotice != "" {
+		modules = append(modules, watcher.Module{Extension: id, Kind: watcher.Server})
+	}
+	r.trackBuilds(modules)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.building {
-		if r.masked == nil {
-			r.masked = map[string]changed{}
-		}
-		r.masked[id] = changed{view: w.failed != "" || w.viewNotice != "", server: w.serverNotice != ""}
+	if _, touched := r.touched[id]; r.building || touched {
 		w.turnFailure = true
 	}
 	return r.building
+}
+
+func (r *Registry) trackBuilds(modules []watcher.Module) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.building {
+		return
+	}
+	if r.touched == nil {
+		r.touched = map[string]changed{}
+	}
+	for _, module := range modules {
+		c := r.touched[module.Extension]
+		c.view = c.view || module.Kind == watcher.View
+		c.server = c.server || module.Kind == watcher.Server
+		r.touched[module.Extension] = c
+	}
 }
 
 // refresh sends the widget's tree again, as the widget's own state now presents it. w.mu must be held.

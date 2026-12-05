@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/vicolby/daddy-menu/core/exthost"
+	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
@@ -171,17 +172,12 @@ func (r *Registry) runCall(id string, w *widget, call invocation) {
 			s.mu.Lock()
 			current := s.gen == gen
 			s.mu.Unlock()
-			r.mu.Lock()
-			turn := r.building
-			r.mu.Unlock()
-			if !current && (turn || w.turnFailure) {
-				// The source changed while this built, so a failure of it is not news to a turn that is still
-				// writing: the call runs against the module the widget has now.
+			if !current {
 				w.mu.Unlock()
 				continue
 			}
 			text := err.Error()
-			if current && !w.retired {
+			if !w.retired {
 				// A failure that began in a turn is hidden while the turn runs, and the view sees the same neutral
 				// words the card shows. Any other failure reaches the view as it always did.
 				prev := w.serverNotice
@@ -285,6 +281,7 @@ func (s *server) invalidate() (uint64, bool) {
 // loadServer builds and instantiates the extension's server module. A failure is the sanitized text that answers the
 // invokes waiting for it.
 func (r *Registry) loadServer(ctx context.Context, id string, s *server, gen uint64) (*exthost.Instance, error) {
+	r.trackBuilds([]watcher.Module{{Extension: id, Kind: watcher.Server}})
 	dir := filepath.Join(r.cfg.Workspace, id, "server")
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("extension %q has no server module", id)

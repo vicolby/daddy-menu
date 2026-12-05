@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent/claude"
+	"github.com/vicolby/daddy-menu/core/changesession"
 	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
@@ -254,14 +255,14 @@ func (t *turnWidgets) BeginTurn() {
 	}
 }
 
-func (t *turnWidgets) EndTurn(context.Context) error {
+func (t *turnWidgets) EndTurn(_ context.Context, changes ...changesession.Change) error {
 	if err := t.ctx.Err(); err != nil {
 		return err
 	}
 	if t.reg == nil {
 		return nil
 	}
-	return t.reg.EndTurn(t.ctx)
+	return t.reg.EndTurn(t.ctx, changes...)
 }
 
 func (t *turnWidgets) attach(reg *registry.Registry) {

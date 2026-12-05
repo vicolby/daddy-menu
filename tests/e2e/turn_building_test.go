@@ -121,7 +121,7 @@ func (r turnRig) run(t *testing.T, script string) {
 	if reply := r.d.do("type " + script); reply != "ok" {
 		t.Fatalf("type: %q", reply)
 	}
-	waitComposer(t, r.d, `state=idle tone=none`)
+	waitComposer(t, r.d, `state=idle`)
 	if reply := r.d.do("submit"); reply != "ok sent" {
 		t.Fatalf("submit: %q", reply)
 	}
@@ -210,7 +210,7 @@ func init() {
  widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
   if ev.Kind == view.EventShown { ctx.Invoke("fetch", nil) }
  })
- widget.OnMessage(func(m widget.Message) { message = m.Err })
+ widget.OnMessage(func(m widget.Message) { message = "server reply: " + m.Err })
 }
 //go:wasmexport render
 func render(ptr, n uint32) uint64 {
@@ -224,18 +224,175 @@ func TestTurnServerBuildFailureNeverLeaksThroughTheView(t *testing.T) {
 	staged := stageExtension(t, "fresh", turnServerErrorView)
 	writeSource(t, filepath.Join(staged, "server", "main.go"), brokenWatched)
 	r.run(t, "copy "+staged+" "+filepath.Join(r.workspace, "fresh")+" ; wait "+r.path("end"))
-	waitFreshWidget(t, r.d, "fresh", "Building", false)
+	waitFreshWidget(t, r.d, "fresh", "server reply: Building", false)
 	touchFile(t, r.path("end"))
 	waitBar(t, r.d, "phase=pending")
 	waitFreshWidget(t, r.d, "fresh", "Couldn't build this widget yet", true)
 	joined := strings.Join(treeStrings(t, r.d, "fresh"), "\n")
-	for _, word := range []string{"Build failed", "undefinedName", "main.go"} {
+	for _, word := range []string{"Build failed", "undefinedName", "main.go", "Building"} {
 		if strings.Contains(joined, word) {
 			t.Fatalf("server diagnostic escaped through Message.Err: %s", joined)
 		}
 	}
 	pressServerWidget(t, r.d, "fresh", "Show details")
 	waitFreshWidget(t, r.d, "fresh", "undefinedName", true)
+}
+
+func waitFinalBuildFailure(t *testing.T, d *driver, id string) {
+	t.Helper()
+	deadline := time.Now().Add(hangGuard)
+	for time.Now().Before(deadline) {
+		card := strings.Join(treeStrings(t, d, id), "\n")
+		for _, word := range []string{"Build failed", "undefinedName", "main.go"} {
+			if strings.Contains(card, word) {
+				t.Fatalf("final error exposed %q: %s", word, card)
+			}
+		}
+		if strings.Contains(card, "Couldn't build this widget yet") && strings.Contains(card, "Show details") {
+			if strings.Contains(card, "Building") {
+				t.Fatalf("final error retained Building: %s", card)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("final readable error never appeared: %q", treeStrings(t, d, id))
+}
+
+func TestTurnCompletionReconcilesBuildsBeforeTheirFirstFailure(t *testing.T) {
+	t.Log("Issue 70: pending view and server builds finish with readable errors, never raw diagnostics or leftover Building")
+	for _, kind := range []string{"view", "server"} {
+		for _, edited := range []bool{false, true} {
+			name := kind + "/new"
+			if edited {
+				name = kind + "/edited"
+			}
+			t.Run(name, func(t *testing.T) {
+				r := startTurnRig(t)
+				if edited {
+					r.run(t, "copy "+r.ready+" "+filepath.Join(r.workspace, "fresh"))
+					waitBar(t, r.d, "phase=pending")
+					waitFreshWidget(t, r.d, "fresh", "fresh widget ready", false)
+					if got := r.d.do("press keep"); got != "ok sent" {
+						t.Fatalf("keep: %s", got)
+					}
+					waitBar(t, r.d, "phase=closed")
+				}
+				staged := r.broken
+				if kind == "server" {
+					staged = stageExtension(t, "fresh", turnServerErrorView)
+					writeSource(t, filepath.Join(staged, "server/main.go"), brokenWatched)
+				}
+				r.run(t, "copy "+staged+" "+filepath.Join(r.workspace, "fresh"))
+				waitBar(t, r.d, "phase=pending")
+				waitFinalBuildFailure(t, r.d, "fresh")
+				card := strings.Join(treeStrings(t, r.d, "fresh"), "\n")
+				for _, word := range []string{"Build failed", "undefinedName", "main.go", "Building"} {
+					if strings.Contains(card, word) {
+						t.Fatalf("turn completion left %q in %s: %s", word, name, card)
+					}
+				}
+				pressServerWidget(t, r.d, "fresh", "Show details")
+				waitFreshWidget(t, r.d, "fresh", "undefinedName", true)
+			})
+		}
+	}
+}
+
+func TestTurnCompletionReconcilesAnInFlightBuild(t *testing.T) {
+	t.Log("Issue 70: ending before compilation fails still gives readable expandable error")
+	wait, release, _ := holdFirstWatchedServerBuild(t)
+	home, scratch := shortTemp(t), shortTemp(t)
+	coldModuleCache(home)
+	installServerProbe(t, home, "probe", readyWidget, serverProbeServer)
+	d := startComposerIn(t, home)
+	staged := stageExtension(t, "probe", readyWidget)
+	writeSource(t, filepath.Join(staged, "server/main.go"), brokenWatched)
+	end, exited := filepath.Join(scratch, "end"), filepath.Join(scratch, "exited")
+	r := turnRig{d: d}
+	r.run(t, "copy "+staged+" "+filepath.Join(workspaceOf(home), "probe")+" ; wait "+end+" ; signal "+exited)
+	wait()
+	touchFile(t, end)
+	waitFile(t, exited)
+	time.Sleep(100 * time.Millisecond)
+	release()
+	waitBar(t, d, "phase=pending")
+	waitFinalBuildFailure(t, d, "probe")
+	card := strings.Join(treeStrings(t, d, "probe"), "\n")
+	if strings.Contains(card, "Building") || strings.Contains(card, "Build failed") {
+		t.Fatalf("in-flight build leaked transient or raw error: %s", card)
+	}
+	pressServerWidget(t, d, "probe", "Show details")
+	waitFreshWidget(t, d, "probe", "undefinedName", true)
+}
+
+func TestTurnCompletionSettlesAPreexistingNoticeMaskedByAnEvent(t *testing.T) {
+	t.Log("Global turn masking must settle notices re-presented by user input, even without another build")
+	home, scratch := shortTemp(t), shortTemp(t)
+	dir := installServerProbe(t, home, "probe", probeView("", "", "", ""), serverProbeServer)
+	d := startComposerIn(t, home)
+	writeSource(t, filepath.Join(dir, "server/main.go"), brokenWatched)
+	waitFreshWidget(t, d, "probe", "Build failed", true)
+	end, started := filepath.Join(scratch, "end"), filepath.Join(scratch, "started")
+	r := turnRig{d: d}
+	r.run(t, "signal "+started+" ; wait "+end)
+	waitFile(t, started)
+	pressServerWidget(t, d, "probe", "Ping")
+	waitFreshWidget(t, d, "probe", "Building", true)
+	waitDrawn(t, d, "Building")
+	if card := strings.Join(treeStrings(t, d, "probe"), "\n"); strings.Contains(card, "Build failed") {
+		t.Fatalf("masked notice retained raw diagnostics: %s", card)
+	}
+	touchFile(t, end)
+	waitComposer(t, d, "state=idle")
+	waitFinalBuildFailure(t, d, "probe")
+}
+
+func TestTurnCompletionClearsTransientResultsWhenTheViewCannotBeRebuilt(t *testing.T) {
+	t.Log("Issue 70: a final view failure cannot preserve a transient server Building result")
+	for _, state := range []string{"server-still-broken", "server-repaired"} {
+		t.Run(state, func(t *testing.T) {
+			r := startTurnRig(t)
+			staged := stageExtension(t, "fresh", turnServerErrorView)
+			writeSource(t, filepath.Join(staged, "server/main.go"), brokenWatched)
+			last := r.broken
+			if state == "server-repaired" {
+				last = stageExtension(t, "fresh", brokenWatched)
+				writeSource(t, filepath.Join(last, "server/main.go"), serverProbeServer)
+			}
+			r.run(t, "copy "+staged+" "+filepath.Join(r.workspace, "fresh")+
+				" ; wait "+r.path("break-view")+" ; copy "+last+" "+filepath.Join(r.workspace, "fresh"))
+			waitFreshWidget(t, r.d, "fresh", "server reply: Building", false)
+			touchFile(t, r.path("break-view"))
+			waitBar(t, r.d, "phase=pending")
+			waitFinalBuildFailure(t, r.d, "fresh")
+		})
+	}
+}
+
+func TestObsoleteServerFailureAfterTurnCompletionRetriesTheCurrentServer(t *testing.T) {
+	t.Log("Server generation contract: an obsolete compiler failure cannot answer a caller after turn completion")
+	wait, release, _ := holdFirstWatchedServerBuild(t)
+	home, scratch := shortTemp(t), shortTemp(t)
+	coldModuleCache(home)
+	installServerProbe(t, home, "probe", readyWidget, brokenWatched)
+	caller := probeView("", `ctx.InvokeExtension("probe", "echo", []byte("press"))`, "", "")
+	installServerProbe(t, home, "fresh", caller, serverProbeServer)
+	d := startComposerIn(t, home)
+	waitFreshWidget(t, d, "fresh", "probe clicks=0 msgs=", false)
+	fix, end := filepath.Join(scratch, "fix"), filepath.Join(scratch, "end")
+	staged := stageExtension(t, "probe", strings.ReplaceAll(readyWidget, "fresh widget ready", "replacement ready"))
+	writeSource(t, filepath.Join(staged, "server/main.go"), serverProbeServer)
+	r := turnRig{d: d}
+	r.run(t, "wait "+fix+" ; copy "+staged+" "+filepath.Join(workspaceOf(home), "probe")+" ; wait "+end)
+	pressServerWidget(t, d, "fresh", "Run")
+	wait()
+	touchFile(t, fix)
+	waitFreshWidget(t, d, "probe", "replacement ready", false)
+	touchFile(t, end)
+	waitBar(t, d, "phase=pending")
+	release()
+	waitFreshWidget(t, d, "fresh", "1:ok:echo:press", false)
 }
 
 func TestTurnWaitsForLaunchBeforeEditingWidget(t *testing.T) {

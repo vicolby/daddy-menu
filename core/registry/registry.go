@@ -81,9 +81,9 @@ type Registry struct {
 	// titles is the card title each extension's own view last rendered, kept after the widget is removed so a change
 	// that removed it can still be named. It is guarded by mu.
 	titles map[string]string
-	// building and masked are guarded by mu. See BeginTurn.
+	// building and touched are guarded by mu. See BeginTurn.
 	building bool
-	masked   map[string]changed
+	touched  map[string]changed
 }
 
 // widget is one extension the registry runs.
@@ -604,6 +604,7 @@ func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
 // load builds and instantiates the widget's view module. A failure is returned as its error card outcome.
 func (r *Registry) load(ctx context.Context, id string) (*exthost.Instance, *outcome) {
 	dir := filepath.Join(r.cfg.Workspace, id, "view")
+	r.trackBuilds([]watcher.Module{{Extension: id, Kind: watcher.View}})
 	mod, err := r.builder.Build(ctx, dir)
 	if err != nil {
 		o := r.fail(ctx, id, "Build failed", err)

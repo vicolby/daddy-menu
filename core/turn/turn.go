@@ -50,7 +50,7 @@ type Widgets interface {
 	// BeginTurn is called once the turn is accepted, before the agent starts.
 	BeginTurn()
 	// EndTurn is called after the agent has exited, before the result is sent. ctx is not canceled by a stopped turn.
-	EndTurn(ctx context.Context) error
+	EndTurn(ctx context.Context, changes ...changesession.Change) error
 }
 
 // Runner runs at most one turn at a time on one workspace.
@@ -153,13 +153,13 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
 	})
 
+	changes, changesErr := session.Changes()
 	if r.cfg.Widgets != nil {
 		// A stopped turn has a canceled ctx, and its widgets still leave the building state.
-		_ = r.cfg.Widgets.EndTurn(context.WithoutCancel(ctx))
+		_ = r.cfg.Widgets.EndTurn(context.WithoutCancel(ctx), changes...)
 	}
 
 	result := wire.TurnResult{Outcome: wire.OutcomeChangedNothing, Changes: []wire.ChangeEntry{}}
-	changes, changesErr := session.Changes()
 	for _, c := range changes {
 		result.Changes = append(result.Changes, entry(c))
 	}

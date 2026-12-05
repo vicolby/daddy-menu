@@ -246,6 +246,11 @@ func sorted(set map[Module]struct{}) []Module {
 	return mods
 }
 
+func Affected(workspace, entry string) []Module {
+	w := &Watcher{root: workspace}
+	return w.modules(rawEvent{path: filepath.Join(workspace, entry)})
+}
+
 // modules maps one file event to the modules it affects.
 //
 // Anything under <extension>/view is the view module and anything under <extension>/server the server module; any other

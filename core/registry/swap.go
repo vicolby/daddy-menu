@@ -27,6 +27,7 @@ type changed struct{ view, server bool }
 // instance was cut off, gets the error card for the failure, or its fresh tree on success.
 // A module that is not named is left alone, and so is a module of an extension that is not running.
 func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
+	r.trackBuilds(modules)
 	named := map[string]changed{}
 	for _, m := range modules {
 		c := named[m.Extension]
@@ -174,7 +175,10 @@ func (r *Registry) build(ctx context.Context, id string) (*exthost.Instance, out
 // installView makes a freshly built view instance, or its failure, the widget's state, and reports whether the widget
 // now runs new code or a new outcome of its own. w.mu must be held.
 func (r *Registry) installView(ctx context.Context, id string, w *widget, next *exthost.Instance, o outcome) (bool, error) {
-	if next == nil && w.inst != nil && o.reason != "" {
+	r.mu.Lock()
+	finalServer := !r.building && r.touched[id].server
+	r.mu.Unlock()
+	if next == nil && w.inst != nil && o.reason != "" && !(w.turnFailure && finalServer) {
 		// The old instance keeps serving, and the card says why the edit did not take.
 		w.viewNotice = o.reason
 		return false, nil

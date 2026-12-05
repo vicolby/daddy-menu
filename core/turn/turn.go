@@ -337,23 +337,19 @@ func kind(k changesession.Kind) uint8 {
 	return wire.ChangeUpdated
 }
 
-func (r *Runner) Send(msg any) error {
+func (r *Runner) WorkspaceChanged() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	switch msg.(type) {
-	case wire.WidgetList, wire.WidgetTree, wire.WidgetStopped, wire.WidgetRemoved:
-		if r.active != nil {
-			changes, err := r.active.Changes()
-			if err == nil {
-				entries := make([]wire.ChangeEntry, 0, len(changes))
-				for _, c := range changes {
-					entries = append(entries, entry(c))
-				}
-				if err := r.cfg.Out.Send(wire.SessionChanges{Changes: entries}); err != nil {
-					return err
-				}
-			}
-		}
+	if r.active == nil {
+		return nil
 	}
-	return r.cfg.Out.Send(msg)
+	changes, err := r.active.Changes()
+	if err != nil {
+		return nil
+	}
+	entries := make([]wire.ChangeEntry, 0, len(changes))
+	for _, c := range changes {
+		entries = append(entries, entry(c))
+	}
+	return r.cfg.Out.Send(wire.SessionChanges{Changes: entries})
 }

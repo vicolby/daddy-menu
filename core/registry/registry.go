@@ -41,6 +41,7 @@ func (e *UnavailableError) Unwrap() error { return e.Err }
 
 // Config configures a Registry.
 type Config struct {
+	BeforeRefresh func() error
 	// Workspace is the extension workspace.
 	Workspace string
 	// StateDir is the runtime state directory, which holds the module and compilation caches.
@@ -297,6 +298,11 @@ func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget,
 	if err != nil {
 		return nil, nil, nil, &UnavailableError{Err: err}
 	}
+	if r.cfg.BeforeRefresh != nil {
+		if err := r.cfg.BeforeRefresh(); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	created = map[string]bool{}
 	r.mu.Lock()
 	removed := map[string]*widget{}
@@ -541,13 +547,14 @@ func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.
 	return nil
 }
 
-// finish applies o unless ctx ended, in which case o's instance is closed and nothing is sent.
 func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) error {
 	if err := ctx.Err(); err != nil {
 		if o.inst != nil {
 			o.inst.Close(ctx)
 		}
-		w.inst, w.tree = nil, nil
+		if w.inst != nil {
+			return errors.Join(err, r.apply(id, w, outcome{stopped: true}))
+		}
 		return err
 	}
 	return r.apply(id, w, o)

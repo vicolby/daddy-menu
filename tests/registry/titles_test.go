@@ -2,7 +2,15 @@ package registry_test
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+
 	"fmt"
+	"github.com/vicolby/daddy-menu/core/registry"
+	"github.com/vicolby/daddy-menu/core/watcher"
+	"github.com/vicolby/daddy-menu/core/wire"
+	"github.com/vicolby/daddy-menu/sdk/abi"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -115,5 +123,70 @@ func TestTitlesRefreshEditedViewsBeforeWatcherAndForgetTitlelessRenders(t *testi
 	r.widget("weather", "no card")
 	if got := reg.Titles(context.Background(), []string{"weather"}); len(got) != 0 {
 		t.Fatalf("recreated titleless widget retained title: %v", got)
+	}
+}
+
+func TestCanceledRefreshLeavesInstalledWidgetRecoverable(t *testing.T) {
+	for _, operation := range []string{"titles", "swap", "input"} {
+		t.Run(operation, func(t *testing.T) {
+			r := newRig(t)
+			r.install(modCounterV1)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var armed atomic.Bool
+			out := senderFunc(func(msg any) error {
+				err := r.srv.Send(msg)
+				if _, ok := msg.(wire.WidgetTree); ok && armed.Swap(false) {
+					cancel()
+				}
+				return err
+			})
+			reg, err := registry.Start(context.Background(), registry.Config{Workspace: r.workspace, StateDir: r.stateDir, Out: out, Deadlines: registryDeadlines()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reg.Close()
+			if err := reg.Settle(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			r.drain()
+			if operation == "input" {
+				cancel()
+				if err := reg.Deliver(ctx, "counter", abi.Event{Kind: abi.EventPress, Handler: 1}); !errors.Is(err, context.Canceled) {
+					t.Fatalf("input returned %v", err)
+				}
+			} else {
+				r.install(modCounterV2)
+				armed.Store(true)
+				if operation == "titles" {
+					reg.Titles(ctx, []string{"counter"})
+				} else if err := reg.Swap(ctx, []watcher.Module{viewOf("counter")}); !errors.Is(err, context.Canceled) {
+					t.Fatalf("swap returned %v", err)
+				}
+			}
+			stopped := false
+			for _, msg := range r.drain() {
+				if msg == any(wire.WidgetStopped{ExtensionID: "counter"}) {
+					stopped = true
+				}
+			}
+			if !stopped {
+				t.Fatal("cancellation left a last render without a recoverable stopped state")
+			}
+			if err := reg.Shown(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			r.drain()
+			if err := reg.Deliver(context.Background(), "counter", abi.Event{Kind: abi.EventPress, Handler: 1, Payload: []byte("p")}); err != nil {
+				t.Fatal(err)
+			}
+			want := "v2 count=1 shown=1 last=p"
+			if operation == "input" {
+				want = "v1 count=1 shown=1 last=p"
+			}
+			if got := states(t, r.drain(), "counter"); !slices.Equal(got, []string{want}) {
+				t.Fatalf("recovered input sent %q want %q", got, want)
+			}
+		})
 	}
 }

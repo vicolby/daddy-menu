@@ -192,7 +192,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		}
 	}()
 
-	out, armDevTrigger := devTrigger(ctx, runner, stderr)
+	out, armDevTrigger := devTrigger(ctx, srv, stderr)
 
 	// Every widget's first tree goes out now, before the shell asks for anything.
 	// devTrigger holds those trees until SIGUSR1 when it is armed.
@@ -205,7 +205,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 			fmt.Fprintf(stderr, "core: workspace watcher: %v\n", err)
 			watch = nil
 		}
-		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr, Deadlines: devDeadlines(stderr)})
+		reg, err = registry.Start(ctx, registry.Config{Workspace: workspace, StateDir: dir, Out: out, Log: stderr, Deadlines: devDeadlines(stderr), BeforeRefresh: runner.WorkspaceChanged})
 		if err != nil {
 			var unavailable *registry.UnavailableError
 			if ctx.Err() != nil || errors.Is(err, wire.ErrClosed) {

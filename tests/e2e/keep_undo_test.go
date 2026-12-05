@@ -449,3 +449,75 @@ func TestReleaseCoreHasNoTrackedSourceSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEditWithTheSameTreeIsMarkedWhileTheAgentKeepsWorking(t *testing.T) {
+	d := startComposer(t)
+	askForTheClock(t, d, "")
+	if reply := d.do("press keep"); reply != "ok sent" {
+		t.Fatal(reply)
+	}
+	waitBar(t, d, "phase=closed")
+	requireNotDrawn(t, d, notKeptNew, "Edited - not kept yet")
+	staged := stageExtension(t, "clock", clockView+"\n")
+	scratch := shortTemp(t)
+	ready, release := filepath.Join(scratch, "ready"), filepath.Join(scratch, "release")
+	ask(t, d, "copy "+staged+" clock ; text Writing files ; signal "+ready+" ; wait "+release)
+	waitFile(t, ready)
+	waitComposer(t, d, `state=running tone=running status="Writing files"`)
+	waitDrawn(t, d, "Edited - not kept yet")
+	requireDrawn(t, d, "Edited - not kept yet", clockText)
+	requireNotDrawn(t, d, notKeptNew)
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitBar(t, d, "phase=pending", "Updated Clock (clock)")
+	if reply := d.do("press undo"); reply != "ok sent" {
+		t.Fatal(reply)
+	}
+	waitBar(t, d, "phase=closed", "Reverted Clock (clock)")
+	requireNotDrawn(t, d, "Edited - not kept yet")
+	requireDrawn(t, d, clockText)
+}
+
+func TestKnownWidgetMarksSurviveHeadMovingBeforeTheTurnEnds(t *testing.T) {
+	d, workspace, base := trackedWorkspace(t)
+	staged := stageExtension(t, "clock", clockView)
+	scratch := shortTemp(t)
+	ready, release := filepath.Join(scratch, "ready"), filepath.Join(scratch, "release")
+	ask(t, d, "copy "+staged+" clock ; text Writing files ; signal "+ready+" ; wait "+release)
+	waitFile(t, ready)
+	waitWidget(t, d, "clock", "clock ", clockText)
+	waitDrawn(t, d, notKeptNew)
+	git(t, workspace, "commit", "-q", "--allow-empty", "-m", "another commit")
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitComposer(t, d, "state=idle tone=failed")
+	waitBar(t, d, "phase=pending", "The changes could not be read")
+	requireDrawn(t, d, notKeptNew, clockText)
+	git(t, workspace, "reset", "-q", "--soft", base)
+	if reply := d.do("press undo"); reply != "ok sent" {
+		t.Fatal(reply)
+	}
+	waitBar(t, d, "phase=closed", "Undid the changes")
+	waitNoWidget(t, d, "clock")
+	requireNotDrawn(t, d, notKeptNew)
+}
+
+func TestTitlelessEditsUseTheSlugInTheChangeBar(t *testing.T) {
+	d := startComposer(t)
+	askForTheClock(t, d, "")
+	for _, view := range []string{strings.Replace(clockView, `view.Card("Clock",`, `view.Card("",`, 1), strings.Replace(clockView, `view.Card("Clock",`, `view.Column(`, 1)} {
+		if reply := d.do("press keep"); reply != "ok sent" {
+			t.Fatal(reply)
+		}
+		waitBar(t, d, "phase=closed")
+		staged := stageExtension(t, "clock", view)
+		ask(t, d, "copy "+staged+" clock")
+		line := waitBar(t, d, "phase=pending", "Updated clock")
+		if strings.Contains(line, "Updated Clock") || strings.Contains(line, "(clock)") {
+			t.Fatalf("stale title: %s", line)
+		}
+		requireDrawn(t, d, "Updated clock")
+	}
+}

@@ -446,3 +446,36 @@ successful_keep_and_undo_clear_failed_and_stopped_status_through_the_driver :: p
 		}
 	}
 }
+
+@(test)
+known_live_marks_survive_an_unavailable_final_diff_until_the_decision :: proc(t: ^testing.T) {
+	for outcome in ([?]u8{wire.OUTCOME_FAILED, wire.OUTCOME_STOPPED}) {
+		for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+			r: Composer_Rig
+			composer_setup(&r)
+			defer composer_teardown(&r)
+			say_to(&r, "open-popover")
+			say_to(&r, "type add a clock")
+			say_to(&r, "submit")
+			core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+			result := a_clock_was_created()
+			core_says(&r, wire.Session_Changes{changes = result.changes})
+			core_says(&r, wire.Widget_Tree{extension_id = strings.clone("clock"), tree = treegen.encode({{key = 42, kind = .Text, parent = -1, text = "hello"}})})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, "New - not kept yet"))
+			core_says(&r, wire.Turn_Result{outcome = outcome, can_keep = true, can_undo = true, detail = strings.clone("could not read the changes: HEAD moved")})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, "New - not kept yet"))
+			testing.expect(t, drawn_text(&r, "The changes could not be read"))
+			testing.expect(t, !drawn_text(&r, "Created clock"))
+			testing.expect_value(t, say_to(&r, "press keep" if action == wire.ACTION_KEEP else "press undo").head, "ok sent")
+			core_says(&r, wire.Change_Action_Result{action = action, open = true})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, "New - not kept yet"))
+			core_says(&r, wire.Change_Action_Result{action = action, ok = true})
+			say_to(&r, "redraw")
+			testing.expect(t, !drawn_text(&r, "New - not kept yet"))
+			testing.expect(t, drawn_text(&r, "Kept the changes" if action == wire.ACTION_KEEP else "Undid the changes"))
+		}
+	}
+}

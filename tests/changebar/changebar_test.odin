@@ -624,3 +624,15 @@ the_bar_says_when_it_changes :: proc(t: ^testing.T) {
 	before = r.changed
 	testing.expect(t, !changebar.press(&r.b, .Keep) || r.changed > before)
 }
+
+@(test)
+a_known_empty_final_diff_clears_live_membership :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, wire.Session_Changes{changes = {entry(wire.CHANGE_CREATED, "clock")}})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 1)
+	changebar.apply(&r.b, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED_NOTHING})
+	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
+	testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.None)
+}

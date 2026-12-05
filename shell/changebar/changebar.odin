@@ -114,6 +114,7 @@ Bar :: struct {
 	rows:     [dynamic]Row,
 	// changes is what the open session changed, in the core's order.
 	changes:  [dynamic]Change,
+	unavailable: bool,
 	// can_keep and can_undo are the buttons the core said are available.
 	can_keep: bool,
 	can_undo: bool,
@@ -266,7 +267,16 @@ core_lost :: proc(b: ^Bar) -> bool {
 
 @(private)
 apply_result :: proc(b: ^Bar, m: wire.Turn_Result) {
+	unavailable := len(m.changes) == 0 && (m.can_keep || m.can_undo)
+	known: [dynamic]Change
+	if unavailable {
+		known, b.changes = b.changes, nil
+	}
 	clear_all(b)
+	if unavailable {
+		b.changes = known
+	}
+	b.unavailable = unavailable
 	failed := m.outcome == wire.OUTCOME_FAILED
 	// A turn that changed nothing, and has nothing to decide, leaves no bar. One that failed but has changes on disk, or
 	// whose diff could not be read, still has a session to decide about.
@@ -289,7 +299,9 @@ apply_result :: proc(b: ^Bar, m: wire.Turn_Result) {
 			}
 		}
 	}
-	add_change_rows(b, .Pending)
+	if !unavailable {
+		add_change_rows(b, .Pending)
+	}
 	add_row(b, .None, NOT_SAVED)
 	b.phase = .Pending
 	b.can_keep = m.can_keep
@@ -337,12 +349,13 @@ close_with :: proc(b: ^Bar, tone: Tone, text: string) {
 // never said what changed.
 @(private)
 decided :: proc(b: ^Bar, action: u8) {
+	unavailable := b.unavailable
 	changes := b.changes
 	b.changes = nil
 	clear_all(b)
 	b.changes = changes
 	b.phase = .Closed
-	if len(b.changes) == 0 {
+	if unavailable || len(b.changes) == 0 {
 		add_row(b, .Changed, "Kept the changes" if action == wire.ACTION_KEEP else "Undid the changes")
 	} else {
 		add_change_rows(b, .Kept if action == wire.ACTION_KEEP else .Undone)
@@ -356,6 +369,7 @@ clear_all :: proc(b: ^Bar) {
 	clear_rows(b)
 	clear_changes(b)
 	b.phase = .None
+	b.unavailable = false
 	b.can_keep, b.can_undo, b.notice, b.acting = false, false, false, 0
 }
 

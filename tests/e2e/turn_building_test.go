@@ -394,6 +394,94 @@ func TestTurnCompletionClearsTransientResultsWhenTheViewCannotBeRebuilt(t *testi
 	}
 }
 
+func TestTurnCompletionKeepsViewsWithoutTransientServerReplies(t *testing.T) {
+	t.Log("Build-swap contract: server notices cannot retire working views that received only successful replies")
+	for _, state := range []string{"server-still-broken", "server-repaired"} {
+		t.Run(state, func(t *testing.T) {
+			home, scratch := shortTemp(t), shortTemp(t)
+			source := probeView("", `ctx.Invoke("echo", []byte("press"))`, "", "")
+			dir := installServerProbe(t, home, "probe", source, serverProbeServer)
+			d := startComposerIn(t, home)
+			waitFreshWidget(t, d, "probe", "probe clicks=0 msgs=", false)
+			pressServerWidget(t, d, "probe", "Run")
+			waitFreshWidget(t, d, "probe", "1:ok:echo:press", false)
+			broken := stageExtension(t, "probe", brokenWatched)
+			writeSource(t, filepath.Join(broken, "server/main.go"), brokenWatched)
+			healthy := filepath.Join(scratch, "healthy-server")
+			writeSource(t, filepath.Join(healthy, "main.go"), serverProbeServer)
+			breakView, written, end := filepath.Join(scratch, "break-view"), filepath.Join(scratch, "view-written"), filepath.Join(scratch, "end")
+			script := "copy " + filepath.Join(broken, "server") + " " + filepath.Join(dir, "server") +
+				" ; wait " + breakView + " ; copy " + filepath.Join(broken, "view") + " " + filepath.Join(dir, "view") +
+				" ; signal " + written + " ; wait " + end
+			if state == "server-repaired" {
+				script += " ; copy " + healthy + " " + filepath.Join(dir, "server")
+			}
+			r := turnRig{d: d}
+			r.run(t, script)
+			waitFreshWidget(t, d, "probe", "Building", false)
+			pressServerWidget(t, d, "probe", "Run")
+			waitFreshWidget(t, d, "probe", "2:ok:echo:press", false)
+			pressServerWidget(t, d, "probe", "Ping")
+			waitFreshWidget(t, d, "probe", "probe clicks=1", false)
+			touchFile(t, breakView)
+			waitFile(t, written)
+			touchFile(t, end)
+			waitBar(t, d, "phase=pending")
+			waitFinalBuildFailure(t, d, "probe")
+			card := strings.Join(treeStrings(t, d, "probe"), "\n")
+			if !strings.Contains(card, "probe clicks=1") || !strings.Contains(card, "2:ok:echo:press") {
+				t.Fatalf("server notice retired a view without a transient reply: %s", card)
+			}
+			pressServerWidget(t, d, "probe", "Ping")
+			waitFreshWidget(t, d, "probe", "probe clicks=2", true)
+			pressServerWidget(t, d, "probe", "Show details")
+			waitFreshWidget(t, d, "probe", "undefinedName", true)
+		})
+	}
+}
+
+func TestRemovedTargetBuildFailureNeverReachesPendingCallers(t *testing.T) {
+	t.Log("Issue 70: removal answers pending cross-extension calls with a removal error, never stale compiler diagnostics")
+	for _, source := range []string{brokenWatched, serverProbeServer} {
+		name := "broken"
+		if source == serverProbeServer {
+			name = "healthy"
+		}
+		t.Run(name, func(t *testing.T) {
+			wait, release, _ := holdFirstWatchedServerBuild(t)
+			home, scratch := shortTemp(t), shortTemp(t)
+			coldModuleCache(home)
+			installServerProbe(t, home, "probe", readyWidget, source)
+			caller := probeView("", `ctx.InvokeExtension("probe", "echo", nil); ctx.InvokeExtension("probe", "echo", nil); ctx.InvokeExtension("probe", "echo", nil)`, "", "")
+			installServerProbe(t, home, "fresh", caller, serverProbeServer)
+			d := startComposerIn(t, home)
+			waitFreshWidget(t, d, "fresh", "probe clicks=0 msgs=", false)
+			remove, end, started := filepath.Join(scratch, "remove"), filepath.Join(scratch, "end"), filepath.Join(scratch, "started")
+			r := turnRig{d: d}
+			r.run(t, "signal "+started+" ; wait "+remove+" ; remove "+filepath.Join(workspaceOf(home), "probe")+" ; wait "+end)
+			waitFile(t, started)
+			pressServerWidget(t, d, "fresh", "Run")
+			wait()
+			touchFile(t, remove)
+			deadline := time.Now().Add(hangGuard)
+			for len(treeStrings(t, d, "probe")) != 0 {
+				if time.Now().After(deadline) {
+					t.Fatal("target was not removed while its compiler was held")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			release()
+			waitFreshWidget(t, d, "fresh", `3:err:extension "probe" was removed`, false)
+			card := strings.Join(treeStrings(t, d, "fresh"), "\n")
+			if strings.Count(card, `extension "probe" was removed`) != 3 || strings.Contains(card, "ok:") {
+				t.Fatalf("wrong outcomes for pending calls to a removed target: %s", card)
+			}
+			touchFile(t, end)
+			waitBar(t, d, "phase=pending")
+		})
+	}
+}
+
 func TestObsoleteServerFailureAfterTurnCompletionRetriesTheCurrentServer(t *testing.T) {
 	t.Log("Server generation contract: an obsolete compiler failure cannot answer a caller after turn completion")
 	wait, release, _ := holdFirstWatchedServerBuild(t)

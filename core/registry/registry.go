@@ -108,6 +108,7 @@ type widget struct {
 	// turnFailure is set while the widget's current build failure began in a turn, and expanded while its detail is open.
 	// Both are cleared once the failure is gone.
 	turnFailure, expanded bool
+	buildingReply         bool
 	// needShown is set until the widget's current instance has been sent the shown event.
 	needShown bool
 	// tree is the latest rendered tree or host error card, before notices. It is nil while stopped.
@@ -391,6 +392,9 @@ func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) 
 // While a swap of the widget's view or server module has failed, the tree of the instance still serving carries the
 // failure's notice, so a render of that instance does not clear it.
 func (r *Registry) apply(id string, w *widget, o outcome) error {
+	if w.inst != o.inst {
+		w.buildingReply = false
+	}
 	w.inst, w.tree = o.inst, o.tree
 	if o.inst != nil && !o.stopped {
 		r.noteTitle(id, o.tree)
@@ -573,6 +577,7 @@ func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) 
 		if w.inst != nil {
 			return errors.Join(err, r.apply(id, w, outcome{stopped: true}))
 		}
+		w.buildingReply = false
 		return err
 	}
 	return r.apply(id, w, o)

@@ -40,13 +40,14 @@ type serverBuild struct {
 type invocation struct {
 	// from is the widget that issued it, and issuer the view instance that did. The answer is delivered only while
 	// issuer still serves from.
-	from   *widget
-	fromID string
-	issuer *exthost.Instance
-	id     uint32
-	action string
-	input  []byte
-	epoch  uint64
+	from          *widget
+	fromID        string
+	issuer        *exthost.Instance
+	id            uint32
+	action        string
+	input         []byte
+	epoch         uint64
+	buildingReply bool
 }
 
 func (r *Registry) dispatch(fromID string, from *widget, issuer *exthost.Instance, invokes []exthost.Invoke) {
@@ -170,29 +171,34 @@ func (r *Registry) runCall(id string, w *widget, call invocation) {
 		if err != nil {
 			w.mu.Lock()
 			s.mu.Lock()
+			closed := s.closed || w.retired
 			current := s.gen == gen
 			s.mu.Unlock()
+			if closed {
+				w.mu.Unlock()
+				r.refuse(call, fmt.Sprintf("extension %q was removed", id))
+				return
+			}
 			if !current {
 				w.mu.Unlock()
 				continue
 			}
 			text := err.Error()
-			if !w.retired {
-				// A failure that began in a turn is hidden while the turn runs, and the view sees the same neutral
-				// words the card shows. Any other failure reaches the view as it always did.
-				prev := w.serverNotice
-				w.serverNotice = "Server: " + text
-				if hidden := r.failureState(id, w); hidden {
-					text = buildingLabel
-				} else if w.turnFailure {
-					text = failedLabel
-				} else {
-					w.serverNotice = prev
-				}
-				if w.turnFailure && len(w.tree) > 0 {
-					if refreshErr := r.refresh(id, w); refreshErr != nil {
-						r.logf("registry: %s: %v", id, refreshErr)
-					}
+			// A failure that began in a turn is hidden while the turn runs, and the view sees the same neutral
+			// words the card shows. Any other failure reaches the view as it always did.
+			prev := w.serverNotice
+			w.serverNotice = "Server: " + text
+			if hidden := r.failureState(id, w); hidden {
+				text = buildingLabel
+				call.buildingReply = true
+			} else if w.turnFailure {
+				text = failedLabel
+			} else {
+				w.serverNotice = prev
+			}
+			if w.turnFailure && len(w.tree) > 0 {
+				if refreshErr := r.refresh(id, w); refreshErr != nil {
+					r.logf("registry: %s: %v", id, refreshErr)
 				}
 			}
 			w.mu.Unlock()
@@ -350,6 +356,7 @@ func (r *Registry) failMany(s *server, call invocation, text string, epoch uint6
 	s.queue = keep
 	s.mu.Unlock()
 	for _, c := range append([]invocation{call}, rest...) {
+		c.buildingReply = call.buildingReply && &c.from.srv == s
 		r.refuse(c, text)
 	}
 }
@@ -368,6 +375,15 @@ func (r *Registry) answer(call invocation, m abi.Message) {
 	if w.retired || w.inst != call.issuer || r.life.Err() != nil {
 		return
 	}
+	if call.buildingReply {
+		r.mu.Lock()
+		building := r.building
+		r.mu.Unlock()
+		if !building {
+			m.Payload = []byte(failedLabel)
+			call.buildingReply = false
+		}
+	}
 	_, err := call.issuer.Call(r.life, exthost.OnMessage, abi.EncodeMessage(m))
 	var missing *exthost.NoExportError
 	var o outcome
@@ -377,6 +393,7 @@ func (r *Registry) answer(call invocation, m abi.Message) {
 	case err != nil:
 		o = r.recover(r.life, call.fromID, call.issuer, "Message failed", err)
 	default:
+		w.buildingReply = w.buildingReply || call.buildingReply
 		o = r.render(r.life, call.fromID, call.issuer)
 	}
 	if err := r.finish(r.life, call.fromID, w, o); err != nil && r.life.Err() == nil {

@@ -123,9 +123,6 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 		}
 		return ctx.Err()
 	}
-	r.mu.Lock()
-	retireOnFailure := w.turnFailure && w.serverNotice != "" && !r.building && r.touched[id].server
-	r.mu.Unlock()
 	// swapped is set when new code now serves, so the widget is shown and fetches through it. A failed module changes
 	// nothing a view could fetch differently.
 	swapped := false
@@ -142,7 +139,7 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 		}
 	}
 	if c.view {
-		swappedView, err := r.installView(ctx, id, w, next, nextOut, retireOnFailure)
+		swappedView, err := r.installView(ctx, id, w, next, nextOut)
 		if err != nil {
 			return err
 		}
@@ -177,7 +174,10 @@ func (r *Registry) build(ctx context.Context, id string) (*exthost.Instance, out
 
 // installView makes a freshly built view instance, or its failure, the widget's state, and reports whether the widget
 // now runs new code or a new outcome of its own. w.mu must be held.
-func (r *Registry) installView(ctx context.Context, id string, w *widget, next *exthost.Instance, o outcome, retireOnFailure bool) (bool, error) {
+func (r *Registry) installView(ctx context.Context, id string, w *widget, next *exthost.Instance, o outcome) (bool, error) {
+	r.mu.Lock()
+	retireOnFailure := w.buildingReply && !r.building && r.touched[id].server
+	r.mu.Unlock()
 	if next == nil && w.inst != nil && o.reason != "" && !retireOnFailure {
 		// The old instance keeps serving, and the card says why the edit did not take.
 		w.viewNotice = o.reason

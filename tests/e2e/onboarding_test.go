@@ -27,7 +27,7 @@ func TestOnboardingDisappearsAfterAKeptWidgetAndStaysGoneOnRelaunch(t *testing.T
 		if reply := d.do("press keep"); reply != "ok sent" {
 			t.Fatalf("press keep: %q", reply)
 		}
-		waitBar(t, d, "phase=closed", `rows="Kept the changes"`)
+		waitBar(t, d, "phase=closed", `rows="Kept new Clock (clock)"`)
 		requireDrawn(t, d, clockText)
 		requireNotDrawn(t, d, "Ask for a widget")
 		waitNoWidget(t, d, "starter")

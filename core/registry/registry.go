@@ -619,7 +619,7 @@ func (w *widget) close(ctx context.Context) {
 	}
 }
 
-// discover returns the ids of the workspace's extensions in built-in column order.
+// discover returns the ids of the widgets to run in built-in column order.
 // An extension is a directory with a view/ directory inside; the host-owned SDK is not one.
 func discover(workspace string) ([]string, error) {
 	entries, err := os.ReadDir(workspace)
@@ -640,5 +640,10 @@ func discover(workspace string) ([]string, error) {
 		}
 	}
 	sort.Strings(ids)
+	// The managed starter is onboarding for an empty workspace. Keep its source
+	// on disk as a template, but run it only while there are no user widgets.
+	if len(ids) > 1 {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return id == "starter" })
+	}
 	return ids, nil
 }

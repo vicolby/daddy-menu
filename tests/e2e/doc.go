@@ -95,7 +95,7 @@
 //
 // # Idle
 //
-// TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses launches the dev app with the starter widget and a
+// TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses launches the dev app with a
 // fixture widget that fetches from its server module, opens and closes the popover, runs one turn with the fake agent and
 // keeps it (the driver's `keep` command), and holds the idle rows under Budgets in ARCHITECTURE.md: after launch, after
 // the popover closes, and after the kept turn.

@@ -73,7 +73,7 @@ func render(ptr, n uint32) uint64 { return 0 }
 		for _, entry := range list.Widgets {
 			ids = append(ids, entry.ExtensionID)
 		}
-		wantIDs := []string{"alpha", "badoutput", "broken", "initfail", "starter", "zulu"}
+		wantIDs := []string{"alpha", "badoutput", "broken", "initfail", "zulu"}
 		if !slices.Equal(ids, wantIDs) {
 			t.Fatalf("widget list = %v, want %v", ids, wantIDs)
 		}
@@ -111,7 +111,7 @@ func render(ptr, n uint32) uint64 { return 0 }
 				}
 			}
 			text := strings.Join(texts, "\n")
-			want := map[string]string{"alpha": "Alpha ready", "zulu": "Zulu ready", "starter": "Ask for a widget", "broken": "undefinedName", "initfail": "Could not start", "badoutput": "Render failed"}[widget.ExtensionID]
+			want := map[string]string{"alpha": "Alpha ready", "zulu": "Zulu ready", "broken": "undefinedName", "initfail": "Could not start", "badoutput": "Render failed"}[widget.ExtensionID]
 			if !strings.Contains(text, want) || strings.Contains(text, home) || strings.ContainsRune(text, '\x1b') {
 				t.Fatalf("%s: unexpected or unsanitized tree text %q", widget.ExtensionID, text)
 			}

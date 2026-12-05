@@ -642,14 +642,14 @@ func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
 	r.start()
 
 	got := r.drain()
-	if ids := list(t, got); !slices.Equal(ids, []string{"alpha", "starter", "zulu"}) {
+	if ids := list(t, got); !slices.Equal(ids, []string{"alpha", "zulu"}) {
 		t.Fatalf("widget list %v, want ordered by extension id", ids)
 	}
 	if _, ok := got[0].(wire.WidgetList); !ok {
 		t.Fatalf("first message is %T, want the widget list", got[0])
 	}
 	byID := trees(t, got)
-	for id, text := range map[string]string{"alpha": "first", "starter": "Ask for a widget", "zulu": "last"} {
+	for id, text := range map[string]string{"alpha": "first", "zulu": "last"} {
 		w, ok := byID[id]
 		if !ok {
 			t.Fatalf("no tree for %s", id)
@@ -668,8 +668,8 @@ func TestBuildFailureIsAnErrorCardWithSanitizedReason(t *testing.T) {
 
 	got := r.drain()
 	byID := trees(t, got)
-	if len(byID) != 3 {
-		t.Fatalf("got trees for %d widgets, want 3", len(byID))
+	if len(byID) != 2 {
+		t.Fatalf("got trees for %d widgets, want 2", len(byID))
 	}
 	card := strings.Join(texts(t, byID["broken"].Tree), "\n")
 	if !strings.Contains(card, "undefinedName") {
@@ -708,8 +708,8 @@ func TestRestartResendsEveryTree(t *testing.T) {
 	r.start()
 	again := r.drain()
 	second := trees(t, again)
-	if len(first) != 3 || len(second) != 3 {
-		t.Fatalf("launch sent %d trees and restart sent %d, want 3 each", len(first), len(second))
+	if len(first) != 2 || len(second) != 2 {
+		t.Fatalf("launch sent %d trees and restart sent %d, want 2 each", len(first), len(second))
 	}
 	for id, w := range first {
 		if string(second[id].Tree) != string(w.Tree) {
@@ -725,7 +725,7 @@ func TestUnchangedTreeIsNotResent(t *testing.T) {
 	r.install(modBetaTwo)
 	reg := r.start()
 	first := trees(t, r.drain())
-	for _, id := range []string{"alpha", "beta", "starter"} {
+	for _, id := range []string{"alpha", "beta"} {
 		t.Logf("initial widget_tree id=%s text=%q", id, texts(t, first[id].Tree))
 	}
 
@@ -797,10 +797,10 @@ func TestRemovalIsReported(t *testing.T) {
 	if got[0] != any(wire.WidgetRemoved{ExtensionID: "beta"}) {
 		t.Fatalf("first message %v, want the removal", got[0])
 	}
-	if ids := list(t, got[1:]); !slices.Equal(ids, []string{"alpha", "starter"}) {
+	if ids := list(t, got[1:]); !slices.Equal(ids, []string{"alpha"}) {
 		t.Fatalf("widget list %v", ids)
 	}
-	t.Log("wire after removing beta: widget_removed beta, widget_list [alpha starter], no unchanged trees")
+	t.Log("wire after removing beta: widget_removed beta, widget_list [alpha], no unchanged trees")
 }
 
 type senderFunc func(any) error

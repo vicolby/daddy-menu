@@ -69,8 +69,13 @@ marked_tree :: proc(view: abi.Tree, label: string, allocator := context.allocato
 	if len(view.nodes) == 0 {
 		return nil, false
 	}
+	wrap := false
+	#partial switch view.nodes[0].kind {
+	case .Text, .Status, .Badge, .Button, .Progress:
+		wrap = true
+	}
 	for node in view.nodes {
-		if node.key == MARK_KEY || node.key == MARK_KEY + 1 {
+		if node.key == MARK_KEY || node.key == MARK_KEY + 1 || (wrap && node.key == MARK_KEY + 2) {
 			return nil, false
 		}
 	}
@@ -79,6 +84,21 @@ marked_tree :: proc(view: abi.Tree, label: string, allocator := context.allocato
 	bytes := make([dynamic]byte, allocator)
 	put_u16(&bytes, abi.ABI_MAJOR)
 	put_u16(&bytes, abi.ABI_MINOR)
+	if wrap {
+		put_u32(&bytes, u32(len(view.nodes) + 3))
+		put_node(&bytes, MARK_KEY + 2, .Column, abi.ROOT_PARENT, mix(view.nodes[0].hash, row_hash), "", nil)
+		put_node(&bytes, MARK_KEY, .Row, 0, row_hash, "", nil)
+		put_node(&bytes, MARK_KEY + 1, .Badge, 1, badge_hash, label, nil)
+		for node, i in view.nodes {
+			props := abi.node_props(view, node)
+			parent := u32(0) if i == 0 else node.parent + 3
+			put_node_header(&bytes, node.key, node.kind, parent, node.hash, len(props))
+			for prop in props {
+				put_prop(&bytes, prop)
+			}
+		}
+		return bytes[:], true
+	}
 	put_u32(&bytes, u32(len(view.nodes) + 2))
 	for node, i in view.nodes {
 		parent, hash := node.parent, node.hash

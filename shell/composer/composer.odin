@@ -366,7 +366,14 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 		return apply_status(c, m)
 	case wire.Turn_Result:
 		return apply_result(c, m)
-	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Turn_Stop, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Change_Action_Result, wire.Input:
+	case wire.Change_Action_Result:
+		if !m.ok || c.state != .Idle || !has_status(c) {
+			return false
+		}
+		set_status(c, .None)
+		changed(c)
+		return true
+	case wire.Hello, wire.Visibility, wire.Turn_Submit, wire.Turn_Stop, wire.Keep, wire.Undo, wire.Widget_Tree, wire.Widget_Removed, wire.Widget_List, wire.Widget_Stopped, wire.Input, wire.Session_Changes:
 	}
 	return false
 }
@@ -374,7 +381,7 @@ apply :: proc(c: ^Composer, msg: wire.Message) -> bool {
 // is_turn_message is whether apply handles msg.
 is_turn_message :: proc(msg: wire.Message) -> bool {
 	#partial switch _ in msg {
-	case wire.Turn_Status, wire.Turn_Result:
+	case wire.Turn_Status, wire.Turn_Result, wire.Change_Action_Result:
 		return true
 	}
 	return false

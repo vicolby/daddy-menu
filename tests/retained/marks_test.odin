@@ -196,3 +196,35 @@ a_mark_goes_on_the_root_of_a_tree_that_is_not_a_card :: proc(t: ^testing.T) {
 	defer abi.destroy(decoded)
 	testing.expect_value(t, err.kind, abi.Decode_Error_Kind.None)
 }
+
+@(test)
+leaf_roots_show_both_marks_without_losing_the_original_node :: proc(t: ^testing.T) {
+	for kind in ([?]abi.Node_Kind{.Text, .Status, .Badge, .Button, .Progress}) {
+		for label in ([?]string{kit.NOT_KEPT_NEW, kit.NOT_KEPT_EDITED}) {
+			f: Fixture
+			wide_setup(&f)
+			defer teardown(&f)
+			put(t, &f, "clock", encode({{key = 42, kind = kind, parent = -1, text = "hello", handler = 7, payload = {9}, value = 0.5}}))
+			testing.expect(t, retained.set_marks(&f.store, {{"clock", label}}))
+			testing.expect(t, paint(&f))
+			texts := drawn_texts(&f)
+			defer delete(texts)
+			testing.expect(t, slice.contains(texts[:], label))
+			hit, found := retained.find(&f.store, "clock", 42)
+			testing.expect(t, found && hit.rect.w > 0 && hit.rect.h > 0)
+			if kind != .Progress {
+				testing.expect(t, slice.contains(texts[:], "hello"))
+			}
+			if kind == .Button {
+				testing.expect(t, hit.handler == u32(7))
+				testing.expect_value(t, len(hit.payload), 1)
+				testing.expect_value(t, hit.payload[0], u8(9))
+			}
+			testing.expect(t, retained.set_marks(&f.store, {}))
+			testing.expect(t, paint(&f))
+			after := drawn_texts(&f)
+			defer delete(after)
+			testing.expect(t, !slice.contains(after[:], label))
+		}
+	}
+}

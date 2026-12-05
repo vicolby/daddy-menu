@@ -164,9 +164,6 @@ lines :: proc(b: ^Bar) -> []Row {
 // is in the temporary allocator.
 widget_marks :: proc(b: ^Bar) -> []Widget_Mark {
 	marks := make([dynamic]Widget_Mark, context.temp_allocator)
-	if b.phase != .Pending && b.phase != .Acting {
-		return marks[:]
-	}
 	for c in b.changes {
 		if c.surface != wire.SURFACE_EXTENSION || c.name == "" {
 			continue
@@ -218,7 +215,7 @@ press :: proc(b: ^Bar, button: Button) -> bool {
 // is_message is whether apply handles msg.
 is_message :: proc(msg: wire.Message) -> bool {
 	#partial switch _ in msg {
-	case wire.Turn_Status, wire.Turn_Result, wire.Change_Action_Result:
+	case wire.Turn_Status, wire.Turn_Result, wire.Change_Action_Result, wire.Session_Changes:
 		return true
 	}
 	return false
@@ -230,10 +227,17 @@ is_message :: proc(msg: wire.Message) -> bool {
 apply :: proc(b: ^Bar, msg: wire.Message) -> bool {
 	switch m in msg {
 	case wire.Turn_Status:
-		if m.state != wire.TURN_ACCEPTED || b.phase == .None {
+		if m.state != wire.TURN_ACCEPTED || (b.phase == .None && len(b.changes) == 0) {
 			return false
 		}
 		clear_all(b)
+		changed(b)
+		return true
+	case wire.Session_Changes:
+		clear_changes(b)
+		for entry in m.changes {
+			remember(b, entry)
+		}
 		changed(b)
 		return true
 	case wire.Turn_Result:
@@ -252,7 +256,7 @@ apply :: proc(b: ^Bar, msg: wire.Message) -> bool {
 // core_lost is the core restarting or going down. The turn it held cannot be kept or undone from here any more, and the
 // bar says so rather than leave buttons that would do nothing.
 core_lost :: proc(b: ^Bar) -> bool {
-	if b.phase != .Pending && b.phase != .Acting {
+	if b.phase != .Pending && b.phase != .Acting && len(b.changes) == 0 {
 		return false
 	}
 	close_with(b, .Failed, "The core restarted: these changes can no longer be kept or undone here")

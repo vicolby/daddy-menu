@@ -531,9 +531,9 @@ a_decision_on_the_changes_leaves_no_stale_changed_text_and_the_composer_takes_no
 	testing.expect(t, composer.submit(&r.c))
 	accepted(&r)
 	composer.apply(&r.c, changed_result("clock"))
-	// The composer does not take an answer to Keep or Undo: those are the bar's, and nothing here goes stale.
+
 	for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
-		testing.expect(t, !composer.is_turn_message(wire.Change_Action_Result{action = action, ok = true}))
+		testing.expect(t, composer.is_turn_message(wire.Change_Action_Result{action = action, ok = true}))
 		testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = action, ok = true}))
 		status_is(t, &r, "", .None)
 		testing.expect(t, !composer.has_status(&r.c))
@@ -553,21 +553,27 @@ an_undo_answer_while_a_turn_runs_leaves_the_running_status :: proc(t: ^testing.T
 }
 
 @(test)
-a_failed_turn_still_says_it_failed_after_its_changes_are_decided :: proc(t: ^testing.T) {
-	r: Rig
-	setup(&r)
-	defer teardown(&r)
-	type(&r, "add a clock")
-	testing.expect(t, composer.submit(&r.c))
-	accepted(&r)
-	failed := changed_result("clock")
-	failed.outcome = wire.OUTCOME_FAILED
-	failed.detail = "the agent failed: boom"
-	composer.apply(&r.c, failed)
-	status_is(t, &r, "Failed: the agent failed: boom", .Failed)
-	// The failure is a fact about the turn, so Undo of what it left behind does not erase it.
-	testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true}))
-	status_is(t, &r, "Failed: the agent failed: boom", .Failed)
+a_successful_decision_clears_failed_and_stopped_status_but_a_refusal_preserves_it :: proc(t: ^testing.T) {
+	for outcome in ([?]u8{wire.OUTCOME_FAILED, wire.OUTCOME_STOPPED}) {
+		for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+			r: Rig
+			setup(&r)
+			defer teardown(&r)
+			type(&r, "add a clock")
+			testing.expect(t, composer.submit(&r.c))
+			accepted(&r)
+			result := changed_result("clock")
+			result.outcome = outcome
+			result.detail = "the agent failed: boom"
+			composer.apply(&r.c, result)
+			testing.expect(t, composer.has_status(&r.c))
+			testing.expect(t, !composer.apply(&r.c, wire.Change_Action_Result{action = action, open = true}))
+			testing.expect(t, composer.has_status(&r.c))
+			testing.expect(t, composer.apply(&r.c, wire.Change_Action_Result{action = action, ok = true}))
+			status_is(t, &r, "", .None)
+			testing.expect(t, !composer.has_status(&r.c))
+		}
+	}
 }
 
 @(test)

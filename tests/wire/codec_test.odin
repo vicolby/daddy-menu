@@ -470,3 +470,20 @@ malformed_widget_payloads :: proc(t: ^testing.T) {
 		wire.destroy(msg)
 	}
 }
+
+@(test)
+session_changes_wire_contract :: proc(t: ^testing.T) {
+	want := []byte{17, 0, 0, 0, 15, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 1}
+	got, err := write_bytes(wire.Session_Changes{changes = {{surface = wire.SURFACE_EXTENSION, name = "a", kind = wire.CHANGE_CREATED}}})
+	defer delete(got)
+	testing.expect_value(t, err.kind, wire.Error_Kind.None)
+	testing.expect(t, bytes.equal(got, want))
+	msg, rerr := read_bytes(want)
+	defer wire.destroy(msg)
+	testing.expect_value(t, rerr.kind, wire.Error_Kind.None)
+	value, ok := msg.(wire.Session_Changes)
+	if testing.expect(t, ok && len(value.changes) == 1) {
+		testing.expect_value(t, value.changes[0].name, "a")
+		testing.expect_value(t, value.changes[0].kind, wire.CHANGE_CREATED)
+	}
+}

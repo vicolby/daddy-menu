@@ -144,8 +144,7 @@ drain :: proc(i: ^Inbox, s: ^retained.Store, c: ^composer.Composer = nil, b: ^ch
 }
 
 // mark_widgets makes the store's badges the open change session's: the widgets it created or changed say they are not kept
-// yet, until the bar decides. The bar is the one place that knows the session, and nothing the core said about a widget
-// carries the mark, so the marks follow the bar's phase and never what an extension rendered.
+// yet, until the bar decides.
 @(private)
 mark_widgets :: proc(s: ^retained.Store, b: ^changebar.Bar) -> bool {
 	widgets := changebar.widget_marks(b)

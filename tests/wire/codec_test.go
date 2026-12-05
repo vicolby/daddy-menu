@@ -63,7 +63,7 @@ func TestSchema(t *testing.T) {
 	if s.MaxFrameBytes != wire.MaxFrameBytes {
 		t.Fatalf("schema max %d", s.MaxFrameBytes)
 	}
-	if len(s.Messages) != 14 {
+	if len(s.Messages) != 15 {
 		t.Fatalf("messages %d", len(s.Messages))
 	}
 	m := s.Messages[0]
@@ -618,5 +618,24 @@ func TestListCountIsBoundedBeforeAllocation(t *testing.T) {
 				t.Fatalf("allocated %d bytes for a malformed %d-byte frame", allocated, len(data))
 			}
 		})
+	}
+}
+
+func TestSessionChangesWireContract(t *testing.T) {
+	want := []byte{17, 0, 0, 0, 15, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 1}
+	msg := wire.SessionChanges{Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Kind: wire.ChangeCreated}}}
+	var out bytes.Buffer
+	if err := wire.Write(&out, msg); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), want) {
+		t.Fatalf("frame %v want %v", out.Bytes(), want)
+	}
+	got, err := wire.Read(bytes.NewReader(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, msg) {
+		t.Fatalf("decoded %#v", got)
 	}
 }

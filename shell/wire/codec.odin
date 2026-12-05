@@ -29,6 +29,7 @@ KIND_WIDGET_LIST :: u16(11)
 KIND_WIDGET_STOPPED :: u16(12)
 KIND_INPUT :: u16(13)
 KIND_TURN_STOP :: u16(14)
+KIND_SESSION_CHANGES :: u16(15)
 PROTOCOL_MAJOR :: u16(1)
 PROTOCOL_MINOR :: u16(0)
 ROLE_SHELL :: u8(1)
@@ -114,6 +115,9 @@ Input :: struct {
 }
 Turn_Stop :: struct {
 }
+Session_Changes :: struct {
+	changes: []Change_Entry,
+}
 
 // Message is one typed frame payload.
 Message :: union {
@@ -131,6 +135,7 @@ Message :: union {
 	Widget_Stopped,
 	Input,
 	Turn_Stop,
+	Session_Changes,
 }
 
 // destroy releases what read allocated for msg: its strings and lists.
@@ -159,6 +164,8 @@ destroy :: proc(msg: Message) {
 	case Input:
 		destroy_input(m)
 	case Turn_Stop:
+	case Session_Changes:
+		destroy_session_changes(m)
 	}
 }
 
@@ -235,6 +242,8 @@ read :: proc(r: io.Reader) -> (msg: Message, err: Error) {
 		msg, err = decode_input(payload)
 	case KIND_TURN_STOP:
 		msg, err = decode_turn_stop(payload)
+	case KIND_SESSION_CHANGES:
+		msg, err = decode_session_changes(payload)
 	case:
 		err.kind = .Unknown_Kind
 		err.unknown_kind = msg_kind
@@ -275,6 +284,8 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 		return write_input(w, m)
 	case Turn_Stop:
 		return write_turn_stop(w, m)
+	case Session_Changes:
+		return write_session_changes(w, m)
 	case:
 		err.kind = .Protocol
 		return
@@ -834,6 +845,73 @@ write_turn_stop :: proc(w: io.Writer, m: Turn_Stop) -> (err: Error) {
 	payload: [dynamic]byte
 	defer delete(payload)
 	return write_frame(w, KIND_TURN_STOP, payload[:])
+}
+
+@(private)
+destroy_session_changes :: proc(m: Session_Changes) {
+	for rec in m.changes {
+		destroy_change_entry(rec)
+	}
+	delete(m.changes)
+}
+
+@(private)
+decode_session_changes :: proc(payload: []byte) -> (msg: Message, err: Error) {
+	m: Session_Changes
+	off := 0
+	ok: bool
+	defer if err.kind != .None {
+		destroy_session_changes(m)
+	}
+	count_changes: int
+	count_changes, ok = read_count(payload, &off)
+	if !ok || count_changes > (len(payload) - off) / 10 {
+		err.kind = .Protocol
+		return
+	}
+	m.changes = make([]Change_Entry, count_changes)
+	for i_changes in 0 ..< count_changes {
+		m.changes[i_changes].surface, ok = read_u8(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+		m.changes[i_changes].name, ok = read_string(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+		m.changes[i_changes].title, ok = read_string(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+		m.changes[i_changes].kind, ok = read_u8(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+	}
+	if off != len(payload) {
+		err.kind = .Protocol
+		return
+	}
+	msg = m
+	return
+}
+
+@(private)
+write_session_changes :: proc(w: io.Writer, m: Session_Changes) -> (err: Error) {
+	payload: [dynamic]byte
+	defer delete(payload)
+	append_u32(&payload, u32(len(m.changes)))
+	for rec in m.changes {
+		append_u8(&payload, rec.surface)
+		append_string(&payload, rec.name)
+		append_string(&payload, rec.title)
+		append_u8(&payload, rec.kind)
+	}
+	return write_frame(w, KIND_SESSION_CHANGES, payload[:])
 }
 
 @(private)

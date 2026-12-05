@@ -38,7 +38,8 @@ const (
 	// KindInput is the shell sending a user interaction with a node that takes input.
 	KindInput uint16 = 13
 	// KindTurnStop is the shell canceling the current turn.
-	KindTurnStop uint16 = 14
+	KindTurnStop       uint16 = 14
+	KindSessionChanges uint16 = 15
 )
 
 // ProtocolMajor and ProtocolMinor are the protocol version this host speaks.
@@ -172,6 +173,12 @@ type TurnResult struct {
 // Kind reports the turn result frame kind.
 func (TurnResult) Kind() uint16 { return KindTurnResult }
 
+type SessionChanges struct {
+	Changes []ChangeEntry
+}
+
+func (SessionChanges) Kind() uint16 { return KindSessionChanges }
+
 // Keep is the shell asking to keep a turn's changes.
 type Keep struct{}
 
@@ -283,6 +290,6 @@ func Schema() codecgen.Schema {
 			{Name: "ActionKeep", Type: codecgen.U8, Value: uint64(ActionKeep)},
 			{Name: "ActionUndo", Type: codecgen.U8, Value: uint64(ActionUndo)},
 		},
-		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}, Input{}, TurnStop{}),
+		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}, Input{}, TurnStop{}, SessionChanges{}),
 	}
 }

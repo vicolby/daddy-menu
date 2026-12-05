@@ -37,9 +37,9 @@ func titledWidget(title string) string { return fmt.Sprintf(titledSource, title)
 
 func TestTitlesNameAWidgetByItsCardTitle(t *testing.T) {
 	r := newRig(t)
-	r.extension("weather", titledWidget("Weather now"))
 	reg := r.start()
 	r.drain()
+	r.extension("weather", titledWidget("Weather now"))
 
 	got := reg.Titles(context.Background(), []string{"starter", "weather"})
 	want := map[string]string{"starter": "Ask for a widget", "weather": "Weather now"}
@@ -92,5 +92,28 @@ func TestTitlesRememberARemovedWidgetAndKeepAGoodTitleThroughABrokenEdit(t *test
 	r.swap(reg, viewOf("starter"))
 	if got := reg.Titles(context.Background(), []string{"starter"}); got["starter"] != "Ask for a widget" {
 		t.Fatalf("a broken edit changed the title to %v", got)
+	}
+}
+
+func TestTitlesRefreshEditedViewsBeforeWatcherAndForgetTitlelessRenders(t *testing.T) {
+	r := newRig(t)
+	r.extension("weather", titledWidget("Old weather"))
+	reg := r.start()
+	r.drain()
+	for _, title := range []string{"New weather", ""} {
+		r.extension("weather", titledWidget(title))
+		if got := reg.Titles(context.Background(), []string{"weather"})["weather"]; got != title {
+			t.Fatalf("title %q want %q", got, title)
+		}
+	}
+	r.extension("weather", titledWidget("Restored title"))
+	r.swap(reg, viewOf("weather"))
+	if err := os.RemoveAll(filepath.Join(r.workspace, "weather")); err != nil {
+		t.Fatal(err)
+	}
+	reg.Titles(context.Background(), []string{"weather"})
+	r.widget("weather", "no card")
+	if got := reg.Titles(context.Background(), []string{"weather"}); len(got) != 0 {
+		t.Fatalf("recreated titleless widget retained title: %v", got)
 	}
 }

@@ -57,6 +57,7 @@ type Runner struct {
 	cancel    context.CancelFunc
 	stopped   bool
 	pending   changesession.Session
+	active    changesession.Session
 	sessionID string
 }
 
@@ -128,7 +129,10 @@ func (r *Runner) run(ctx context.Context, text string) {
 		r.mu.Unlock()
 		return
 	}
+	r.mu.Lock()
+	r.active = session
 	r.send(wire.TurnStatus{State: wire.TurnAccepted})
+	r.mu.Unlock()
 
 	r.mu.Lock()
 	sessionID := r.sessionID
@@ -175,6 +179,7 @@ func (r *Runner) run(ctx context.Context, text string) {
 	}
 	result.CanKeep, result.CanUndo = open, open
 	r.cancel = nil
+	r.active = nil
 	r.running = false
 	r.send(result)
 	r.mu.Unlock()
@@ -330,4 +335,25 @@ func kind(k changesession.Kind) uint8 {
 		return wire.ChangeRemoved
 	}
 	return wire.ChangeUpdated
+}
+
+func (r *Runner) Send(msg any) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch msg.(type) {
+	case wire.WidgetList, wire.WidgetTree, wire.WidgetStopped, wire.WidgetRemoved:
+		if r.active != nil {
+			changes, err := r.active.Changes()
+			if err == nil {
+				entries := make([]wire.ChangeEntry, 0, len(changes))
+				for _, c := range changes {
+					entries = append(entries, entry(c))
+				}
+				if err := r.cfg.Out.Send(wire.SessionChanges{Changes: entries}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return r.cfg.Out.Send(msg)
 }

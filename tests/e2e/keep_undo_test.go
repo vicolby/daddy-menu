@@ -279,8 +279,7 @@ func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *test
 	waitBar(t, d, "phase=closed", `rows="Removed Clock (clock)"`)
 	requireExists(t, clock, false)
 	waitNoWidget(t, d, "clock")
-	// The failure is still the turn's story, and taking back its changes does not erase it.
-	waitComposer(t, d, `tone=failed status="Failed: the agent failed: the model fell over"`)
+	waitComposer(t, d, `tone=none status=""`)
 }
 
 // trackedWorkspace starts a dev app whose turns run in the tracked-source change session, in a workspace that is a clean git

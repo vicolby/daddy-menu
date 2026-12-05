@@ -19,6 +19,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -403,13 +404,9 @@ func (r *Registry) apply(id string, w *widget, o outcome) error {
 }
 
 // noteTitle remembers the card title of a tree an extension's own view rendered. An error card is the core's tree, not
-// a title the widget chose, so callers pass only trees a view rendered. A tree with no titled card leaves the last
-// title in place.
+// a title the widget chose, so callers pass only trees a view rendered.
 func (r *Registry) noteTitle(id string, tree []byte) {
 	title := cardTitle(tree)
-	if title == "" {
-		return
-	}
 	r.mu.Lock()
 	r.titles[id] = title
 	r.mu.Unlock()
@@ -437,10 +434,14 @@ func cardTitle(tree []byte) string {
 
 // Titles returns the card title each of ids last rendered, leaving out an extension with none. It first makes the
 // registry match the workspace, so an extension the agent wrote a moment ago, before the watcher's batch arrived, is
-// built and titled, and one it removed is still known by the title it showed. A sync that fails or is cut short by ctx
+// built and titled, and one it removed is still known by the title it showed. A swap that fails or is cut short by ctx
 // leaves out the titles it could not produce.
 func (r *Registry) Titles(ctx context.Context, ids []string) map[string]string {
-	_ = r.Sync(ctx)
+	modules := make([]watcher.Module, 0, len(ids))
+	for _, id := range ids {
+		modules = append(modules, watcher.Module{Extension: id, Kind: watcher.View})
+	}
+	_ = r.Swap(ctx, modules)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make(map[string]string, len(ids))

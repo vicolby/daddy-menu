@@ -341,7 +341,7 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 	scratch := shortTemp(t)
 	pidFile, release := filepath.Join(scratch, "pid"), filepath.Join(scratch, "release")
 	staged := stageExtension(t, "clock", clockView)
-	script := "copy " + staged + " clock ; pid " + pidFile + " ; wait " + release + " ; write LATE.md should-not-exist"
+	script := "copy " + staged + " clock ; text Writing files ; pid " + pidFile + " ; wait " + release + " ; write LATE.md should-not-exist"
 	ask(t, d, script)
 	waitFile(t, pidFile)
 	// This fixture is first compiled after the agent copies it. Allow a cold
@@ -351,7 +351,8 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 		time.Sleep(20 * time.Millisecond)
 	}
 	waitWidget(t, d, "clock", "clock ", clockText)
-	waitComposer(t, d, "state=running")
+	waitComposer(t, d, `state=running tone=running status="Writing files"`)
+	requireDrawn(t, d, notKeptNew)
 	frame := fullFrame(t, d)
 	if strings.Contains(frame, `"Locked"`) || !strings.Contains(frame, `"Stop"`) {
 		t.Fatalf("busy composer should show Stop alone:\n%s", frame)
@@ -394,7 +395,7 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 	if _, err := os.Stat(filepath.Join(workspaceOf(home), "clock")); !os.IsNotExist(err) {
 		t.Fatalf("Undo left partial files: %v", err)
 	}
-	waitComposer(t, d, "tone=stopped")
+	waitComposer(t, d, `tone=none status=""`)
 }
 
 func TestTheCappedComposerCanScrollWithoutMovingTheCaret(t *testing.T) {

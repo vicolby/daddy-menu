@@ -4,6 +4,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import "../../shell/popover"
+import "../treegen"
 import "../../shell/session"
 import "../../shell/testdriver"
 import wire "../../shell/wire"
@@ -387,4 +388,61 @@ the_keep_command_sends_keep_without_a_button :: proc(t: ^testing.T) {
 	testing.expect_value(t, say_to(&r, "keep").head, "ok")
 	testing.expect_value(t, len(r.actions), 1)
 	testing.expect_value(t, r.actions[0], wire.ACTION_KEEP)
+}
+
+@(test)
+live_widgets_are_marked_while_the_composer_is_still_writing :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	say_to(&r, "type add a clock")
+	say_to(&r, "submit")
+	core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+	core_says(&r, wire.Turn_Status{state = wire.TURN_WORKING, detail = strings.clone("Writing files")})
+	result := a_clock_was_created()
+	core_says(&r, wire.Session_Changes{changes = result.changes})
+	core_says(&r, wire.Widget_Tree{extension_id = strings.clone("clock"), tree = treegen.encode({{key = 42, kind = .Text, parent = -1, text = "hello"}})})
+	testing.expect(t, strings.contains(field_line(t, &r), `state=running tone=running status="Writing files"`))
+	testing.expect(t, drawn_text(&r, "New - not kept yet"))
+	testing.expect(t, drawn_text(&r, "hello"))
+	testing.expect(t, strings.contains(bar_line(t, &r), "phase=none"))
+	core_says(&r, wire.Session_Changes{})
+	say_to(&r, "redraw")
+	testing.expect(t, !drawn_text(&r, "New - not kept yet"))
+	result = a_clock_was_created()
+	core_says(&r, wire.Session_Changes{changes = result.changes})
+	say_to(&r, "redraw")
+	testing.expect(t, drawn_text(&r, "New - not kept yet"))
+	session.push_core_change(&r.inbox, .Down, "gone")
+	say_to(&r, "redraw")
+	testing.expect(t, !drawn_text(&r, "New - not kept yet"))
+}
+
+@(test)
+successful_keep_and_undo_clear_failed_and_stopped_status_through_the_driver :: proc(t: ^testing.T) {
+	for outcome in ([?]u8{wire.OUTCOME_FAILED, wire.OUTCOME_STOPPED}) {
+		for action in ([?]u8{wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+			r: Composer_Rig
+			composer_setup(&r)
+			defer composer_teardown(&r)
+			say_to(&r, "open-popover")
+			say_to(&r, "type add a clock")
+			say_to(&r, "submit")
+			core_says(&r, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+			result := a_clock_was_created()
+			result.outcome = outcome
+			core_says(&r, result)
+			say_to(&r, "redraw")
+			status := "Failed" if outcome == wire.OUTCOME_FAILED else "Stopped"
+			testing.expect(t, drawn_text(&r, status))
+			testing.expect_value(t, say_to(&r, "press keep" if action == wire.ACTION_KEEP else "press undo").head, "ok sent")
+			core_says(&r, wire.Change_Action_Result{action = action, open = true})
+			say_to(&r, "redraw")
+			testing.expect(t, drawn_text(&r, status))
+			core_says(&r, wire.Change_Action_Result{action = action, ok = true})
+			testing.expect(t, strings.contains(field_line(t, &r), `state=idle tone=none status=""`))
+			testing.expect(t, !drawn_text(&r, status))
+		}
+	}
 }

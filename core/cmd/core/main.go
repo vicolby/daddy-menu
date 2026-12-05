@@ -192,7 +192,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		}
 	}()
 
-	out, armDevTrigger := devTrigger(ctx, srv, stderr)
+	out, armDevTrigger := devTrigger(ctx, runner, stderr)
 
 	// Every widget's first tree goes out now, before the shell asks for anything.
 	// devTrigger holds those trees until SIGUSR1 when it is armed.

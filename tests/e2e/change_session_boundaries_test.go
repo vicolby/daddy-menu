@@ -113,3 +113,36 @@ func TestChangeSessionKeepClearsFailedAndStoppedStatus(t *testing.T) {
 		})
 	}
 }
+
+// Issue 74 marks source edits even when their rendered tree is identical, and
+// keeps known membership when a moved HEAD makes the final diff unavailable.
+func TestChangeSessionMarksUnchangedTreeAndRetainsMarksWhenHeadMoves(t *testing.T) {
+	d, workspace, _ := trackedWorkspace(t)
+	askForBuiltClock(t, d)
+	d.do("press keep")
+	waitBar(t, d, "phase=closed")
+	base := strings.TrimSpace(git(t, workspace, "rev-parse", "HEAD"))
+	staged := stageExtension(t, "clock", clockView+"\n// Source changed, display unchanged.\n")
+	release := filepath.Join(shortTemp(t), "release")
+	ask(t, d, "copy "+staged+" clock ; text Writing files ; wait "+release)
+	waitComposer(t, d, `status="Writing files"`)
+	waitDrawn(t, d, "Edited - not kept yet")
+	recordChangeSession(t, d, "unchanged-tree-writing")
+	git(t, workspace, "commit", "-q", "--allow-empty", "-m", "move head during turn")
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitComposer(t, d, "tone=failed")
+	waitBar(t, d, "phase=pending", "The changes could not be read")
+	requireDrawn(t, d, "Edited - not kept yet")
+	recordChangeSession(t, d, "unavailable-diff-marked")
+	d.do("press undo")
+	waitBar(t, d, "phase=pending", "Undo failed:")
+	requireDrawn(t, d, "Edited - not kept yet")
+	git(t, workspace, "reset", "--soft", base)
+	d.do("press undo")
+	waitBar(t, d, "phase=closed")
+	waitComposer(t, d, `tone=none status=""`)
+	requireNotDrawn(t, d, "Edited - not kept yet")
+	recordChangeSession(t, d, "unavailable-diff-undone")
+}

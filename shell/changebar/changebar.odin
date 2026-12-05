@@ -2,21 +2,10 @@
 // offers Keep and Undo. The shell owns it, and it is pure: the platform's mouse and the test driver both drive it through
 // the same procs, and it draws through the draw list.
 //
-// Its change list comes only from the core's turn result, derived from the change session's diff on disk. Notices report
-// the core's answer to Keep or Undo, or local action and Quit refusals. It never receives the agent's words, so it cannot
-// report them. It hides the row layout, the button states, and the wording.
-//
-// A bar is None until a turn leaves something on disk to decide about. Then it is Pending, naming each created, updated
-// and removed extension, layout and file, saying the changes are not saved until Keep, and offering the buttons the core
-// says are available. It is the only place the turn's outcome is stated: the composer's status line does not repeat it.
-// An extension is named by the display title the core read from its widget, with its directory name beside it in quieter
-// text, and by the directory name alone when the core had no title. Undo is offered whenever
-// the core says the session can be undone, and nothing here, no setting and no state, removes it. A pressed button sends
-// the action and the bar is Acting, with its buttons off, until the core answers. An answer that refuses the action and
-// says the session is still open puts the buttons back beside the refusal; any other answer ends the decision as Closed,
-// with a row for each change saying what happened to it, such as "Removed Claude usage" after an Undo of a new widget.
-// While a decision is open the bar also names the widgets it is about, so the store can mark them as not kept yet. A turn that changed nothing clears the bar, and the composer says so. The next accepted
-// turn clears it too, and so does a core that restarts, which can no longer keep or undo the turn it held: the bar says that.
+// The core's session_changes supplies live widget membership; turn_result supplies the final change list. Both derive
+// from the change session's diff on disk, never agent prose. Notices report the core's answer to Keep or Undo, or local
+// action and Quit refusals. This package hides row layout, button states, and wording. User-facing behavior is documented
+// in ARCHITECTURE.md under Data flow.
 package changebar
 
 import "core:strings"
@@ -160,9 +149,9 @@ lines :: proc(b: ^Bar) -> []Row {
 	return b.rows[:]
 }
 
-// widget_marks are the widgets of the open change session: the extensions it created or changed, while the bar is
-// deciding about them. A removed extension is not a widget any more, and a layout or file is not one at all. The slice
-// is in the temporary allocator.
+// widget_marks are the widgets of the open change session, including live membership before the final turn result.
+// A removed extension is not a widget any more, and a layout or file is not one at all. The slice is in the temporary
+// allocator.
 widget_marks :: proc(b: ^Bar) -> []Widget_Mark {
 	marks := make([dynamic]Widget_Mark, context.temp_allocator)
 	for c in b.changes {
@@ -223,8 +212,8 @@ is_message :: proc(msg: wire.Message) -> bool {
 }
 
 // apply takes a message from the core and reports whether it changed what the bar shows.
-// Only an accepted turn, a turn result and a change action result are the bar's. A turn that was refused or rejected
-// began no change session, so what the bar holds stays what it was.
+// Live session membership is separate from the final result: it can mark widgets before the bar offers a decision.
+// A turn that was refused or rejected began no change session, so what the bar holds stays what it was.
 apply :: proc(b: ^Bar, msg: wire.Message) -> bool {
 	switch m in msg {
 	case wire.Turn_Status:

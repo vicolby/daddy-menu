@@ -41,6 +41,8 @@ func (e *UnavailableError) Unwrap() error { return e.Err }
 
 // Config configures a Registry.
 type Config struct {
+	// BeforeRefresh publishes session membership before widget updates, even when root-hash deduplication sends no tree.
+	// An error aborts reconciliation; the callback must not re-enter the registry.
 	BeforeRefresh func() error
 	// Workspace is the extension workspace.
 	Workspace string
@@ -440,8 +442,8 @@ func cardTitle(tree []byte) string {
 
 // Titles returns the card title each of ids last rendered, leaving out an extension with none. It first makes the
 // registry match the workspace, so an extension the agent wrote a moment ago, before the watcher's batch arrived, is
-// built and titled, and one it removed is still known by the title it showed. A swap that fails or is cut short by ctx
-// leaves out the titles it could not produce.
+// built and titled, and one it removed is still known by the title it showed. A successful titleless render clears the
+// cached title; a failed or canceled refresh retains any title already recorded.
 func (r *Registry) Titles(ctx context.Context, ids []string) map[string]string {
 	modules := make([]watcher.Module, 0, len(ids))
 	for _, id := range ids {

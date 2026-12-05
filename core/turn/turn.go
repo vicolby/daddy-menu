@@ -181,7 +181,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	r.mu.Unlock()
 }
 
-// title waits for each changed extension's rendered display title. A failed or titleless view uses its id.
+// title waits for each changed extension's rendered display title. An extension without a known title uses its id.
 // The core's lifetime bounds the lookup: Stop cancels the agent, not the builds that name its partial changes.
 func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
 	if r.cfg.Titles == nil {
@@ -323,6 +323,8 @@ func kind(k changesession.Kind) uint8 {
 	return wire.ChangeUpdated
 }
 
+// WorkspaceChanged publishes the active session's membership at the registry refresh boundary.
+// An unreadable diff sends no update, preserving the shell's last known membership.
 func (r *Runner) WorkspaceChanged() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

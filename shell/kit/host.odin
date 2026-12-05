@@ -55,14 +55,14 @@ host_tree :: proc(state: Host_State, title: string, allocator := context.allocat
 NOT_KEPT_NEW :: "New - not kept yet"
 NOT_KEPT_EDITED :: "Edited - not kept yet"
 
-// MARK_KEY is the key of the row marked_tree adds, and MARK_KEY + 1 that of the badge in it. A tree that already has a
-// node with either is left unmarked.
+// MARK_KEY is the key of the row marked_tree adds, MARK_KEY + 1 that of its badge, and MARK_KEY + 2 that of the column
+// used to wrap a leaf root. A tree colliding with a key the mark needs is left unmarked.
 MARK_KEY :: u64(0x444d5f4d41524b)
 
 // marked_tree encodes view with a badge saying label, alone in a row so it is as wide as its text and no wider, as the
-// first child of its root, for a widget the user has not
-// decided on yet. Every other node keeps its key, props and handler, so a press on the marked widget goes where it
-// would have gone, and the root's hash changes so the store sees a different tree. A prop the decoder skipped is not
+// first child of its root. A leaf root is wrapped in a column so both badge and original content remain visible.
+// Every original node keeps its key, props and handler, so a press goes where it would have gone. The decorated root
+// has a different hash so the store sees a changed tree. A prop the decoder skipped is not
 // carried. ok is false when the marked tree cannot be made, as when a node already has MARK_KEY, and the widget is then
 // shown as it is. The result is the caller's.
 marked_tree :: proc(view: abi.Tree, label: string, allocator := context.allocator) -> (out: []byte, ok: bool) {

@@ -46,10 +46,12 @@ exec "$DM_REAL_TINYGO" "$@"
 		t.Fatalf("the widget rendered Clock but its pending row says %q", line)
 	}
 	requireDrawn(t, d, "Created Clock", "clock", clockText, notKeptNew)
+	recordChangeSession(t, d, "cold-created-pending")
 	if reply := d.do("press keep"); reply != "ok sent" {
 		t.Fatal(reply)
 	}
 	waitBar(t, d, "phase=closed", "Kept new Clock (clock)")
 	requireDrawn(t, d, "Kept new Clock", "clock", clockText)
 	requireNotDrawn(t, d, notKeptNew)
+	recordChangeSession(t, d, "cold-created-kept")
 }

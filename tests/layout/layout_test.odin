@@ -31,7 +31,10 @@ add :: proc(b: ^Builder, kind: abi.Node_Kind, parent: int, text := "") -> int {
 	if text != "" {
 		append(&b.props, abi.Prop{id = .Text, value = text})
 	}
-	if kind == .Button {
+	if kind == .Icon_Button {
+		append(&b.props, abi.Prop{id = .Icon, value = u32(abi.Icon.Refresh)})
+	}
+	if kind == .Button || kind == .Icon_Button {
 		append(&b.props, abi.Prop{id = .Handler, value = u32(1)})
 		append(&b.props, abi.Prop{id = .Payload, value = []byte{}})
 	}
@@ -674,4 +677,128 @@ fit_is_offered_a_window_not_the_rest_of_the_text :: proc(t: ^testing.T) {
 	defer layout.destroy(out)
 	testing.expect_value(t, err, mem.Allocator_Error.None)
 	testing.expectf(t, w.most <= 1024, "fit was offered %d bytes for nine-character lines", w.most)
+}
+
+// An icon button directly inside a card sits at the card's top right corner and takes no room in the card's flow.
+@(test)
+icon_button_in_a_card_anchors_to_the_top_right_corner :: proc(t: ^testing.T) {
+	plain: Builder
+	defer free_builder(&plain)
+	pc := add(&plain, .Card, -1, "Usage")
+	add(&plain, .Text, pc, "ab")
+	expected := lay(t, &plain, 200)
+	defer layout.destroy(expected)
+
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1, "Usage")
+	text := add(&b, .Text, card, "ab")
+	icon := add(&b, .Icon_Button, card, "Refresh")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	size, inset := tokens.ICON_BUTTON_SIZE, tokens.ICON_BUTTON_INSET
+	expect_rect(t, out.nodes[icon].rect, {200 - inset - size, inset, size, size})
+	// The card and its other children lay out exactly as without the button.
+	expect_rect(t, out.nodes[card].rect, expected.nodes[pc].rect)
+	expect_rect(t, out.nodes[text].rect, expected.nodes[1].rect)
+	expect_sane(t, out)
+}
+
+@(test)
+icon_button_draws_only_its_glyph_never_its_label :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1, "Usage")
+	icon := add(&b, .Icon_Button, card, "Refresh usage")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	runs := runs_of(out, icon)
+	testing.expect_value(t, len(runs), 1)
+	testing.expect_value(t, runs[0].text, tokens.ICON_GLYPH_REFRESH)
+	testing.expect_value(t, runs[0].style, tokens.Text_Style.Icon)
+	// The glyph is centered in the button.
+	r := out.nodes[icon].rect
+	expect_rect(t, {runs[0].x, runs[0].y, runs[0].width, LINE}, {r.x + (r.w - ADVANCE) / 2, r.y + (r.h - LINE) / 2, ADVANCE, LINE})
+}
+
+@(test)
+card_title_stops_before_the_icon_button :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1, "A very long card title indeed")
+	add(&b, .Icon_Button, card, "Refresh")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	run := runs_of(out, card)[0]
+	testing.expect(t, run.ellipsis, "the title is cut short")
+	button_left := 200 - tokens.ICON_BUTTON_INSET - tokens.ICON_BUTTON_SIZE
+	testing.expectf(t, run.x + run.width <= button_left - tokens.GAP, "title ends at %v, button starts at %v", run.x + run.width, button_left)
+}
+
+@(test)
+card_holding_only_an_icon_button_is_tall_enough_for_it :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1)
+	add(&b, .Icon_Button, card, "Refresh")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	testing.expect(t, out.nodes[card].rect.h >= tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.ICON_BUTTON_INSET)
+}
+
+@(test)
+icon_button_stays_at_the_card_corner_inside_each_container :: proc(t: ^testing.T) {
+	for kind in ([?]abi.Node_Kind{.Box, .Row, .Column, .Card}) {
+		b: Builder
+		defer free_builder(&b)
+		parent := add(&b, kind, -1)
+		add(&b, .Text, parent, "above")
+		card := add(&b, .Card, parent, "Usage")
+		add(&b, .Text, card, "ab")
+		icon := add(&b, .Icon_Button, card, "Refresh")
+		out := lay(t, &b, 200)
+		defer layout.destroy(out)
+		r := out.nodes[card].rect
+		size, inset := tokens.ICON_BUTTON_SIZE, tokens.ICON_BUTTON_INSET
+		expect_rect(t, out.nodes[icon].rect, {r.x + r.w - inset - size, r.y + inset, size, size})
+		expect_sane(t, out)
+	}
+}
+
+// Issue 107: the first row of flow content never runs through the anchored icon, titled or not.
+@(test)
+first_row_never_overlaps_the_icon_button :: proc(t: ^testing.T) {
+	for title in ([]string{"", "Usage"}) {
+		b: Builder
+		defer free_builder(&b)
+		card := add(&b, .Card, -1, title)
+		text := add(&b, .Text, card, "ab")
+		icon := add(&b, .Icon_Button, card, "Refresh")
+		out := lay(t, &b, 200)
+		defer layout.destroy(out)
+
+		icon_bottom := out.nodes[icon].rect.y + out.nodes[icon].rect.h
+		testing.expectf(t, out.nodes[text].rect.y >= icon_bottom, "title %q: first row at %v, icon ends at %v", title, out.nodes[text].rect.y, icon_bottom)
+	}
+}
+
+// Issue 108: the card's preferred width is never below its minimum, so a row that shrinks it never leaves it narrower
+// than its icon button.
+@(test)
+untitled_card_with_an_icon_button_is_never_narrower_than_the_button :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	card := add(&b, .Card, row)
+	add(&b, .Icon_Button, card, "Refresh")
+	add(&b, .Text, row, "abcdefghij")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	min_width := 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE
+	testing.expectf(t, out.nodes[card].rect.w >= min_width, "card is %v wide, the icon needs %v", out.nodes[card].rect.w, min_width)
 }

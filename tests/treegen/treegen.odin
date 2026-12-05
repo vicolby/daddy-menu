@@ -14,6 +14,7 @@ Spec :: struct {
 	payload: []byte,
 	value:   f32,
 	state:   u32,
+	icon:    u32,
 }
 
 // encode makes view tree bytes in pre-order with Merkle hashes, as the SDK does.
@@ -34,6 +35,7 @@ encode :: proc(specs: []Spec) -> []byte {
 		}
 		h = mix(h, u64(transmute(u32)s.value))
 		h = mix(h, u64(s.state))
+		h = mix(h, u64(s.icon))
 		for j in i + 1 ..< len(specs) {
 			if specs[j].parent == i {
 				h = mix(h, hashes[j])
@@ -63,6 +65,15 @@ encode :: proc(specs: []Spec) -> []byte {
 			put_u32(&props, u32(len(s.payload)))
 			append(&props, ..s.payload)
 			count += 2
+		case .Icon_Button:
+			prop(&props, .Icon, .U32)
+			put_u32(&props, s.icon)
+			prop(&props, .Handler, .U32)
+			put_u32(&props, s.handler)
+			prop(&props, .Payload, .Bytes)
+			put_u32(&props, u32(len(s.payload)))
+			append(&props, ..s.payload)
+			count += 3
 		case .Progress:
 			prop(&props, .Value, .F32)
 			put_u32(&props, transmute(u32)s.value)

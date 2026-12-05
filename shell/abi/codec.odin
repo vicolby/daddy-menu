@@ -11,7 +11,7 @@ import "core:unicode/utf8"
 BYTE_ORDER :: endian.Byte_Order.Little
 
 ABI_MAJOR :: u16(1)
-ABI_MINOR :: u16(0)
+ABI_MINOR :: u16(1)
 
 // ROOT_PARENT is the parent index of the root node.
 ROOT_PARENT :: u32(4294967295)
@@ -30,6 +30,7 @@ Node_Kind :: enum u8 {
 	Button = 7,
 	Progress = 8,
 	Status = 9,
+	Icon_Button = 10,
 }
 
 Prop_Type :: enum u8 {
@@ -45,6 +46,7 @@ Prop_Id :: enum u16 {
 	State = 3,
 	Handler = 4,
 	Payload = 5,
+	Icon = 6,
 }
 
 Status_State :: enum u32 {
@@ -52,6 +54,10 @@ Status_State :: enum u32 {
 	Unavailable = 2,
 	Sign_In_Required = 3,
 	Stale = 4,
+}
+
+Icon :: enum u32 {
+	Refresh = 1,
 }
 
 // Prop_Value is one decoded value. Strings and bytes alias the decoded input.
@@ -103,6 +109,7 @@ Decode_Error_Kind :: enum {
 	Missing_Interactive_Prop = 10,
 	Trailing_Bytes = 11,
 	Duplicate_Key = 12,
+	Invalid_Icon = 13,
 	Out_Of_Memory,
 }
 
@@ -185,7 +192,7 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 			err.kind = .Unknown_Kind
 			return
 		}
-		if !valid_parent(nodes[:i], parent) {
+		if !valid_parent(nodes[:i], parent) || (kind == u8(Node_Kind.Icon_Button) && (i == 0 || nodes[parent].kind != .Card)) {
 			err.kind = .Bad_Parent
 			return
 		}
@@ -205,6 +212,10 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 					return
 				}
 			}
+		}
+		if kind == u8(Node_Kind.Icon_Button) && seen & prop_bit(.Icon) == 0 {
+			err.kind = .Invalid_Icon
+			return
 		}
 		if interactive && (seen & prop_bit(.Handler) == 0 || seen & prop_bit(.Payload) == 0) {
 			err.kind = .Missing_Interactive_Prop
@@ -303,6 +314,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 	switch want_type {
 	case .U32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)
+		if id == u16(Prop_Id.Icon) && v != u32(Icon.Refresh) {
+			err = .Invalid_Icon
+			return
+		}
 		prop.value = v
 	case .F32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)
@@ -380,6 +395,8 @@ kind_info :: proc(kind: u8) -> (known: bool, interactive: bool) {
 		return true, false
 	case u8(Node_Kind.Status):
 		return true, false
+	case u8(Node_Kind.Icon_Button):
+		return true, true
 	}
 	return false, false
 }
@@ -397,6 +414,8 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 		return .U32, true
 	case u16(Prop_Id.Payload):
 		return .Bytes, true
+	case u16(Prop_Id.Icon):
+		return .U32, true
 	}
 	return
 }

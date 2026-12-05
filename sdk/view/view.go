@@ -24,6 +24,7 @@ type Node struct {
 	children  []Node
 	key       string
 	keyed     bool
+	cardIcon  abi.Icon
 }
 
 // Key gives the node a key that stays with it when its siblings move.
@@ -45,10 +46,25 @@ func Column(children ...Node) Node { return Node{kind: abi.KindColumn, children:
 // Text follows the shell's text-flow rules; see shell/layout/layout.odin.
 func Text(text string) Node { return labeled(abi.KindText, text) }
 
-// Card is a titled kit container.
+// Card is a titled kit container. A direct Refresh button becomes the card's
+// corner refresh icon, preserving its key, handler, and payload.
 func Card(title string, children ...Node) Node {
 	n := labeled(abi.KindCard, title)
 	n.children = children
+	copied := false
+	for i, child := range children {
+		if child.cardIcon == 0 {
+			continue
+		}
+		if !copied {
+			n.children = append([]Node(nil), children...)
+			copied = true
+		}
+		child.kind = abi.KindIconButton
+		child.props = appendU32(append([]byte(nil), child.props...), abi.PropIcon, uint32(child.cardIcon))
+		child.propCount++
+		n.children[i] = child
+	}
 	return n
 }
 
@@ -56,11 +72,28 @@ func Card(title string, children ...Node) Node {
 func Badge(label string) Node { return labeled(abi.KindBadge, label) }
 
 // Button is a kit button. Pressing it sends handler and payload to on_event.
+// A button labeled "Refresh" directly inside a Card is drawn as its corner icon.
 func Button(label string, handler uint32, payload []byte) Node {
 	n := labeled(abi.KindButton, label)
+	if label == "Refresh" {
+		n.cardIcon = abi.IconRefresh
+	}
 	n.props = appendU32(n.props, abi.PropHandler, handler)
 	n.props = appendBlob(n.props, abi.PropPayload, abi.TypeBytes, payload)
 	n.propCount += 2
+	return n
+}
+
+// IconButton is a kit button drawn as icon, with no visible label. Pressing it sends handler and payload to on_event.
+// label names the action for assistive technology and is never drawn, so say what the press does, such as "Refresh".
+// It must be directly inside a Card, where it sits at the card's top right corner in the secondary color and takes no room in the card's flow.
+// Use abi.IconRefresh for a refresh action.
+func IconButton(icon abi.Icon, label string, handler uint32, payload []byte) Node {
+	n := labeled(abi.KindIconButton, label)
+	n.props = appendU32(n.props, abi.PropIcon, uint32(icon))
+	n.props = appendU32(n.props, abi.PropHandler, handler)
+	n.props = appendBlob(n.props, abi.PropPayload, abi.TypeBytes, payload)
+	n.propCount += 3
 	return n
 }
 

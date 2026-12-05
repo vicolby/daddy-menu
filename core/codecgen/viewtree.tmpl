@@ -36,6 +36,10 @@ Status_State :: enum u32 {
 {{range .States}}	{{.Name}} = {{.Value}},
 {{end}}}
 
+Icon :: enum u32 {
+{{range .Icons}}	{{.Name}} = {{.Value}},
+{{end}}}
+
 // Prop_Value is one decoded value. Strings and bytes alias the decoded input.
 Prop_Value :: union {
 	u32,
@@ -152,7 +156,7 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 			err.kind = .Unknown_Kind
 			return
 		}
-		if !valid_parent(nodes[:i], parent) {
+		if !valid_parent(nodes[:i], parent) || (kind == u8(Node_Kind.Icon_Button) && (i == 0 || nodes[parent].kind != .Card)) {
 			err.kind = .Bad_Parent
 			return
 		}
@@ -172,6 +176,10 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 					return
 				}
 			}
+		}
+		if kind == u8(Node_Kind.Icon_Button) && seen & prop_bit(.Icon) == 0 {
+			err.kind = .Invalid_Icon
+			return
 		}
 		if interactive && (seen & prop_bit(.Handler) == 0 || seen & prop_bit(.Payload) == 0) {
 			err.kind = .Missing_Interactive_Prop
@@ -270,6 +278,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 	switch want_type {
 	case .U32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)
+		if id == u16(Prop_Id.Icon) && v != u32(Icon.Refresh) {
+			err = .Invalid_Icon
+			return
+		}
 		prop.value = v
 	case .F32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)

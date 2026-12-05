@@ -26,6 +26,7 @@ SURFACE := [?]Entry {
 	{.Button, "button"},
 	{.Progress, "progress"},
 	{.Status, "status"},
+	{.Icon_Button, "icon-button"},
 }
 
 // STRUCTURAL is every node kind that only places or flows others and draws nothing of its own.
@@ -54,6 +55,13 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list:
 			fill = .Button_Pressed
 		}
 		append(&list.ops, draw.Quad{rect = rect, fill = fill, radius = tokens.BUTTON_RADIUS})
+	case .Icon_Button:
+		// An icon button has no plate at rest, so only the glyph shows. Pressed, a subtle plate sits behind it.
+		switch button {
+		case .Normal:
+		case .Pressed:
+			append(&list.ops, draw.Quad{rect = rect, fill = .Badge, radius = tokens.BUTTON_RADIUS})
+		}
 	case .Progress:
 		append(&list.ops, draw.Quad{rect = rect, fill = .Progress_Track, radius = tokens.PROGRESS_RADIUS})
 		value: f32
@@ -86,13 +94,15 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list:
 	}
 }
 
-// fill_of is the color role of the text a node of kind draws.
-fill_of :: proc(kind: abi.Node_Kind) -> draw.Fill {
+// fill_of is the color role of the text a node of kind draws. An icon button's glyph is secondary, and primary while pressed.
+fill_of :: proc(kind: abi.Node_Kind, button: Button_State = .Normal) -> draw.Fill {
 	#partial switch kind {
 	case .Badge:
 		return .Text_Secondary
 	case .Button:
 		return .Text_On_Accent
+	case .Icon_Button:
+		return .Text if button == .Pressed else .Text_Secondary
 	}
 	return .Text
 }

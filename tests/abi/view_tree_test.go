@@ -27,6 +27,8 @@ const (
 	kindText   = 4
 	kindButton = 7
 
+	kindIconButton = 10
+
 	typeU32    = 1
 	typeF32    = 2
 	typeString = 3
@@ -37,6 +39,7 @@ const (
 	propState   = 3
 	propHandler = 4
 	propPayload = 5
+	propIcon    = 6
 
 	propUnknown = 999
 	noParent    = 0xFFFFFFFF
@@ -121,6 +124,10 @@ func validFixtures(t *testing.T) map[string][]byte {
 	return map[string][]byte{
 		"root_only": finish(t, view.Box()),
 		"widget":    finish(t, widget()),
+		"icon_button": finish(t, view.Card("Usage",
+			view.IconButton(abi.IconRefresh, "Refresh", 7, []byte{1, 2}),
+			view.Progress(0.5),
+		)),
 		"unknown_minor": rawTree(1, 99,
 			root(
 				rawProp{id: propUnknown, typ: typeU32, val: u32Value(7)},
@@ -139,7 +146,21 @@ func malformedFixtures() map[string][]byte {
 	withButton := func(props ...rawProp) []byte { return tree(root(), button(props...)) }
 	handler := rawProp{id: propHandler, typ: typeU32, val: u32Value(1)}
 	payload := rawProp{id: propPayload, typ: typeBytes, val: lenValue("p")}
-	return map[string][]byte{
+	card := root()
+	card.kind = 5
+	withIcon := func(icon *uint32) []byte {
+		props := []rawProp{strProp(propText, "Refresh"), handler, payload}
+		if icon != nil {
+			props = append(props, rawProp{id: propIcon, typ: typeU32, val: u32Value(*icon)})
+		}
+		return rawTree(1, 1, card, rawNode{key: 2, kind: kindIconButton, parent: 0, hash: 3, props: props})
+	}
+	zero, unknown := uint32(0), uint32(999)
+	fixtures := map[string][]byte{
+		"invalid_icon-zero":                withIcon(&zero),
+		"invalid_icon-high":                withIcon(&unknown),
+		"invalid_icon-missing":             withIcon(nil),
+		"invalid_icon-other_node":          tree(root(rawProp{id: propIcon, typ: typeU32, val: u32Value(999)})),
 		"truncated-empty":                  {},
 		"truncated-short_header":           rawHeader(1, 0, 1)[:5],
 		"truncated-node_header":            tree(root())[:12],
@@ -157,6 +178,7 @@ func malformedFixtures() map[string][]byte {
 		"unknown_major-zero":               rawTree(0, 0, root()),
 		"unknown_major-max":                rawHeader(0xFFFF, 0, 0),
 		"empty_tree-no_nodes":              rawHeader(1, 0, 0),
+		"bad_parent-icon_root":             rawTree(1, 1, rawNode{key: 1, kind: kindIconButton, parent: noParent, props: []rawProp{handler, payload, {id: propIcon, typ: typeU32, val: u32Value(1)}}}),
 		"bad_parent-root_has_one":          tree(rawNode{key: 1, kind: kindBox, parent: 0}),
 		"bad_parent-second_root":           tree(root(), child(2, noParent)),
 		"bad_parent-forward":               tree(root(), child(2, 5)),
@@ -179,6 +201,15 @@ func malformedFixtures() map[string][]byte {
 		"duplicate_key-siblings":           tree(root(), child(9, 0), child(9, 0)),
 		"duplicate_key-root":               tree(root(), child(1, 0)),
 	}
+	for _, kind := range []uint8{1, 2, 3, 4, 6, 7, 8, 9} {
+		parent := root(handler, payload)
+		parent.kind = kind
+		fixtures[fmt.Sprintf("bad_parent-icon_parent_%d", kind)] = rawTree(1, 1, parent, rawNode{
+			key: 2, kind: kindIconButton, parent: 0,
+			props: []rawProp{handler, payload, {id: propIcon, typ: typeU32, val: u32Value(1)}},
+		})
+	}
+	return fixtures
 }
 
 func finish(t *testing.T, n view.Node) []byte {
@@ -242,7 +273,7 @@ func outcome(data []byte) string {
 
 func TestSchemaPins(t *testing.T) {
 	s := abi.ViewTreeSchema()
-	if s.Major != 1 || s.Minor != 0 || s.RootParent != noParent {
+	if s.Major != 1 || s.Minor != 1 || s.RootParent != noParent {
 		t.Fatalf("version or sentinel: %+v", s)
 	}
 	if s.Tree.Size != 8 || s.Node.Size != 23 || s.Prop.Size != 3 {
@@ -252,7 +283,7 @@ func TestSchemaPins(t *testing.T) {
 	for _, k := range s.Kinds {
 		kinds = append(kinds, fmt.Sprintf("%s=%d/%v", k.Name, k.Value, k.Interactive))
 	}
-	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false"
+	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true"
 	if got := strings.Join(kinds, " "); got != want {
 		t.Fatalf("kinds %s", got)
 	}
@@ -666,5 +697,77 @@ func writeFixture(t *testing.T, path string, data []byte) {
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIconButtonCarriesIconLabelHandlerAndPayload(t *testing.T) {
+	payload := []byte{9, 8}
+	data := finish(t, view.Card("Usage", view.IconButton(abi.IconRefresh, "Refresh usage", 42, payload)))
+	payload[0] = 0
+	n := decode(t, data).Nodes[1]
+	if n.Kind != abi.KindIconButton || len(n.Props) != 4 {
+		t.Fatalf("node %+v", n)
+	}
+	var label string
+	var icon, handler uint32
+	var got []byte
+	for _, p := range n.Props {
+		switch p.ID {
+		case abi.PropText:
+			label = p.Str
+		case abi.PropIcon:
+			icon = p.U32
+		case abi.PropHandler:
+			handler = p.U32
+		case abi.PropPayload:
+			got = p.Bytes
+		}
+	}
+	if label != "Refresh usage" || abi.Icon(icon) != abi.IconRefresh || handler != 42 || string(got) != "\x09\x08" {
+		t.Fatalf("label %q icon %d handler %d payload %x", label, icon, handler, got)
+	}
+}
+
+func TestIconButtonWithoutHandlerOrPayloadIsRefused(t *testing.T) {
+	icon := rawProp{id: propIcon, typ: typeU32, val: u32Value(1)}
+	handler := rawProp{id: propHandler, typ: typeU32, val: u32Value(1)}
+	for name, props := range map[string][]rawProp{
+		"none":    {icon, strProp(propText, "Refresh")},
+		"handler": {icon, strProp(propText, "Refresh"), handler},
+	} {
+		card := root()
+		card.kind = 5
+		data := rawTree(1, 1, card, rawNode{key: 2, kind: kindIconButton, parent: 0, hash: 3, props: props})
+		_, err := abi.Decode(data)
+		var de *abi.DecodeError
+		if !errors.As(err, &de) || de.Kind != abi.DecodeMissingInteractiveProp {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestIconButtonRejectsUnknownOrMissingIcon(t *testing.T) {
+	for _, name := range []string{"invalid_icon-zero", "invalid_icon-high", "invalid_icon-missing", "invalid_icon-other_node"} {
+		t.Run(name, func(t *testing.T) {
+			if got := outcome(malformedFixtures()[name]); got != "error invalid_icon 0\n" {
+				t.Fatalf("got %q", got)
+			}
+		})
+	}
+}
+
+func TestIconButtonRequiresCardParent(t *testing.T) {
+	icon := func() view.Node { return view.IconButton(abi.IconRefresh, "Refresh", 1, nil) }
+	for name, n := range map[string]view.Node{
+		"root":   icon(),
+		"box":    view.Box(icon()),
+		"row":    view.Row(icon()),
+		"column": view.Column(icon()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := outcome(finish(t, n)); got != "error bad_parent 0\n" {
+				t.Fatalf("got %q", got)
+			}
+		})
 	}
 }

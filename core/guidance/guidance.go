@@ -26,12 +26,13 @@ func Prompt() string { return strings.TrimSpace(prompt) }
 
 // abiPrefixes select the exported names of the abi package that a widget author writes by hand.
 // The rest of abi is the wire encoding, which no extension touches.
-var abiPrefixes = []string{"State"}
+var abiPrefixes = []string{"State", "Icon"}
 
 // EntryPoints returns every name an extension author can write against the SDK, as "package.Name" or
 // "package.Type.Method", sorted. sdkSource is the SDK module's source, as the sdk package embeds it.
 // It covers the exported functions, methods, types, constants, and variables of the view, widget, and server packages,
-// except the Error and Is methods that make an error type match the standard library, and the status states of the abi package. Other abi names are the wire encoding and are not entry points.
+// except the Error and Is methods that make an error type match the standard library. It also includes the status
+// states and icons of the abi package. Other abi names are the wire encoding and are not entry points.
 func EntryPoints(sdkSource fs.FS) ([]string, error) {
 	seen := map[string]bool{}
 	for _, pkg := range []string{"view", "widget", "server", "abi"} {

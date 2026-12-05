@@ -35,11 +35,16 @@ A view describes what to show. It never paints, and it cannot reach the network,
 - Build the tree with nested constructors from `view`:
   - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
   - Text: `view.Text`.
-  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.Progress` (a fraction from 0 to 1), and `view.Status`.
+  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.IconButton`, `view.Progress` (a fraction from 0 to 1), and `view.Status`.
   - `view.Node.Key` gives a node a key that stays with it when siblings move. Put one on every list item. Keys must be unique among siblings, or `view.Finish` returns `view.ErrDuplicateKey`. A zero node returns `view.ErrInvalidNode`.
   - Text must be valid UTF-8.
 - `view.Status` takes one of `abi.StateOK`, `abi.StateUnavailable`, `abi.StateSignInRequired`, or `abi.StateStale`, from `github.com/vicolby/daddy-menu/sdk/abi`, and a label.
 - `view.Button` takes a label, a handler number you choose, and a payload of bytes. A press reaches `on_event` with that handler and payload.
+- `view.IconButton` takes an `abi.Icon`, a label, a handler number, and a payload, and a press reaches `on_event` the same way. The label names the action for assistive technology and is never painted, so say what the press does.
+  - The only icon is `abi.IconRefresh`. Use it for every refresh or reload action, instead of a `view.Button` labeled "Refresh".
+  - Put it directly inside the `view.Card` it refreshes, as the card's last child. The host paints it at the card's top right corner in the secondary color and gives it no room in the card's flow, so do not add a row, a spacer, or a button to hold it. The host rejects an icon button whose parent is not a card.
+  - Give the card a title, so the icon has a line to sit beside, and keep the title short: the host cuts it short before the icon.
+  - Its pressed state and the rule that only a release inside the button activates it are the host's, like `view.Button`.
 
 ### Events and server data
 

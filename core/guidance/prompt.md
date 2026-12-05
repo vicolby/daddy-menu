@@ -8,6 +8,7 @@ Rules that always hold:
 - A widget shows real data, or an explicit unavailable, sign-in required, or stale state. Never fabricate, mock, or silently substitute data.
 - Inspect the real source before you write a parser: run the command, request the URL, or read the file, and look at what it returns. Then verify the finished widget against that same source before you report done. Reasoning about a response shape is not verification.
 - Privileged work runs in a server action that the view invokes when it is shown. A view never reaches the network, a process, or a file itself.
+- A refresh action is the card's refresh icon button, never a text button labeled Refresh. `AGENTS.md` says how.
 - Add only the widget the request asks for.
 - Say plainly what you changed, and say so when you could not verify something.
 

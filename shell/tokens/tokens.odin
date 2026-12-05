@@ -25,6 +25,13 @@ PROGRESS_MIN_WIDTH :: f32(24)
 STATUS_DOT :: f32(8)
 STATUS_GAP :: f32(6)
 
+// Icon button: its square box, and the inset of that box from the top and right edges of the card it is anchored in.
+ICON_BUTTON_SIZE :: f32(24)
+ICON_BUTTON_INSET :: f32(6)
+
+// ICON_GLYPH_REFRESH is the glyph of the refresh icon: a clockwise open circle arrow.
+ICON_GLYPH_REFRESH :: "↻"
+
 // Corner radii in points. A painter limits a radius to half the shorter side, so a large one makes a pill.
 CARD_RADIUS :: f32(10)
 BADGE_RADIUS :: f32(8)
@@ -57,6 +64,7 @@ Text_Style :: enum u8 {
 	Body,
 	Label,
 	Title,
+	Icon,
 }
 
 // TEXT_SIZE is each style's font size in points.
@@ -65,6 +73,7 @@ TEXT_SIZE := [Text_Style]f32 {
 	.Body  = 13,
 	.Label = 11,
 	.Title = 13,
+	.Icon  = 16,
 }
 
 // TEXT_EMPHASIZED marks the styles set in the emphasized system font.
@@ -73,6 +82,7 @@ TEXT_EMPHASIZED := [Text_Style]bool {
 	.Body  = false,
 	.Label = false,
 	.Title = true,
+	.Icon  = false,
 }
 
 // Color is straight (not premultiplied) RGBA, each channel from 0 to 1.

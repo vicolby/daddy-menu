@@ -3,7 +3,6 @@ package registry_test
 import (
 	"context"
 	"path/filepath"
-
 	"slices"
 	"strings"
 	"testing"
@@ -314,5 +313,82 @@ func TestAHealthyTurnDoesNotMaskALaterUnrelatedBuildFailure(t *testing.T) {
 	card := strings.Join(lastCard(t, r.swap(reg, viewOf("fresh")), "fresh"), "\n")
 	if !strings.Contains(card, "Build failed") {
 		t.Fatalf("outside-turn failure was masked: %s", card)
+	}
+}
+
+func TestTurnFailurePolicyUsesTheSessionBeforeAnySwap(t *testing.T) {
+	for _, cross := range []bool{false, true} {
+		name := "self"
+		if cross {
+			name = "cross-extension"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			target, source := "feed", fetcherNoShown()
+			if cross {
+				target = "backend"
+				source = strings.ReplaceAll(source, "ctx.Invoke(", `ctx.InvokeExtension("backend", `)
+				r.widget(target, "backend ready")
+			}
+			r.extension("feed", source)
+			r.server(target, fetcherServer)
+			reg := r.start()
+			r.drain()
+			r.beginTurn(reg)
+			r.server(target, brokenSource)
+			if err := reg.Deliver(context.Background(), "feed", press(8)); err != nil {
+				t.Fatal(err)
+			}
+			msgs := r.waitText("feed", "err:Building…|err:Building…|err:Building…")
+			r.assertNoRawBuildText(msgs, "feed")
+			r.assertNoRawBuildText(msgs, target)
+			if card := lastCard(t, msgs, target); !slices.Contains(card, "Building…") {
+				t.Fatalf("target failure was not masked: %q", card)
+			}
+			if err := reg.EndTurn(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			r.assertNoRawBuildText(r.drain(), target)
+		})
+	}
+}
+
+func TestTurnViewFailureBeforeAnySwapUsesTheSession(t *testing.T) {
+	r := newRig(t)
+	reg := r.start()
+	r.drain()
+	r.beginTurn(reg)
+	r.extension("fresh", brokenSource)
+	if err := reg.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	msgs := r.drain()
+	r.assertNoRawBuildText(msgs, "fresh")
+	if card := lastCard(t, msgs, "fresh"); !slices.Contains(card, "Building…") {
+		t.Fatalf("pre-swap view failure: %q", card)
+	}
+	if err := reg.EndTurn(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	msgs = r.drain()
+	r.assertNoRawBuildText(msgs, "fresh")
+	if card := lastCard(t, msgs, "fresh"); !slices.Contains(card, "Show details") {
+		t.Fatalf("post-turn view failure: %q", card)
+	}
+}
+
+func TestUntouchedServerBuildFailureDuringATurnStaysRaw(t *testing.T) {
+	r := newRig(t)
+	r.extension("feed", fetcherNoShown())
+	r.server("feed", brokenSource)
+	reg := r.start()
+	r.drain()
+	r.beginTurn(reg)
+	if err := reg.Deliver(context.Background(), "feed", press(1)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitText("feed", "err:Build failed")
+	if err := reg.EndTurn(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }

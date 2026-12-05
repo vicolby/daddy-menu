@@ -40,15 +40,7 @@ func (r *Registry) BeginTurn(session changesession.Session) {
 // button. It returns once those widgets have been sent.
 func (r *Registry) EndTurn(ctx context.Context) error {
 	r.mu.Lock()
-	session := r.session
-	r.mu.Unlock()
-	changes, changesErr := session.Changes()
-	r.mu.Lock()
-	for _, c := range changes {
-		if c.Surface == changesession.SurfaceExtension {
-			r.touched[c.Name] = true
-		}
-	}
+	changesErr := r.recordTurnChanges()
 	r.building = false
 	r.session = nil
 	touched := slices.Sorted(mapKeys(r.touched))
@@ -88,6 +80,33 @@ func (r *Registry) touch(ids []string, named map[string]changed, created map[str
 	}
 }
 
+func (r *Registry) recordTurnChanges() error {
+	if r.session == nil {
+		return nil
+	}
+	changes, err := r.session.Changes()
+	for _, c := range changes {
+		if c.Surface == changesession.SurfaceExtension {
+			r.touched[c.Name] = true
+		}
+	}
+	return err
+}
+
+func (r *Registry) failureState(id string, w *widget) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.touched[id] {
+		if err := r.recordTurnChanges(); err != nil {
+			r.logf("registry: read turn changes: %v", err)
+		}
+	}
+	if r.touched[id] {
+		w.turnFailure = true
+	}
+	return r.building && r.touched[id]
+}
+
 // refresh sends the widget's tree again, as the widget's own state now presents it. w.mu must be held.
 func (r *Registry) refresh(id string, w *widget) error {
 	return r.apply(id, w, outcome{inst: w.inst, tree: w.tree, root: rootHash(w.tree), reason: w.failed})
@@ -119,13 +138,7 @@ func (r *Registry) present(id string, w *widget, base []byte, root uint64) ([]by
 		w.turnFailure, w.expanded = false, false
 		return base, root
 	}
-	r.mu.Lock()
-	_, affected := r.touched[id]
-	masking := r.building && affected
-	r.mu.Unlock()
-	if affected {
-		w.turnFailure = true
-	}
+	masking := r.failureState(id, w)
 	detail := strings.Join(notices, "\n")
 	if w.failed != "" {
 		detail = strings.Join(append([]string{w.failed}, notices...), "\n")

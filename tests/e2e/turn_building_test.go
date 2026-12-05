@@ -4,11 +4,10 @@ import (
 	"encoding/hex"
 	"os"
 	"os/exec"
-	"strconv"
-	"syscall"
-
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -384,5 +383,65 @@ exec "$DM_REAL_TINYGO" "$@"
 	}
 	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
 		t.Fatalf("compiler outlived core: %v", err)
+	}
+}
+
+func TestTurnServerFailureBeforeTheWatcherConsumesTheEdit(t *testing.T) {
+	t.Log("Issue 70: edited widgets show Building during a turn, including errors rendered from Message.Err")
+	for _, cross := range []bool{false, true} {
+		name := "self"
+		if cross {
+			name = "cross-extension"
+		}
+		t.Run(name, func(t *testing.T) {
+			waitBuild, releaseBuild, _ := holdFirstWatchedServerBuild(t)
+			home, scratch := shortTemp(t), shortTemp(t)
+			coldModuleCache(home)
+			installServerProbe(t, home, "probe", readyWidget, serverProbeServer)
+			invoke := `ctx.Invoke("echo", nil)`
+			target := "fresh"
+			if cross {
+				target = "backend"
+				invoke = `ctx.InvokeExtension("backend", "echo", nil)`
+				installServerProbe(t, home, target, readyWidget, serverProbeServer)
+			}
+			callerView := probeView("", invoke+"; "+invoke+"; "+invoke, "", "")
+			installServerProbe(t, home, "fresh", callerView, serverProbeServer)
+			d := startComposerIn(t, home)
+			t.Cleanup(releaseBuild)
+			waitFreshWidget(t, d, "fresh", "probe clicks=0 msgs=", false)
+			brokenProbe := stageExtension(t, "probe", readyWidget)
+			writeSource(t, filepath.Join(brokenProbe, "server/main.go"), brokenWatched)
+			targetView := callerView
+			if cross {
+				targetView = readyWidget
+			}
+			brokenTarget := stageExtension(t, target, targetView)
+			writeSource(t, filepath.Join(brokenTarget, "server/main.go"), brokenWatched)
+			edit, written, end := filepath.Join(scratch, "edit"), filepath.Join(scratch, "written"), filepath.Join(scratch, "end")
+			r := turnRig{d: d}
+			r.run(t, "copy "+brokenProbe+" "+filepath.Join(workspaceOf(home), "probe")+
+				" ; wait "+edit+" ; copy "+brokenTarget+" "+filepath.Join(workspaceOf(home), target)+
+				" ; signal "+written+" ; wait "+end)
+			waitBuild()
+			touchFile(t, edit)
+			waitFile(t, written)
+			pressServerWidget(t, d, "fresh", "Run")
+			waitFreshWidget(t, d, "fresh", "3:err:Building…", false)
+			touchFile(t, end)
+			releaseBuild()
+			waitBar(t, d, "phase=pending")
+			waitFreshWidget(t, d, target, "Couldn't build this widget yet", true)
+			for _, id := range []string{"fresh", target} {
+				card := strings.Join(treeStrings(t, d, id), "\n")
+				for _, word := range []string{"Build failed", "undefinedName", "main.go"} {
+					if strings.Contains(card, word) {
+						t.Fatalf("pre-watcher invoke leaked %q in %s: %s", word, id, card)
+					}
+				}
+			}
+			pressServerWidget(t, d, target, "Show details")
+			waitFreshWidget(t, d, target, "undefinedName", true)
+		})
 	}
 }

@@ -172,11 +172,8 @@ func (r *Registry) runCall(id string, w *widget, call invocation) {
 			current := s.gen == gen
 			s.mu.Unlock()
 			text := err.Error()
-			r.mu.Lock()
-			_, affected := r.touched[id]
-			building := r.building && affected
-			r.mu.Unlock()
-			if affected || w.turnFailure {
+			building := r.failureState(id, w)
+			if w.turnFailure {
 				if current && !w.retired {
 					w.serverNotice = "Server: " + text
 					if len(w.tree) > 0 {

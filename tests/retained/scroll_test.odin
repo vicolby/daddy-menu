@@ -247,3 +247,48 @@ a_widget_marked_while_the_window_is_hidden_is_in_view_when_it_opens :: proc(t: ^
 	testing.expect(t, paint(&f))
 	testing.expect_value(t, bottom_of(t, &f, "c"), ROOMY - INSET)
 }
+
+@(test)
+a_marked_widget_stays_in_view_while_the_column_above_it_grows :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	retained.set_height(&f.store, ROOMY)
+	testing.expect(t, retained.set_marks(&f.store, {edited("b")}))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, bottom_of(t, &f, "b"), ROOMY - INSET)
+
+	// A widget's first tree is often a loading state, and the trees that follow can be taller.
+	put(t, &f, "a", taller())
+	paint(&f)
+	testing.expect_value(t, bottom_of(t, &f, "b"), ROOMY - INSET)
+}
+
+@(test)
+scrolling_lets_go_of_a_marked_widget :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	retained.set_height(&f.store, ROOMY)
+	testing.expect(t, retained.set_marks(&f.store, {edited("b")}))
+	testing.expect(t, paint(&f))
+	testing.expect(t, retained.scroll_by(&f.store, -10000))
+	testing.expect(t, paint(&f))
+
+	put(t, &f, "a", taller())
+	paint(&f)
+	testing.expect_value(t, rect_of(t, &f, "a", 1).y, TOP)
+}
+
+// taller is column with a third text, as a widget whose next tree has more to show.
+taller :: proc() -> []byte {
+	return encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Text, parent = 0, text = "one"},
+		{key = 3, kind = .Text, parent = 0, text = "two"},
+		{key = 5, kind = .Text, parent = 0, text = "and more"},
+		{key = 4, kind = .Button, parent = 0, text = "Go", handler = 7},
+	})
+}

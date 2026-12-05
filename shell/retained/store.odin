@@ -115,7 +115,8 @@ Store :: struct {
 	// marks is the label of the badge each widget carries because its change is not decided yet. A mark outlives the
 	// widget's tree, so a widget whose tree has not come yet is marked when it does.
 	marks:      map[string]string,
-	// reveal is the widget the next prepared frame scrolls into view, because it gained a mark, and empty for none.
+	// reveal is the widget every prepared frame keeps in view, because it gained a mark, until the user scrolls or the
+	// marks change again, and empty for none.
 	reveal:     string,
 	// vacated is where removed widgets were painted, which the next frame clears.
 	vacated:    [dynamic]layout.Rect,
@@ -475,7 +476,8 @@ Mark :: struct {
 // A widget's tree is drawn with its mark added, whether the tree is the core's or a host state's, and it is the core's tree
 // that get returns. A mark for a widget that has no tree yet waits for its first one.
 // The topmost widget that gains a mark is scrolled into view in the next frame the window shows, so the change the user
-// is asked to keep or undo is in sight. A mark that stays leaves the column where the user scrolled it.
+// is asked to keep or undo is in sight, and it stays in view as trees arrive and change until the user scrolls. A mark
+// that stays leaves the column where the user scrolled it.
 set_marks :: proc(s: ^Store, marks: []Mark) -> (changed: bool) {
 	next := make(map[string]string, context.temp_allocator)
 	for m in marks {
@@ -626,6 +628,9 @@ scroll_by :: proc(s: ^Store, delta: f32) -> bool {
 	if !s.visible || delta != delta {
 		return false
 	}
+	// The user moves the column from what the window shows, so a marked widget no longer holds it.
+	delete(s.reveal)
+	s.reveal = ""
 	prepare(s)
 	next := clamp(s.scroll + delta, 0, s.scroll_max)
 	if next == s.scroll {

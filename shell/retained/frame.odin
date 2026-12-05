@@ -103,7 +103,7 @@ prepare :: proc(s: ^Store) {
 	}
 	s.scroll_max = max(top + extent + tokens.POPOVER_INSET - s.height, 0) if s.height > 0 && len(s.order) > 0 else 0
 	// A widget that gained a mark comes into view with the least movement, its top first when it is taller than the
-	// window, and keeps the inset the column ends with under it.
+	// window, and keeps the inset the column ends with under it. It stays in view as trees change until the user scrolls.
 	if revealing {
 		shown := s.height - top - tokens.POPOVER_INSET
 		if reveal_y < s.scroll {
@@ -111,8 +111,6 @@ prepare :: proc(s: ^Store) {
 		} else if reveal_y + reveal_h > s.scroll + shown {
 			s.scroll = min(reveal_y, reveal_y + reveal_h - shown)
 		}
-		delete(s.reveal)
-		s.reveal = ""
 	}
 	s.scroll = clamp(s.scroll, 0, s.scroll_max)
 	y := top - s.scroll

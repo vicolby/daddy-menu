@@ -2,7 +2,7 @@
 //
 // # Module cache seeding
 //
-// Every launch uses a fresh HOME, so a core would build the starter and each fixture extension from an empty module cache.
+// A fresh HOME leaves the core's module cache empty for any active widgets.
 // The launch helpers instead build each distinct module once per run with the core's builder and hard-link the results into
 // the HOME's .daddy-menu/cache/modules, copying a module when a link cannot be made (modulecache_test.go). They also share
 // the compiler cache across HOMEs. A HOME outside the process temp directory is left unchanged. The builder names each
@@ -63,7 +63,7 @@
 // the next SIGUSR2 that brings the fixture's tree back.
 // TestDevTriggerDropsHeldTreeBeforeRelease checks that a stopped or removed widget's held tree is not released, and
 // that a later recovery tree is released. TestReleaseCoreIgnoresTheDevTrigger starts an untagged core with
-// the variable set and checks that the widget list is followed by both trees.
+// the variable set and checks that the widget list is followed by the fixture's tree.
 //
 // # Composer turns
 //

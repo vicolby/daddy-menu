@@ -768,3 +768,37 @@ icon_button_stays_at_the_card_corner_inside_each_container :: proc(t: ^testing.T
 		expect_sane(t, out)
 	}
 }
+
+// Issue 107: the first row of flow content never runs through the anchored icon, titled or not.
+@(test)
+first_row_never_overlaps_the_icon_button :: proc(t: ^testing.T) {
+	for title in ([]string{"", "Usage"}) {
+		b: Builder
+		defer free_builder(&b)
+		card := add(&b, .Card, -1, title)
+		text := add(&b, .Text, card, "ab")
+		icon := add(&b, .Icon_Button, card, "Refresh")
+		out := lay(t, &b, 200)
+		defer layout.destroy(out)
+
+		icon_bottom := out.nodes[icon].rect.y + out.nodes[icon].rect.h
+		testing.expectf(t, out.nodes[text].rect.y >= icon_bottom, "title %q: first row at %v, icon ends at %v", title, out.nodes[text].rect.y, icon_bottom)
+	}
+}
+
+// Issue 108: the card's preferred width is never below its minimum, so a row that shrinks it never leaves it narrower
+// than its icon button.
+@(test)
+untitled_card_with_an_icon_button_is_never_narrower_than_the_button :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	card := add(&b, .Card, row)
+	add(&b, .Icon_Button, card, "Refresh")
+	add(&b, .Text, row, "abcdefghij")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	min_width := 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE
+	testing.expectf(t, out.nodes[card].rect.w >= min_width, "card is %v wide, the icon needs %v", out.nodes[card].rect.w, min_width)
+}

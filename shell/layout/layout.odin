@@ -245,6 +245,7 @@ intrinsic :: proc(c: ^Context, i: int) {
 				if title > 0 {
 					hi = max(hi, tokens.CARD_PADDING + title + icon_reserve())
 				}
+				hi = max(hi, lo)
 			}
 		}
 		c.min[i] = lo
@@ -363,8 +364,12 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 	case .Progress:
 		node.rect.h = tokens.PROGRESS_HEIGHT
 	case .Card:
+		if has_anchored(c, i) {
+			// The header band reaches below the anchored button, so flow content never runs through it.
+			c.head[i] = max(0, tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE - tokens.CARD_PADDING - tokens.CARD_TITLE_GAP)
+		}
 		if text != "" {
-			c.head[i] = c.line_height[.Title]
+			c.head[i] = max(c.head[i], c.line_height[.Title])
 			room := w - 2 * tokens.CARD_PADDING
 			if has_anchored(c, i) {
 				room = w - tokens.CARD_PADDING - icon_reserve()

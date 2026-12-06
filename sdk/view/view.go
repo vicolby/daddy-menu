@@ -112,7 +112,8 @@ func IconButton(icon abi.Icon, label string, handler uint32, payload []byte) Nod
 
 // Image is a bitmap in a width by height box of points, each from 1 to abi.ImageMaxSide. data is a PNG or JPEG of at
 // most abi.ImageMaxBytes, and it must not be empty: an image with no bytes is an invalid tree. The shell decodes the
-// bytes, and draws a placeholder in the box only when those bytes do not decode. When there is no picture, use Status.
+// bytes, and draws a placeholder in the box when those bytes do not decode or the decoded-image cache has no room.
+// When there is no picture, use Status.
 // label names the image for assistive technology and is never drawn, so say what it shows, such as "Acme logo".
 // fit places the bitmap in the box and mask cuts the box's shape: abi.FitCover with abi.MaskCircle makes an avatar.
 // The box shrinks, keeping its proportions, when its parent is narrower than width.

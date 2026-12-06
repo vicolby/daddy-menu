@@ -881,3 +881,76 @@ a_pending_same_rect_tree_closes_the_list_before_it_can_choose :: proc(t: ^testin
 		testing.expect_value(t, textfield.display(&c.field), "draftd")
 	}
 }
+
+@(test)
+a_taller_bar_clears_the_upward_menu_plate :: proc(t: ^testing.T) {
+	composer_h :: f32(41)
+	bar_h :: f32(62)
+	window_h :: f32(480)
+	f: Fixture
+	measure := layout.Fixed_Measurer{advance = 7, metrics = {ascent = 10, descent = 3}}
+	retained.init(&f.store, layout.fixed_measurer(&measure), window_h)
+	retained.set_visible(&f.store, true)
+	retained.set_height(&f.store, window_h)
+	defer teardown(&f)
+	top := Top_Fake{height = composer_h, marker = .Card}
+	retained.set_top(&f.store, top_region(&top))
+	ids := [8]string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	retained.set_list(&f.store, ids[:])
+	for id in ids[:7] {
+		put(t, &f, id, encode({{key = 1, kind = .Field, parent = -1, text = "w", placeholder = "p", handler = 1, payload = {'n'}}}))
+	}
+	options := [?]string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"}
+	put(t, &f, "h", encode({{key = 1, kind = .Select, parent = -1, text = "0", options = options[:], handler = 1, payload = {'s'}}}))
+	testing.expect(t, paint(&f))
+	anchor := rect_of(t, &f, "h", 1)
+	retained.button_down(&f.store, anchor.x + 1, anchor.y + 1)
+	retained.button_up(&f.store, anchor.x + 1, anchor.y + 1)
+	testing.expect(t, retained.menu_open(&f.store))
+	testing.expect(t, paint(&f))
+	first, has_first := retained.menu_option_rect(&f.store, 0)
+	last_index := 0
+	for i in 1 ..< len(options) {
+		if _, visible := retained.menu_option_rect(&f.store, i); visible {
+			last_index = i
+		}
+	}
+	last, has_last := retained.menu_option_rect(&f.store, last_index)
+	testing.expect(t, has_first && has_last && last_index > 0)
+	plate := layout.Rect{first.x - tokens.MENU_INSET, first.y - tokens.MENU_INSET, first.w + 2 * tokens.MENU_INSET, last.y + last.h - first.y + 2 * tokens.MENU_INSET}
+	testing.expect(t, plate.y + plate.h <= anchor.y, "the list opens upward over the widgets")
+	top.height = composer_h + bar_h
+	retained.top_changed(&f.store)
+	testing.expect(t, !retained.menu_open(&f.store))
+	testing.expect(t, paint(&f))
+	testing.expect(t, plate_covered(f.rec.last.list.damage[:], plate))
+	retained.button_down(&f.store, first.x + 1, first.y + 1)
+	msg, sent := retained.button_up(&f.store, first.x + 1, first.y + 1)
+	testing.expect(t, !sent || msg.action != wire.INPUT_CHOICE)
+}
+
+@(private)
+plate_covered :: proc(damage: []layout.Rect, plate: layout.Rect) -> bool {
+	if plate.w <= 0 || plate.h <= 0 {
+		return false
+	}
+	y := plate.y + 0.5
+	for y < plate.y + plate.h {
+		x := plate.x + 0.5
+		for x < plate.x + plate.w {
+			hit := false
+			for r in damage {
+				if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				return false
+			}
+			x += 1
+		}
+		y += 1
+	}
+	return true
+}

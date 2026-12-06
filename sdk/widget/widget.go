@@ -48,7 +48,7 @@ var (
 )
 
 // OnEvent sets the handler for user input and the shown event. Call it from init.
-// The handler receives a copy of the event payload and may retain it after returning.
+// The handler receives a copy of the event payload and value and may retain them after returning.
 func OnEvent(h func(*Context, view.Event)) { onEvent = h }
 
 // OnMessage sets the handler for server-action answers. Call it from init.
@@ -60,8 +60,9 @@ func handleEvent(input []byte) {
 	if !ok {
 		panic("widget: on_event input does not decode")
 	}
-	// The input is host memory freed when the export returns, and a handler may keep the payload for a later render.
+	// The input is host memory freed when the export returns, and a handler may keep the payload and value for a later render.
 	ev.Payload = bytes.Clone(ev.Payload)
+	ev.Value = bytes.Clone(ev.Value)
 	if onEvent != nil {
 		onEvent(&Context{}, ev)
 	}

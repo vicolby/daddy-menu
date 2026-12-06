@@ -400,7 +400,7 @@ menu_view :: proc(s: ^Store) -> (menu: kit.Menu, anchor: layout.Rect, ok: bool) 
 		append(&s.options, option)
 	}
 	anchor = field_rect(e, i)
-	rect, row := kit.menu_rect(s.m, anchor, len(s.options), s.height, top_height(s))
+	rect, row := kit.menu_rect(s.m, anchor, len(s.options), s.height, s.top_painted_h)
 	rows := max(int((rect.h - 2 * tokens.MENU_INSET) / row + 0.5), 0)
 	m.first = clamp(m.first, 0, max(len(s.options) - rows, 0))
 	return kit.Menu{rect = rect, row = row, options = s.options[:], selected = selected, first = m.first, highlight = m.cursor}, anchor, true

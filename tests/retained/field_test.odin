@@ -709,3 +709,123 @@ coalesced_echoes_and_resets_repaint_focused_and_blurred_field_values :: proc(t: 
 		testing.expect(t, !paint(&f))
 	}
 }
+
+// host_composer is a composer whose edits ask the store for a frame, as the shell's composer does, so an edit closes
+// an open list.
+host_composer :: proc(f: ^Fixture, c: ^composer.Composer, text: string) {
+	composer.init(c, composer.Host {
+		data = &f.store,
+		changed = proc(data: rawptr) {
+			retained.top_changed((^retained.Store)(data))
+		},
+	})
+	composer.set_measurer(c, layout.fixed_measurer(&fixed))
+	composer.insert_text(c, text)
+}
+
+@(test)
+typing_while_a_menu_is_open_leaves_the_composer_and_the_list_alone :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	log: Log
+	defer log_destroy(&log)
+	log_attach(&f, &log)
+	put(t, &f, "form", form("Ada", "", "Light"))
+	testing.expect(t, paint(&f))
+	c: composer.Composer
+	host_composer(&f, &c, "draft")
+	defer composer.destroy(&c)
+	composer.run_command(&c, .Select_All)
+	click(t, &f, 4)
+	testing.expect(t, paint(&f))
+	route := textroute.Route{store = &f.store, composer = &c}
+	textroute.insert(route, "d", nil)
+	textroute.mark(route, "ni", {0, 0}, nil)
+	textroute.unmark(route)
+	textroute.cancel_marked(route)
+	textroute.paste(route, "pasted")
+	testing.expect_value(t, textroute.cut(route), "")
+	testing.expect(t, retained.menu_open(&f.store))
+	testing.expect_value(t, textfield.display(&c.field), "draft")
+	testing.expect_value(t, composer.state(&c), composer.State.Idle)
+	testing.expect_value(t, composer.status(&c).text, "")
+	textroute.command(route, .Submit)
+	testing.expect(t, !retained.menu_open(&f.store))
+	testing.expect_value(t, len(log.sent), 0)
+	testing.expect_value(t, textfield.display(&c.field), "draft")
+	testing.expect_value(t, composer.state(&c), composer.State.Idle)
+	testing.expect_value(t, composer.status(&c).text, "")
+}
+
+@(test)
+enter_scrolls_an_undrawn_highlight_into_view_and_the_next_enter_chooses_it :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	retained.set_height(&f.store, 240)
+	top := Top_Fake{height = 60, marker = .Card}
+	retained.set_top(&f.store, top_region(&top))
+	put(t, &f, "form", encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Text, parent = 0, text = "x"},
+		{key = 4, kind = .Select, parent = 0, text = "0", options = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}, handler = 3},
+	}))
+	testing.expect(t, paint(&f))
+	log: Log
+	defer log_destroy(&log)
+	log_attach(&f, &log)
+	c: composer.Composer
+	host_composer(&f, &c, "draft")
+	defer composer.destroy(&c)
+	route := textroute.Route{store = &f.store, composer = &c}
+	click(t, &f, 4)
+	testing.expect(t, paint(&f))
+	textroute.command(route, .Move_Down)
+	rect, visible := retained.menu_option_rect(&f.store, 1)
+	testing.expect(t, visible)
+	testing.expect(t, retained.scroll_menu(&f.store, rect.x + 1, rect.y + 1, 1000))
+	testing.expect(t, paint(&f))
+	_, visible = retained.menu_option_rect(&f.store, 1)
+	testing.expect(t, !visible)
+	textroute.command(route, .Submit)
+	testing.expect(t, retained.menu_open(&f.store))
+	testing.expect_value(t, len(log.sent), 0)
+	_, visible = retained.menu_option_rect(&f.store, 1)
+	testing.expect(t, visible)
+	testing.expect(t, paint(&f))
+	testing.expect(t, painted(&f, "1"))
+	textroute.command(route, .Submit)
+	testing.expect(t, !retained.menu_open(&f.store))
+	testing.expect_value(t, len(log.sent), 1)
+	testing.expect_value(t, log.sent[0], `form h=3 a=2 p="" v="1"`)
+	testing.expect_value(t, textfield.display(&c.field), "draft")
+	testing.expect_value(t, composer.state(&c), composer.State.Idle)
+}
+
+@(test)
+opening_a_menu_against_a_pending_shorter_tree_paints_without_the_list :: proc(t: ^testing.T) {
+	for absent in ([]bool{true, false}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		put(t, &f, "form", form("Ada", "", "Light"))
+		testing.expect(t, paint(&f))
+		if absent {
+			put(t, &f, "form", encode({{key = 1, kind = .Text, parent = -1, text = "short"}}))
+		} else {
+			put(t, &f, "form", encode({
+				{key = 1, kind = .Column, parent = -1},
+				{key = 4, kind = .Select, parent = 0, text = "Light", options = {"Light", "Dark"}, handler = 3},
+			}))
+		}
+		click(t, &f, 4)
+		testing.expect(t, retained.menu_open(&f.store))
+		testing.expect(t, paint(&f))
+		testing.expect(t, !retained.menu_open(&f.store))
+		testing.expect(t, !painted(&f, "Auto"))
+		if absent {
+			testing.expect(t, painted(&f, "short"))
+		}
+	}
+}

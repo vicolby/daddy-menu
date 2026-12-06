@@ -25,14 +25,14 @@
 //	                              a click on a field gives it the keyboard, and a click on a select opens its list
 //	pointer-down <widget> <key>, pointer-up <widget> <key>  send one pointer phase at a node center
 //	pointer-leave, pointer-up-outside  drag or release outside every widget
-//	type <text>                   type text into the focused field, else the composer, as an input method's final text does: "ok", or "ok ignored" while a turn runs
-//	paste <quoted text>           paste escaped multiline text through the paste path of the focused field, else the composer
+//	type <text>                   type text into the focused field, else the composer, as an input method's final text does: "ok", or "ok ignored" while a turn runs. An open list ignores it
+//	paste <quoted text>           paste escaped multiline text through the paste path of the focused field, else the composer. An open list ignores it
 //	selector <name>               run the AppKit text command selector; cancelOperation: closes an open list
 //	scroll-composer <points>      scroll the field without moving the caret
 //	scroll <x> <y> <points>       wheel movement at a point of the popover: "ok moved" when the column of widgets moved, else "ok"
 //	click-composer <x> <y>        place the caret at a point in the visible field
-//	compose <text>                set the marked text of the focused field, else the composer, an input method's composition in progress
-//	commit-compose, cancel-compose  commit or drop the composition
+//	compose <text>                set the marked text of the focused field, else the composer, an input method's composition in progress. An open list ignores it
+//	commit-compose, cancel-compose  commit or drop the composition. An open list ignores them
 //	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens, run in the focused field, else the composer
 //	submit                        press Enter in the composer: "ok sent", or "ok ignored" when it sends nothing
 //	composer                      the composer's state, status, text, caret, selection and marked range, as one line
@@ -553,7 +553,7 @@ type_text :: proc(d: ^Driver, text: string, allocator := context.allocator) -> R
 	if !popover.is_visible(d.popover) {
 		return {err = "the popover is not visible"}
 	}
-	if retained.focused_edit(&d.store) != nil {
+	if retained.menu_open(&d.store) || retained.focused_edit(&d.store) != nil {
 		textroute.insert(route(d), text, nil)
 		return {head = "ok"}
 	}
@@ -572,7 +572,7 @@ compose_text :: proc(d: ^Driver, text: string) -> Reply {
 	if !popover.is_visible(d.popover) {
 		return {err = "the popover is not visible"}
 	}
-	if retained.focused_edit(&d.store) != nil {
+	if retained.menu_open(&d.store) || retained.focused_edit(&d.store) != nil {
 		textroute.mark(route(d), text, {len(text), len(text)}, nil)
 		return {head = "ok"}
 	}

@@ -126,14 +126,20 @@ prepare :: proc(s: ^Store) {
 		h := layout_of(e).nodes[0].rect.h
 		e.next_y = y
 		if s.menu != nil && s.menu.widget == e.id {
-			if at, found := node_index(e.base.view, s.menu.key); found {
-				next_anchor := layout_of(e).nodes[at].rect
+			nodes := layout_of(e).nodes
+			at, found := node_index(current(e).view, s.menu.key)
+			next_anchor: layout.Rect
+			placed := found && at < len(nodes)
+			if placed {
+				next_anchor = nodes[at].rect
 				next_anchor.y += e.next_y
-				if menu, anchor, open := menu_view(s); open && next_anchor != anchor {
-					add_damage(s, menu.rect, column, bounded)
-					add_damage(s, anchor, column, bounded)
-					drop_menu(s)
-				}
+			}
+			if menu, anchor, open := menu_view(s); open && (!placed || next_anchor != anchor) {
+				add_damage(s, menu.rect, column, bounded)
+				add_damage(s, anchor, column, bounded)
+				drop_menu(s)
+			} else if !placed {
+				drop_menu(s)
 			}
 		}
 		pressed_changed := false

@@ -1,8 +1,9 @@
-// Package textroute sends the text input of the window to whatever takes it: the field of a widget that has the
-// keyboard, or else the composer. The platform's input method and the test driver both speak through it, so what the
-// driver types is what a person typing does.
+// Package textroute sends the text input of the window to whatever takes it: an open list of options, or else the field
+// of a widget that has the keyboard, or else the composer. An open list consumes typing, pasting, cutting, and
+// input-method updates. The platform's input method and the test driver both speak through it, so what the driver
+// types is what a person typing does.
 //
-// Its interface is the operations of the platform's text client, and it hides which of the two edits is live.
+// Its interface is the operations of the platform's text client, and it hides which of them is live.
 package textroute
 
 import "../composer"
@@ -18,6 +19,9 @@ Route :: struct {
 }
 
 insert :: proc(r: Route, text: string, replace: Maybe(textfield.Range)) {
+	if retained.menu_open(r.store) {
+		return
+	}
 	if e := retained.focused_edit(r.store); e != nil {
 		lineedit.insert_text_utf16(e, text, replace)
 		return
@@ -26,6 +30,9 @@ insert :: proc(r: Route, text: string, replace: Maybe(textfield.Range)) {
 }
 
 mark :: proc(r: Route, text: string, selected: textfield.Range, replace: Maybe(textfield.Range)) {
+	if retained.menu_open(r.store) {
+		return
+	}
 	if e := retained.focused_edit(r.store); e != nil {
 		lineedit.set_marked_text_utf16(e, text, selected, replace)
 		return
@@ -34,6 +41,9 @@ mark :: proc(r: Route, text: string, selected: textfield.Range, replace: Maybe(t
 }
 
 unmark :: proc(r: Route) {
+	if retained.menu_open(r.store) {
+		return
+	}
 	if e := retained.focused_edit(r.store); e != nil {
 		lineedit.unmark_text(e)
 		return
@@ -42,6 +52,9 @@ unmark :: proc(r: Route) {
 }
 
 cancel_marked :: proc(r: Route) {
+	if retained.menu_open(r.store) {
+		return
+	}
 	if e := retained.focused_edit(r.store); e != nil {
 		lineedit.cancel_marked_text(e)
 		return
@@ -71,6 +84,9 @@ cancel :: proc(r: Route) -> bool {
 }
 
 paste :: proc(r: Route, text: string) {
+	if retained.menu_open(r.store) {
+		return
+	}
 	if e := retained.focused_edit(r.store); e != nil {
 		lineedit.paste_text(e, text)
 		return
@@ -87,6 +103,9 @@ copy :: proc(r: Route) -> string {
 }
 
 cut :: proc(r: Route, allocator := context.allocator) -> string {
+	if retained.menu_open(r.store) {
+		return ""
+	}
 	if e := retained.focused_edit(r.store); e != nil {
 		return lineedit.cut_text(e, allocator)
 	}

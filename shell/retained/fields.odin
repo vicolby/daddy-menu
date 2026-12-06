@@ -447,6 +447,10 @@ menu_command :: proc(s: ^Store, command: composer.Command) -> bool {
 	case .Submit, .Newline:
 		if len(menu.options) == 0 {
 			close_menu(s)
+		} else if _, drawn := menu_option_rect(s, s.menu.cursor); !drawn {
+			s.menu.armed = nil
+			reveal_option(s)
+			damage_rect(s, menu.rect)
 		} else if msg, send := choose_option(s, s.menu.cursor); send && s.sender.send != nil {
 			s.sender.send(s.sender.data, msg)
 		}

@@ -1,4 +1,4 @@
-// Package textfield is the editing model of the shell's text field: its text, caret, selection, and the marked
+// Package textfield is the editing model of a shell text field: its text, caret, selection, and the marked
 // text of an input method. It is pure, with no platform types, so the same model serves the platform's text input
 // protocol and the test driver, and is tested without a window.
 //

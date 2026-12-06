@@ -1,5 +1,5 @@
-// Package kit is the component kit: how every kit node of a view tree looks. Extensions name a card, a badge, a button,
-// a progress bar, or a status and never style it, so every widget matches the host.
+// Package kit is the component kit: how every kit node of a view tree looks. Extensions name those nodes and never
+// style them, so every widget matches the host.
 //
 // Spacing, sizes, text styles, and colors come from tokens, and the kit draws only through draw roles, so no literal
 // color lives here. SURFACE is the one list of the kit's nodes, and the reference images in tests/metal are checked

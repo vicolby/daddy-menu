@@ -666,7 +666,8 @@ set_height :: proc(s: ^Store, height: f32) {
 
 // scroll_by moves the column of widgets delta points further along, so a positive delta shows what is below. It moves
 // only while a window is visible and only as far as the column reaches past the window's bottom edge, keeping an inset
-// under the last widget. It reports whether the column moved, and a frame is due when it did.
+// under the last widget. It closes an open list first and reports whether the column moved. Closing the list can leave
+// damage when the column stays put, and that damage still needs a frame.
 scroll_by :: proc(s: ^Store, delta: f32) -> bool {
 	if !s.visible || delta != delta {
 		return false

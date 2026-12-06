@@ -39,8 +39,9 @@ in_composer :: proc(h: ^Header, y: f32) -> bool {
 	return y < bar_top(h)
 }
 
-// scroll is wheel movement at a point of the popover. In the composer's field it scrolls the field's text, and anywhere
-// else it scrolls the column of widgets under the region. It reports whether the column moved, so a frame is due.
+// scroll is wheel movement at a point of the popover. Over an open select list it scrolls that list. Otherwise it
+// closes an open list, then scrolls the composer's text when the point is in that field and the column of widgets
+// otherwise. It reports whether a frame is due.
 scroll :: proc(h: ^Header, store: ^retained.Store, x, y, delta: f32) -> bool {
 	if retained.scroll_menu(store, x, y, delta) {
 		return retained.has_pending(store)

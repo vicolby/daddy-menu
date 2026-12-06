@@ -61,7 +61,7 @@ A view describes what to show. It never paints, and it cannot reach the network,
   - `render` must pass back what it received. A value that differs from what the user typed replaces their text, so do not trim, reformat, or default it while the user is typing. Change it only when you mean to, for example to clear a field after an action.
   - The placeholder is shown in the secondary color while the value is empty. It says what to type and is never the value.
   - A field is one line: line breaks and tabs become spaces.
-- `view.Select` is a choice among options: `view.Select(value, options, handler, payload)`. It shows `value`, and a click opens a list of the options under it.
+- `view.Select` is a choice among options: `view.Select(value, options, handler, payload)`. It shows `value`, and a click opens a list of its options.
   - A choice reaches `on_event` as a `view.EventChange` with the chosen option's text in `Value`. Choosing the option already shown sends nothing. Store the value and pass it back in the next `render`, or the select keeps showing the old one.
   - `value` should be one of `options`. The host shows what you give it either way.
   - Use a select for a short list. For free text use `view.Field`.

@@ -29,11 +29,11 @@
 //	paste <quoted text>           paste escaped multiline text through the paste path of the focused field, else the composer. An open list ignores it
 //	selector <name>               run the AppKit text command selector; cancelOperation: closes an open list
 //	scroll-composer <points>      scroll the field without moving the caret
-//	scroll <x> <y> <points>       wheel movement at a point of the popover: "ok moved" when the column of widgets moved, else "ok"
+//	scroll <x> <y> <points>       wheel movement at a point of the popover: "ok moved" when a frame is due, else "ok"
 //	click-composer <x> <y>        place the caret at a point in the visible field
 //	compose <text>                set the marked text of the focused field, else the composer, an input method's composition in progress. An open list ignores it
 //	commit-compose, cancel-compose  commit or drop the composition. An open list ignores them
-//	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens, run in the focused field, else the composer
+//	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens, taken by an open list, else the focused field, else the composer
 //	submit                        press Enter in the composer: "ok sent", or "ok ignored" when it sends nothing
 //	composer                      the composer's state, status, text, caret, selection and marked range, as one line
 //	field                         the focused field's widget, key, text, caret, selection and marked range, as one line, or "ok 0"

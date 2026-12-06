@@ -34,7 +34,6 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		// What the last frame's painter read may be evicted now, and what this frame reads stays until the next.
 		images.begin_frame(s.pictures)
 	}
-	release_masks(s)
 	prepare(s)
 	for r in s.damage {
 		x0 := math.floor(r.x * scale) / scale

@@ -154,7 +154,7 @@ func validFixtures(t *testing.T) map[string][]byte {
 		)),
 		"field": finish(t, view.Column(
 			view.Field("hello", "Name", 3, []byte{1}),
-			view.SecretField("", "Token", 4, nil),
+			view.Field("", "City", 4, nil),
 		)),
 		"select": finish(t, view.Column(view.Select("b", []string{"a", "b", "héllo"}, 5, []byte{2}))),
 		"unknown_minor": rawTree(1, 99,
@@ -221,10 +221,6 @@ func malformedFixtures() map[string][]byte {
 		props := []rawProp{handler, payload, {id: propOptions, typ: typeBytes, val: append(u32Value(uint32(len(list))), list...)}}
 		return rawTree(1, 2, root(), rawNode{key: 2, kind: kindSelect, parent: 0, hash: 3, props: props})
 	}
-	withSecret := func(v uint32) []byte {
-		props := []rawProp{handler, payload, {id: propSecret, typ: typeU32, val: u32Value(v)}}
-		return rawTree(1, 2, root(), rawNode{key: 2, kind: kindField, parent: 0, hash: 3, props: props})
-	}
 	fixtures := map[string][]byte{
 		"invalid_image-empty_bytes":        image(append(size(8, 8), rawProp{id: propImage, typ: typeBytes, val: lenValue("")})...),
 		"invalid_image-no_bytes":           image(size(8, 8)...),
@@ -241,8 +237,6 @@ func malformedFixtures() map[string][]byte {
 		"invalid_image-mask_high":          image(append(size(8, 8), enum(propMask, 4))...),
 		"invalid_image-fit_on_other_node":  tree(root(enum(propFit, 99))),
 		"invalid_image-mask_on_other_node": tree(root(enum(propMask, 99))),
-		"invalid_secret-two":               withSecret(2),
-		"invalid_secret-high":              withSecret(0xFFFFFFFF),
 		"invalid_options-no_count":         withOptions(nil),
 		"invalid_options-entry_overrun":    withOptions([]byte{1, 0, 0, 0, 9, 0, 0, 0, 'a'}),
 		"invalid_options-count_overrun":    withOptions([]byte{0xFF, 0xFF, 0xFF, 0xFF}),

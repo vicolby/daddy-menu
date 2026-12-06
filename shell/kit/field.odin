@@ -4,9 +4,8 @@ import "../draw"
 import "../layout"
 import "../tokens"
 
-// Field_Paint is what a field shows, from the edit state the store holds for it. text is what is drawn, which for a
-// secret field is its mask, and every offset is a byte offset into text. A field that is not focused shows no caret
-// and no selection.
+// Field_Paint is what a field shows, from the edit state the store holds for it. Every offset is a byte offset into
+// text. A field that is not focused shows no caret and no selection.
 Field_Paint :: struct {
 	text:        string,
 	placeholder: string,
@@ -85,27 +84,33 @@ Menu :: struct {
 	row:      f32,
 	options:  []string,
 	selected: int,
+	first:    int,
+	highlight: int,
 }
 
 // menu_rect is the open list of count options under a select whose rect is anchor, in a window height tall, which is
 // zero for a window as tall as its content. The list opens above the select when it does not fit below. A list taller
 // than the window shows the rows that fit.
-menu_rect :: proc(m: layout.Measurer, anchor: layout.Rect, count: int, window: f32) -> (rect: layout.Rect, row: f32) {
+menu_rect :: proc(m: layout.Measurer, anchor: layout.Rect, count: int, window: f32, top: f32) -> (rect: layout.Rect, row: f32) {
 	metrics := m.metrics(m.data, .Body)
 	row = metrics.ascent + metrics.descent + metrics.leading + 2 * tokens.MENU_ROW_PADDING_Y
 	rows := count
-	if window > 0 {
-		below := window - (anchor.y + anchor.h + tokens.MENU_GAP) - tokens.POPOVER_INSET
-		above := anchor.y - tokens.MENU_GAP - tokens.POPOVER_INSET
-		fit := int((below if below >= above || f32(count) * row + 2 * tokens.MENU_INSET <= below else above) / row)
-		rows = clamp(count, 1, max(fit, 1))
-	}
-	h := f32(rows) * row + 2 * tokens.MENU_INSET
 	y := anchor.y + anchor.h + tokens.MENU_GAP
-	if window > 0 && y + h > window - tokens.POPOVER_INSET && anchor.y - tokens.MENU_GAP - h >= tokens.POPOVER_INSET {
-		y = anchor.y - tokens.MENU_GAP - h
+	if window > 0 {
+		upper := min(max(top, tokens.POPOVER_INSET), window)
+		bottom := max(window - tokens.POPOVER_INSET, upper)
+		below := bottom - y
+		above := anchor.y - tokens.MENU_GAP - upper
+		up := f32(count) * row + 2 * tokens.MENU_INSET > below && above > below
+		space := above if up else below
+		rows = min(count, max(int((space - 2 * tokens.MENU_INSET) / row), 0))
+		h := f32(rows) * row + 2 * tokens.MENU_INSET if rows > 0 else 0
+		if up {
+			y = anchor.y - tokens.MENU_GAP - h
+		}
+		return {anchor.x, clamp(y, upper, bottom - h), anchor.w, h}, row
 	}
-	return {anchor.x, y, anchor.w, h}, row
+	return {anchor.x, y, anchor.w, f32(rows) * row + 2 * tokens.MENU_INSET}, row
 }
 
 // menu_option_at is the option under a point of an open list, or false outside its rows.
@@ -114,7 +119,7 @@ menu_option_at :: proc(menu: Menu, x, y: f32) -> (index: int, ok: bool) {
 	if x < r.x || x >= r.x + r.w || y < r.y + tokens.MENU_INSET || y >= r.y + r.h - tokens.MENU_INSET {
 		return
 	}
-	index = int((y - r.y - tokens.MENU_INSET) / menu.row)
+	index = menu.first + int((y - r.y - tokens.MENU_INSET) / menu.row)
 	return index, index >= 0 && index < len(menu.options)
 }
 
@@ -124,10 +129,11 @@ emit_menu :: proc(m: layout.Measurer, menu: Menu, list: ^draw.Draw_List) {
 	append(&list.ops, draw.Quad{rect = r, fill = .Card, radius = tokens.FIELD_RADIUS, border = tokens.FIELD_BORDER, border_fill = .Card_Border})
 	metrics := m.metrics(m.data, .Body)
 	rows := int((r.h - 2 * tokens.MENU_INSET) / menu.row + 0.5)
-	for i in 0 ..< min(rows, len(menu.options)) {
-		top := r.y + tokens.MENU_INSET + f32(i) * menu.row
+	for slot in 0 ..< min(rows, len(menu.options) - menu.first) {
+		i := menu.first + slot
+		top := r.y + tokens.MENU_INSET + f32(slot) * menu.row
 		row := layout.Rect{r.x + tokens.MENU_INSET, top, r.w - 2 * tokens.MENU_INSET, menu.row}
-		if i == menu.selected {
+		if i == menu.highlight {
 			append(&list.ops, draw.Quad{rect = row, fill = .Selection, radius = tokens.BUTTON_RADIUS})
 		}
 		text := menu.options[i]

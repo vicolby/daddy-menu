@@ -61,8 +61,7 @@ Prop_Id :: enum u16 {
 	Width = 13,
 	Height = 14,
 	Placeholder = 15,
-	Secret = 16,
-	Options = 17,
+	Options = 16,
 }
 
 Status_State :: enum u32 {
@@ -192,8 +191,7 @@ Decode_Error_Kind :: enum {
 	Invalid_Time = 14,
 	Invalid_Table = 15,
 	Invalid_Image = 16,
-	Invalid_Secret = 17,
-	Invalid_Options = 18,
+	Invalid_Options = 17,
 	Out_Of_Memory,
 }
 
@@ -435,10 +433,6 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 		}
 		if (id == u16(Prop_Id.Fit) && !valid_fit(v)) || (id == u16(Prop_Id.Mask) && !valid_mask(v)) {
 			err = .Invalid_Image
-			return
-		}
-		if id == u16(Prop_Id.Secret) && v > 1 {
-			err = .Invalid_Secret
 			return
 		}
 		prop.value = v
@@ -739,8 +733,6 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 		return .U32, true
 	case u16(Prop_Id.Placeholder):
 		return .String, true
-	case u16(Prop_Id.Secret):
-		return .U32, true
 	case u16(Prop_Id.Options):
 		return .Bytes, true
 	}

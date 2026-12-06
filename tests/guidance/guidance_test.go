@@ -136,7 +136,7 @@ func TestEntryPointsAreTheExportedNamesOfTheSDKPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"view.Card", "view.Button", "view.IconButton", "view.Image", "view.Table", "view.TableRow", "view.TableHeader", "view.Flex", "view.Fixed", "view.TableColumn.AlignEnd", "view.TableColumn.Truncate", "view.Status", "view.Field", "view.SecretField", "view.Select", "view.EventInput", "view.EventChange", "view.Finish", "view.Node.Key", "view.EventShown", "view.DecodeEvent",
+		"view.Card", "view.Button", "view.IconButton", "view.Image", "view.Table", "view.TableRow", "view.TableHeader", "view.Flex", "view.Fixed", "view.TableColumn.AlignEnd", "view.TableColumn.Truncate", "view.Status", "view.Field", "view.Select", "view.EventInput", "view.EventChange", "view.Finish", "view.Node.Key", "view.EventShown", "view.DecodeEvent",
 		"widget.OnEvent", "widget.OnMessage", "widget.Context.Invoke", "widget.Context.InvokeExtension", "widget.Message",
 		"server.Action", "server.Do", "server.Get", "server.Post", "server.Exec", "server.ReadFile", "server.WriteFile", "server.Log",
 		"server.ErrLimit", "server.Header.Set",

@@ -142,12 +142,11 @@ Store :: struct {
 	top_drawn:     bool,
 
 	// sender takes the messages an edit of a field makes. focus is the field that has the keyboard, and menu the select
-	// whose options are open, each nil for none. options and masks are scratch for the frame being built.
+	// whose options are open, each nil for none. options is scratch for the frame being built.
 	sender:        Sender,
 	focus:         ^Field_Focus,
 	menu:          ^Open_Menu,
 	options:       [dynamic]string,
-	masks:         [dynamic]string,
 }
 
 init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
@@ -161,8 +160,6 @@ destroy :: proc(s: ^Store) {
 	drop_focus(s)
 	close_menu(s)
 	delete(s.options)
-	release_masks(s)
-	delete(s.masks)
 	for e in s.order {
 		drop_next(e)
 		release(&e.latest)
@@ -687,6 +684,7 @@ scroll_by :: proc(s: ^Store, delta: f32) -> bool {
 // set_top puts region above the column of widgets, in place of the one there. A zero Top has none. The next frame lays
 // the column out below it and paints it.
 set_top :: proc(s: ^Store, region: Top) {
+	close_menu(s)
 	s.top = region
 	s.top_dirty = true
 	invalidate(s)
@@ -695,6 +693,7 @@ set_top :: proc(s: ^Store, region: Top) {
 // top_changed tells the store the region above the column draws differently, or has another height, so the next frame
 // paints it, and the column under it too when its height changed.
 top_changed :: proc(s: ^Store) {
+	close_menu(s)
 	s.top_dirty = true
 	invalidate(s)
 }

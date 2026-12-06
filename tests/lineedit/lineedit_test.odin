@@ -17,9 +17,9 @@ on_change :: proc(data: rawptr, text: bool) {
 	}
 }
 
-make_edit :: proc(seen: ^Seen, text: string, secret := false) -> lineedit.Edit {
+make_edit :: proc(seen: ^Seen, text: string) -> lineedit.Edit {
 	e: lineedit.Edit
-	lineedit.init(&e, lineedit.Host{data = seen, changed = on_change}, text, secret)
+	lineedit.init(&e, lineedit.Host{data = seen, changed = on_change}, text)
 	return e
 }
 
@@ -80,45 +80,76 @@ a_value_the_widget_echoes_is_not_taken_back_but_a_new_one_is :: proc(t: ^testing
 	defer lineedit.destroy(&e)
 	lineedit.insert_text(&e, "a")
 	lineedit.insert_text(&e, "b")
-	testing.expect(t, !lineedit.sync(&e, "a", false), "an echo of an earlier edit is dropped")
+	testing.expect(t, !lineedit.sync(&e, "a"), "an echo of an earlier edit is dropped")
 	testing.expect_value(t, lineedit.text(&e), "ab")
-	testing.expect(t, !lineedit.sync(&e, "ab", false))
-	testing.expect(t, lineedit.sync(&e, "zzz", false), "a value the field never sent replaces the text")
+	testing.expect(t, !lineedit.sync(&e, "ab"))
+	testing.expect(t, lineedit.sync(&e, "zzz"), "a value the field never sent replaces the text")
 	testing.expect_value(t, lineedit.text(&e), "zzz")
 	// The widget cannot replace a composition.
 	lineedit.set_marked_text(&e, "ni", {2, 2})
-	testing.expect(t, !lineedit.sync(&e, "other", false))
+	testing.expect(t, !lineedit.sync(&e, "other"))
 	testing.expect_value(t, lineedit.text(&e), "zzzni")
 }
 
 @(test)
-a_secret_gives_nothing_to_the_pasteboard :: proc(t: ^testing.T) {
+repeated_echoes_and_the_rendered_baseline_preserve_newer_edits :: proc(t: ^testing.T) {
 	seen: Seen
-	e := make_edit(&seen, "hunter2", secret = true)
+	e := make_edit(&seen, "")
 	defer lineedit.destroy(&e)
-	lineedit.run_command(&e, .Select_All)
-	testing.expect_value(t, lineedit.copy_text(&e), "")
-	cut := lineedit.cut_text(&e)
-	defer delete(cut)
-	testing.expect_value(t, cut, "")
-	testing.expect_value(t, lineedit.text(&e), "hunter2")
-	lineedit.sync(&e, "hunter2", false)
-	testing.expect_value(t, lineedit.copy_text(&e), "hunter2")
-	cut = lineedit.cut_text(&e)
-	testing.expect_value(t, cut, "hunter2")
-	testing.expect_value(t, lineedit.text(&e), "")
+	lineedit.insert_text(&e, "a")
+	lineedit.insert_text(&e, "b")
+	lineedit.run_command(&e, .Delete_Backward)
+	for value in ([]string{"", "a", "a", "ab", "a"}) {
+		testing.expect(t, !lineedit.sync(&e, value))
+		testing.expect_value(t, lineedit.text(&e), "a")
+	}
+	lineedit.insert_text(&e, "c")
+	testing.expect_value(t, lineedit.text(&e), "ac")
+	testing.expect(t, lineedit.sync(&e, "reset"))
+	testing.expect_value(t, lineedit.text(&e), "reset")
 }
 
 @(test)
-a_mask_has_one_glyph_per_character_and_maps_offsets :: proc(t: ^testing.T) {
-	plain := lineedit.shown("abc", false)
-	testing.expect_value(t, plain, "abc")
-	masked := lineedit.shown("aé🙂", true)
-	defer delete(masked)
-	testing.expect_value(t, masked, "•••")
-	testing.expect_value(t, lineedit.shown_offset("aé🙂", true, 0), 0)
-	testing.expect_value(t, lineedit.shown_offset("aé🙂", true, 3), 2 * len(lineedit.MASK))
-	testing.expect_value(t, lineedit.shown_offset("aé🙂", false, 3), 3)
+composition_over_a_selection_is_paint_only_until_it_ends :: proc(t: ^testing.T) {
+	for ending in 0 ..< 4 {
+		seen: Seen
+		e := make_edit(&seen, "Ada")
+		defer lineedit.destroy(&e)
+		lineedit.run_command(&e, .Select_All)
+		lineedit.set_marked_text_utf16(&e, "ni", {2, 2})
+		testing.expect_value(t, lineedit.text(&e), "ni")
+		testing.expect_value(t, seen.changed, 0)
+		lineedit.run_command(&e, .Move_Left)
+		testing.expect_value(t, seen.changed, 0)
+		switch ending {
+		case 0:
+			lineedit.unmark_text(&e)
+			testing.expect_value(t, lineedit.text(&e), "ni")
+		case 1:
+			lineedit.insert_text_utf16(&e, "你", nil)
+			testing.expect_value(t, lineedit.text(&e), "你")
+		case 2:
+			lineedit.cancel_marked_text(&e)
+			testing.expect_value(t, lineedit.text(&e), "Ada")
+		case 3:
+			lineedit.set_marked_text_utf16(&e, "", {})
+			testing.expect_value(t, lineedit.text(&e), "")
+		}
+		testing.expect_value(t, seen.changed, 0 if ending == 2 else 1)
+	}
+}
+
+@(test)
+a_plain_field_copies_and_cuts_selected_text :: proc(t: ^testing.T) {
+	seen: Seen
+	e := make_edit(&seen, "hello")
+	defer lineedit.destroy(&e)
+	lineedit.run_command(&e, .Select_All)
+	testing.expect_value(t, lineedit.copy_text(&e), "hello")
+	cut := lineedit.cut_text(&e)
+	defer delete(cut)
+	testing.expect_value(t, cut, "hello")
+	testing.expect_value(t, lineedit.text(&e), "")
 }
 
 @(test)
@@ -133,4 +164,19 @@ utf16_ranges_cover_what_an_input_method_asks_about :: proc(t: ^testing.T) {
 	testing.expect_value(t, lineedit.text(&e), "X🙂b")
 	_, marked := lineedit.marked_range_utf16(&e)
 	testing.expect(t, !marked)
+}
+
+@(test)
+a_delayed_typing_burst_keeps_its_earliest_acknowledgement :: proc(t: ^testing.T) {
+	seen: Seen
+	e := make_edit(&seen, "")
+	defer lineedit.destroy(&e)
+	for _ in 0 ..< 100 {
+		lineedit.insert_text(&e, "a")
+	}
+	testing.expect(t, !lineedit.sync(&e, "a"))
+	testing.expect_value(t, len(lineedit.text(&e)), 100)
+	lineedit.insert_text(&e, "b")
+	testing.expect_value(t, len(lineedit.text(&e)), 101)
+	testing.expect_value(t, seen.changed, 101)
 }

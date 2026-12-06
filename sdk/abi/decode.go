@@ -201,9 +201,6 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 			(prop.ID == PropMask && (prop.U32 < uint32(MaskNone) || prop.U32 > uint32(MaskCircle))) {
 			return prop, false, 0, fail(DecodeInvalidImage)
 		}
-		if prop.ID == PropSecret && prop.U32 > 1 {
-			return prop, false, 0, fail(DecodeInvalidSecret)
-		}
 	case TypeF32:
 		prop.F32 = math.Float32frombits(binary.LittleEndian.Uint32(value))
 	case TypeString:

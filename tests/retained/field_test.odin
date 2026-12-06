@@ -3,7 +3,14 @@ package retained_test
 import "core:testing"
 import "core:fmt"
 import "core:strings"
+import "../../shell/composer"
 import "../../shell/draw"
+import "../../shell/header"
+import "../../shell/kit"
+import "../../shell/layout"
+import "../../shell/textroute"
+import "../../shell/textfield"
+import "../../shell/tokens"
 import "../../shell/lineedit"
 import "../../shell/retained"
 import "../../shell/wire"
@@ -40,12 +47,12 @@ log_destroy :: proc(l: ^Log) {
 	delete(l.sent)
 }
 
-// form is a card with a name field (key 2, handler 1), a secret field (key 3, handler 2), and a select (key 4, handler 3).
-form :: proc(name, token, theme: string) -> []byte {
+// form is a card with a name field (key 2, handler 1), a city field (key 3, handler 2), and a select (key 4, handler 3).
+form :: proc(name, city, theme: string) -> []byte {
 	return encode({
 		{key = 1, kind = .Card, parent = -1, text = "Form"},
 		{key = 2, kind = .Field, parent = 0, text = name, placeholder = "Name", handler = 1, payload = {'n'}},
-		{key = 3, kind = .Field, parent = 0, text = token, placeholder = "Token", secret = true, handler = 2, payload = {'t'}},
+		{key = 3, kind = .Field, parent = 0, text = city, placeholder = "City", handler = 2, payload = {'c'}},
 		{key = 4, kind = .Select, parent = 0, text = theme, options = {"Light", "Dark", "Auto"}, handler = 3, payload = {'s'}},
 	})
 }
@@ -88,12 +95,12 @@ a_field_shows_its_value_or_its_placeholder_in_the_right_color :: proc(t: ^testin
 	put(t, &f, "form", form("Ada", "", "Light"))
 	testing.expect(t, paint(&f))
 	testing.expect(t, painted(&f, "Ada"))
-	testing.expect(t, painted(&f, "Token"), "the empty field shows its placeholder")
+	testing.expect(t, painted(&f, "City"), "the empty field shows its placeholder")
 	testing.expect(t, !painted(&f, "Name"), "a field with a value shows no placeholder")
 	for op in f.rec.last.list.ops {
 		if run, ok := op.(draw.Glyph_Run); ok {
 			switch run.text {
-			case "Token":
+			case "City":
 				testing.expect_value(t, run.fill, draw.Fill.Text_Secondary)
 			case "Ada":
 				testing.expect_value(t, run.fill, draw.Fill.Text)
@@ -192,6 +199,7 @@ closing_the_window_or_losing_the_core_ends_the_edit_and_sends_nothing :: proc(t:
 		put(t, &f, "form", form("Ada", "", "Light"))
 		testing.expect(t, paint(&f))
 		click(t, &f, 2)
+		lineedit.run_command(retained.focused_edit(&f.store), .Select_All)
 		lineedit.set_marked_text(retained.focused_edit(&f.store), "ni", {2, 2})
 		switch action {
 		case 0:
@@ -241,30 +249,6 @@ a_tree_without_the_focused_field_ends_the_focus :: proc(t: ^testing.T) {
 	click(t, &f, 2)
 	put(t, &f, "form", encode({{key = 1, kind = .Card, parent = -1, text = "Gone"}}))
 	testing.expect(t, retained.focused_edit(&f.store) == nil)
-}
-
-@(test)
-a_secret_is_drawn_masked_and_never_leaves_the_pasteboard :: proc(t: ^testing.T) {
-	f: Fixture
-	setup(&f)
-	defer teardown(&f)
-	put(t, &f, "form", form("", "hunter2", "Light"))
-	testing.expect(t, paint(&f))
-	testing.expect(t, !painted(&f, "hunter2"))
-	testing.expect(t, painted(&f, "•••••••"))
-	click(t, &f, 3)
-	e := retained.focused_edit(&f.store)
-	lineedit.run_command(e, .Select_All)
-	testing.expect_value(t, lineedit.copy_text(e), "")
-	testing.expect_value(t, lineedit.cut_text(e), "")
-	testing.expect_value(t, lineedit.text(e), "hunter2")
-	testing.expect(t, paint(&f))
-	testing.expect(t, !painted(&f, "hunter2"))
-	// Typing grows the mask by one, and the mask is released with the frame.
-	lineedit.run_command(e, .Move_End)
-	type(&f, "é")
-	testing.expect(t, paint(&f))
-	testing.expect(t, painted(&f, "••••••••"))
 }
 
 @(test)
@@ -379,4 +363,118 @@ a_field_and_a_list_leave_nothing_pending_while_idle :: proc(t: ^testing.T) {
 	testing.expect(t, !retained.has_pending(&f.store), "an open list has nothing to paint")
 	testing.expect(t, !paint(&f))
 	testing.expect_value(t, f.rec.frames, frames + 1)
+}
+
+@(test)
+repeated_tree_echoes_do_not_restore_deleted_text :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	put(t, &f, "form", form("", "", "Light"))
+	testing.expect(t, paint(&f))
+	click(t, &f, 2)
+	type(&f, "a")
+	type(&f, "b")
+	lineedit.run_command(retained.focused_edit(&f.store), .Delete_Backward)
+	put(t, &f, "form", form("", "updated", "Light"))
+	for value, i in ([]string{"a", "a", "ab", "a"}) {
+		put(t, &f, "form", form(value, fmt.tprintf("update%d", i), "Light"))
+		testing.expect_value(t, lineedit.text(retained.focused_edit(&f.store)), "a")
+	}
+}
+
+@(test)
+long_lists_scroll_and_keyboard_commands_choose_without_reaching_the_composer :: proc(t: ^testing.T) {
+	for anchor_above in ([]bool{false, true}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		retained.set_height(&f.store, 240)
+		top := Top_Fake{height = 60, marker = .Card}
+		retained.set_top(&f.store, top_region(&top))
+		padding := "x" if !anchor_above else "x\nx\nx\nx\nx\nx\nx\nx\nx"
+		put(t, &f, "form", encode({
+			{key = 1, kind = .Column, parent = -1},
+			{key = 2, kind = .Text, parent = 0, text = padding},
+			{key = 4, kind = .Select, parent = 0, text = "0", options = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}, handler = 3},
+		}))
+		testing.expect(t, paint(&f))
+		log: Log
+		defer log_destroy(&log)
+		log_attach(&f, &log)
+		c: composer.Composer
+		composer.init(&c, {})
+		composer.set_measurer(&c, layout.fixed_measurer(&fixed))
+		composer.insert_text(&c, "draft")
+		defer composer.destroy(&c)
+		route := textroute.Route{store = &f.store, composer = &c}
+		click(t, &f, 4)
+		testing.expect(t, paint(&f))
+		rect, visible := retained.menu_option_rect(&f.store, 0)
+		testing.expect(t, visible)
+		testing.expect(t, rect.y >= 60)
+		testing.expect(t, retained.scroll_menu(&f.store, rect.x + 1, rect.y + 1, 1000))
+		testing.expect(t, paint(&f))
+		_, visible = retained.menu_option_rect(&f.store, 0)
+		testing.expect(t, !visible)
+		last, reachable := retained.menu_option_rect(&f.store, 9)
+		testing.expect(t, reachable)
+		testing.expect(t, last.y + last.h <= 240 - tokens.POPOVER_INSET)
+		testing.expect(t, painted(&f, "9"))
+		retained.button_down(&f.store, last.x + 1, last.y + 1)
+		msg, chosen := retained.button_up(&f.store, last.x + 1, last.y + 1)
+		testing.expect(t, chosen)
+		testing.expect_value(t, string(msg.value), "9")
+		click(t, &f, 4)
+		for _ in 0 ..< 9 {
+			textroute.command(route, .Move_Down)
+		}
+		textroute.command(route, .Move_Up)
+		textroute.command(route, .Submit)
+		testing.expect(t, !retained.menu_open(&f.store))
+		testing.expect_value(t, len(log.sent), 1)
+		testing.expect_value(t, log.sent[0], `form h=3 a=2 p="" v="8"`)
+		click(t, &f, 4)
+		testing.expect(t, textroute.cancel(route))
+		testing.expect(t, !retained.menu_open(&f.store))
+		testing.expect_value(t, textfield.display(&c.field), "draft")
+		testing.expect_value(t, composer.state(&c), composer.State.Idle)
+	}
+}
+
+@(test)
+menu_fitting_reserves_insets_and_keeps_both_directions_below_the_header :: proc(t: ^testing.T) {
+	m := layout.fixed_measurer(&fixed)
+	for y in ([]f32{70, 200, 260, 400}) {
+		r, row := kit.menu_rect(m, {12, y, 150, 28}, 10, 480, 150)
+		testing.expect(t, r.y >= 150)
+		testing.expect(t, r.y + r.h <= 480 - tokens.POPOVER_INSET)
+		testing.expect(t, r.h == 0 || r.h >= row + 2 * tokens.MENU_INSET)
+	}
+	r, _ := kit.menu_rect(m, {12, 110, 150, 28}, 4, 210, 0)
+	testing.expect(t, r.y < 110)
+}
+
+@(test)
+wheel_dismissal_requests_a_frame_even_at_both_column_limits :: proc(t: ^testing.T) {
+	for delta in ([]f32{-100, 100}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		retained.set_height(&f.store, 480)
+		put(t, &f, "form", form("Ada", "", "Light"))
+		testing.expect(t, paint(&f))
+		click(t, &f, 4)
+		testing.expect(t, paint(&f))
+		c: composer.Composer
+		composer.init(&c, {})
+		composer.set_measurer(&c, layout.fixed_measurer(&fixed))
+		composer.insert_text(&c, "draft")
+		defer composer.destroy(&c)
+		h := header.Header{composer = &c}
+		testing.expect(t, header.scroll(&h, &f.store, 0, 479, delta))
+		testing.expect(t, !retained.menu_open(&f.store))
+		testing.expect(t, paint(&f))
+		testing.expect(t, !painted(&f, "Auto"))
+	}
 }

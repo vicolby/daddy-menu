@@ -52,23 +52,16 @@ focus_second_field :: proc(s: ^retained.Store, widget: string) {
 	}
 }
 
-// focus_secret_field gives the secret field, key 4, the keyboard.
-focus_secret_field :: proc(s: ^retained.Store, widget: string) {
-	retained.focus_field(s, widget, 4)
-}
-
 open_first_select :: proc(s: ^retained.Store, widget: string) {
 	retained.open_menu(s, widget, 2)
 }
 
-// field_specs is a column of an empty field with a placeholder, a field with a value, and a secret field with a value.
-// Their keys are 2, 3 and 4.
+// field_specs is a column of an empty field with a placeholder and a field with a value. Their keys are 2 and 3.
 field_specs :: proc() -> []treegen.Spec {
 	@(static) specs := [?]treegen.Spec {
 		{key = 1, kind = .Column, parent = -1},
 		{key = 2, kind = .Field, parent = 0, placeholder = "Name", handler = 1, payload = {1}},
 		{key = 3, kind = .Field, parent = 0, text = "Hello world", placeholder = "Name", handler = 2, payload = {1}},
-		{key = 4, kind = .Field, parent = 0, text = "hunter2", placeholder = "Token", secret = true, handler = 3, payload = {1}},
 	}
 	return specs[:]
 }
@@ -146,7 +139,6 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 		append(&scenes, Scene{name = entry.name, tree = treegen.encode(specs)})
 	}
 	append(&scenes, Scene{name = "field-focused", tree = treegen.encode(field_specs()), interact = focus_second_field})
-	append(&scenes, Scene{name = "field-secret-focused", tree = treegen.encode(field_specs()), interact = focus_secret_field})
 	append(&scenes, Scene{name = "select-open", tree = treegen.encode({
 		{key = 1, kind = .Column, parent = -1},
 		{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1, payload = {1}},

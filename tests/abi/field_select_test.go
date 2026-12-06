@@ -15,8 +15,7 @@ const (
 	kindSelect = 15
 
 	propPlaceholder = 15
-	propSecret      = 16
-	propOptions     = 17
+	propOptions     = 16
 )
 
 func prop(t *testing.T, n abi.Node, id abi.PropID) (abi.Prop, bool) {
@@ -46,16 +45,6 @@ func TestFieldCarriesValuePlaceholderHandlerAndPayload(t *testing.T) {
 	}
 	if p, _ := prop(t, n, abi.PropPayload); !bytes.Equal(p.Bytes, []byte{1, 2}) {
 		t.Fatalf("payload %x", p.Bytes)
-	}
-	if _, ok := prop(t, n, abi.PropSecret); ok {
-		t.Fatal("a plain field carries a secret prop")
-	}
-}
-
-func TestSecretFieldIsMasked(t *testing.T) {
-	n := decode(t, finish(t, view.Column(view.SecretField("", "Token", 5, nil)))).Nodes[1]
-	if p, ok := prop(t, n, abi.PropSecret); !ok || p.U32 != 1 {
-		t.Fatalf("secret %+v %t", p, ok)
 	}
 }
 
@@ -90,7 +79,6 @@ func TestFieldAndSelectHashCoverTheirProps(t *testing.T) {
 		"value":       view.Field("b", "p", 1, nil),
 		"placeholder": view.Field("a", "q", 1, nil),
 		"handler":     view.Field("a", "p", 2, nil),
-		"secret":      view.SecretField("a", "p", 1, nil),
 	} {
 		if hash(other) == base {
 			t.Errorf("%s change left the hash alone", name)
@@ -121,21 +109,6 @@ func TestFieldAndSelectWithoutHandlerOrPayloadAreRefused(t *testing.T) {
 				t.Errorf("kind %d %s: %q", kind, name, got)
 			}
 		}
-	}
-}
-
-func TestSecretMustBeAFlag(t *testing.T) {
-	handler := rawProp{id: propHandler, typ: typeU32, val: u32Value(1)}
-	payload := rawProp{id: propPayload, typ: typeBytes, val: lenValue("")}
-	for _, v := range []uint32{0, 1} {
-		data := rawTree(1, 2, root(), rawNode{key: 2, kind: kindField, parent: 0, hash: 3, props: []rawProp{handler, payload, {id: propSecret, typ: typeU32, val: u32Value(v)}}})
-		if _, err := abi.Decode(data); err != nil {
-			t.Errorf("secret %d: %v", v, err)
-		}
-	}
-	data := rawTree(1, 2, root(), rawNode{key: 2, kind: kindField, parent: 0, hash: 3, props: []rawProp{handler, payload, {id: propSecret, typ: typeU32, val: u32Value(2)}}})
-	if got := outcome(data); got != "error invalid_secret 0\n" {
-		t.Fatalf("secret 2: %q", got)
 	}
 }
 

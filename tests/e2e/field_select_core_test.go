@@ -50,13 +50,13 @@ func TestFieldEditAndSelectChoiceReachTheWidgetWithTheirValue(t *testing.T) {
 			}
 		}
 	}
-	next("name=Ada token= theme=Light events=0")
+	next("name=Ada city= theme=Light events=0")
 	steps := []struct {
 		in   wire.Input
 		want string
 	}{
-		{wire.Input{ExtensionID: "form", Handler: 1, Payload: []byte("n"), Action: wire.InputText, Value: []byte("Grace")}, "name=Grace token= theme=Light events=1 last=3:n"},
-		{wire.Input{ExtensionID: "form", Handler: 2, Payload: []byte("t"), Action: wire.InputText, Value: []byte("s3cret")}, "token=s3cret theme=Light events=2 last=3:t"},
+		{wire.Input{ExtensionID: "form", Handler: 1, Payload: []byte("n"), Action: wire.InputText, Value: []byte("Grace")}, "name=Grace city= theme=Light events=1 last=3:n"},
+		{wire.Input{ExtensionID: "form", Handler: 2, Payload: []byte("c"), Action: wire.InputText, Value: []byte("Manila")}, "city=Manila theme=Light events=2 last=3:c"},
 		{wire.Input{ExtensionID: "form", Handler: 3, Payload: []byte("s"), Action: wire.InputChoice, Value: []byte("Dark")}, "theme=Dark events=3 last=4:s"},
 	}
 	for _, s := range steps {

@@ -36,7 +36,7 @@
 //	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens, run in the focused field, else the composer
 //	submit                        press Enter in the composer: "ok sent", or "ok ignored" when it sends nothing
 //	composer                      the composer's state, status, text, caret, selection and marked range, as one line
-//	field                         the focused field's widget, key, text, secret flag, caret, selection and marked range, as one line, or "ok 0"
+//	field                         the focused field's widget, key, text, caret, selection and marked range, as one line, or "ok 0"
 //	menu                          the open list of a select, one line per option, or "ok 0"
 //	pick <index>                  click an option of the open list at its center, as the pointer does
 //	core-state                    the store's displayed state: connected, restarting, or down
@@ -124,7 +124,11 @@ init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 			d := (^Driver)(data)
 			popover.input(d.popover, msg)
 			payload := hex.encode(msg.payload, context.temp_allocator)
-			append(&d.events, fmt.aprintf("input widget=%s handler=%d payload=%s value=%q", msg.extension_id, msg.handler, string(payload), string(msg.value)))
+			if msg.action == wire.INPUT_CHOICE {
+				append(&d.events, fmt.aprintf("choose widget=%s handler=%d value=%q", msg.extension_id, msg.handler, string(msg.value)))
+			} else {
+				append(&d.events, fmt.aprintf("input widget=%s handler=%d payload=%s value=%q", msg.extension_id, msg.handler, string(payload), string(msg.value)))
+			}
 		},
 		focus_changed = proc(data: rawptr, field: bool) {
 			d := (^Driver)(data)
@@ -628,11 +632,10 @@ field_line :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 	}
 	body := make([]string, 1, allocator)
 	body[0] = fmt.aprintf(
-		"widget=%s key=%d text=%q secret=%t caret=%d selection=%d,%d marked=%s composer_focused=%t",
+		"widget=%s key=%d text=%q caret=%d selection=%d,%d marked=%s composer_focused=%t",
 		info.widget,
 		info.key,
 		info.text,
-		info.secret,
 		info.selection.end,
 		info.selection.start,
 		info.selection.end,

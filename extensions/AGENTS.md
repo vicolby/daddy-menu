@@ -36,7 +36,7 @@ A view describes what to show. It never paints, and it cannot reach the network,
 - Build the tree with nested constructors from `view`:
   - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
   - Text: `view.Text`.
-  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.IconButton`, `view.Image`, `view.Progress` (a fraction from 0 to 1), `view.Status`, `view.Table`, `view.Field`, `view.SecretField`, and `view.Select`.
+  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.IconButton`, `view.Image`, `view.Progress` (a fraction from 0 to 1), `view.Status`, `view.Table`, `view.Field`, and `view.Select`.
   - `view.Node.Key` gives a node a key that stays with it when siblings move. Put one on every list item. Keys must be unique among siblings, or `view.Finish` returns `view.ErrDuplicateKey`. A zero node returns `view.ErrInvalidNode`.
   - Text must be valid UTF-8.
 - `view.Status` takes one of `abi.StateOK`, `abi.StateUnavailable`, `abi.StateSignInRequired`, or `abi.StateStale`, from `github.com/vicolby/daddy-menu/sdk/abi`, and a label.
@@ -56,11 +56,10 @@ A view describes what to show. It never paints, and it cannot reach the network,
   - `abi.FitContain` shows the whole bitmap inside the box, `abi.FitCover` fills the box and crops the excess, and `abi.FitFill` stretches the bitmap to the box. `abi.MaskNone` leaves the box square, `abi.MaskRounded` rounds its corners, and `abi.MaskCircle` makes a square box a circle. An avatar is `abi.FitCover` with `abi.MaskCircle`.
   - The box keeps its proportions and shrinks when its parent is narrower than the width. It is left aligned, and a `view.Row` puts it beside text.
   - Get the bytes from a server action (`server.Get`, `server.ReadFile`) and store them in a module variable for `render`, or embed a fixed logo in the view module with `go:embed`. Never invent a picture. A widget with no picture shows a `view.Status` instead of an empty image.
-- `view.Field` is a single line of text the user edits: `view.Field(value, placeholder, handler, payload)`. `view.SecretField` takes the same and shows a mask in place of the text, for a token or a password.
+- `view.Field` is a single line of text the user edits: `view.Field(value, placeholder, handler, payload)`.
   - The host owns the editing: focus, caret, selection, and input methods. Each edit reaches `on_event` as a `view.EventInput` with the field's whole text in `Value`, and the `Handler` and `Payload` you gave. Keep it in a module variable and pass it back as `value` in the next `render`.
   - `render` must pass back what it received. A value that differs from what the user typed replaces their text, so do not trim, reformat, or default it while the user is typing. Change it only when you mean to, for example to clear a field after an action.
   - The placeholder is shown in the secondary color while the value is empty. It says what to type and is never the value.
-  - A secret field's text is never drawn, and the host does not copy it. It still reaches your `on_event`, so never log it, and never put it in a `view.Text`. Anything that needs the secret for real work goes to a server action through `Invoke`.
   - A field is one line: line breaks and tabs become spaces.
 - `view.Select` is a choice among options: `view.Select(value, options, handler, payload)`. It shows `value`, and a click opens a list of the options under it.
   - A choice reaches `on_event` as a `view.EventChange` with the chosen option's text in `Value`. Choosing the option already shown sends nothing. Store the value and pass it back in the next `render`, or the select keeps showing the old one.

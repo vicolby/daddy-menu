@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/sdk/abi"
+	"github.com/vicolby/daddy-menu/sdk/view"
 )
 
 const formWidget = "form"
@@ -57,7 +58,7 @@ func startForm(t *testing.T, env ...string) (*driver, *logs) {
 	_, l, d := startDriverIn(t, home, env...)
 	l.waitFor(`shell: connected to core`)
 	d.do("open-popover")
-	waitForm(t, d, "name=Ada token= theme=Light events=0")
+	waitForm(t, d, "name=Ada city= theme=Light events=0")
 	return d, l
 }
 
@@ -89,7 +90,7 @@ func TestAFieldTakesTheKeyboardAndTheWidgetReceivesEachEdit(t *testing.T) {
 		t.Fatal(got)
 	}
 	line := fieldLine(t, d)
-	for _, want := range []string{`text="Ada"`, "caret=3", "composer_focused=false", "secret=false"} {
+	for _, want := range []string{`text="Ada"`, "caret=3", "composer_focused=false"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("after the click %q has no %s", line, want)
 		}
@@ -100,10 +101,10 @@ func TestAFieldTakesTheKeyboardAndTheWidgetReceivesEachEdit(t *testing.T) {
 		t.Fatalf("the shell sent %q", got)
 	}
 	d.do("key delete-backward")
-	waitForm(t, d, "name=Ada token=")
+	waitForm(t, d, "name=Ada city=")
 	d.do("key select-all")
 	d.do("type Grace")
-	waitForm(t, d, "name=Grace token=")
+	waitForm(t, d, "name=Grace city=")
 	if got := eventLines(d, "input "); len(got) != 3 {
 		t.Fatalf("each edit is one message, got %q", got)
 	}
@@ -114,36 +115,21 @@ func TestAFieldTakesTheKeyboardAndTheWidgetReceivesEachEdit(t *testing.T) {
 	}
 	// A line break pasted into a one line field is a space.
 	d.do(`paste "a\nb"`)
-	waitForm(t, d, "name=a bGrace token=")
+	waitForm(t, d, "name=a bGrace city=")
 }
 
-// An empty field shows its placeholder in the secondary color, and a secret field draws a mask in place of its text,
-// which never appears in a draw list.
-func TestAnEmptyFieldShowsItsPlaceholderAndASecretFieldIsMasked(t *testing.T) {
+func TestAnEmptyFieldShowsItsPlaceholder(t *testing.T) {
 	d, _ := startForm(t)
-	lines := drawLines(t, d)
-	placeholder, ok := glyphRun(t, lines, "Token")
+	placeholder, ok := glyphRun(t, drawLines(t, d), "City")
 	if !ok || placeholder.fill != "Text_Secondary" {
-		t.Fatalf("placeholder %+v %t:\n%s", placeholder, ok, strings.Join(lines, "\n"))
+		t.Fatalf("placeholder %+v %t", placeholder, ok)
 	}
-	token := formNode(t, d, abi.KindField, 1)
-	d.do("click " + formWidget + " " + token)
-	d.do("type hunter2")
-	waitForm(t, d, "token=hunter2")
-	lines = drawLines(t, d)
-	// The widget's own text line reports the token it received, so only a run that is exactly the secret is the field's.
-	if _, shown := glyphRun(t, lines, "hunter2"); shown {
-		t.Fatalf("the secret is drawn in the field:\n%s", strings.Join(lines, "\n"))
-	}
-	mask, ok := glyphRun(t, lines, strings.Repeat("•", 7))
-	if !ok || mask.fill != "Text" {
-		t.Fatalf("mask %+v %t:\n%s", mask, ok, strings.Join(lines, "\n"))
-	}
-	if _, shown := glyphRun(t, lines, "Token"); shown {
+	city := formNode(t, d, abi.KindField, 1)
+	d.do("click " + formWidget + " " + city)
+	d.do("type Manila")
+	waitForm(t, d, "city=Manila")
+	if _, shown := glyphRun(t, drawLines(t, d), "City"); shown {
 		t.Fatal("the placeholder is drawn over text")
-	}
-	if line := fieldLine(t, d); !strings.Contains(line, "secret=true") {
-		t.Fatalf("%q", line)
 	}
 }
 
@@ -151,22 +137,23 @@ func TestAnEmptyFieldShowsItsPlaceholderAndASecretFieldIsMasked(t *testing.T) {
 func TestACompositionInAFieldReachesTheWidgetOnlyWhenCommitted(t *testing.T) {
 	d, _ := startForm(t)
 	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
+	d.do("key select-all")
 	d.do("compose ni")
-	if line := fieldLine(t, d); !strings.Contains(line, `text="Adani"`) || !strings.Contains(line, "marked=3,5") {
+	if line := fieldLine(t, d); !strings.Contains(line, `text="ni"`) || !strings.Contains(line, "marked=0,2") {
 		t.Fatalf("%q", line)
 	}
 	if got := eventLines(d, "input "); len(got) != 0 {
 		t.Fatalf("a composition in progress was sent: %q", got)
 	}
-	if _, drawn := glyphRun(t, drawLines(t, d), "Adani"); !drawn {
+	if _, drawn := glyphRun(t, drawLines(t, d), "ni"); !drawn {
 		t.Fatal("the composition is not drawn")
 	}
 	d.do("commit-compose")
-	waitForm(t, d, "name=Adani token=")
+	waitForm(t, d, "name=ni city=")
 	// A composition that is cancelled leaves the text as it was.
 	d.do("compose xx")
 	d.do("cancel-compose")
-	if line := fieldLine(t, d); !strings.Contains(line, `text="Adani"`) || !strings.Contains(line, "marked=none") {
+	if line := fieldLine(t, d); !strings.Contains(line, `text="ni"`) || !strings.Contains(line, "marked=none") {
 		t.Fatalf("%q", line)
 	}
 	if got := eventLines(d, "input "); len(got) != 1 {
@@ -183,7 +170,7 @@ func TestClickingTheComposerTakesTheKeyboardBackFromAField(t *testing.T) {
 	if got := d.query("field"); len(got) != 0 {
 		t.Fatalf("the field still has the keyboard: %q", got)
 	}
-	waitForm(t, d, "name=Adaz token=")
+	waitForm(t, d, "name=Adaz city=")
 	d.do("type hi")
 	if line := d.query("composer")[0]; !strings.Contains(line, `text="hi"`) {
 		t.Fatalf("the typed text did not go to the composer: %q", line)
@@ -239,7 +226,7 @@ func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.
 	_, l, d := startDriverIn(t, home, coreCountersEnv+"="+counters)
 	l.waitFor(`shell: connected to core`)
 	d.do("open-popover")
-	waitForm(t, d, "name=Ada token= theme=Light events=0")
+	waitForm(t, d, "name=Ada city= theme=Light events=0")
 	app := &idleApp{t: t, d: d, l: l}
 
 	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
@@ -261,6 +248,7 @@ func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.
 	}
 
 	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
+	d.do("key select-all")
 	d.do("compose y")
 	sent := len(eventLines(d, "input "))
 	d.do("close-popover")
@@ -278,4 +266,31 @@ func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.
 		t.Logf("composer %s", line)
 	}
 	_ = fmt.Sprint
+}
+
+func TestALongSelectKeepsEveryOptionReachable(t *testing.T) {
+	d, _ := startForm(t)
+	options := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"}
+	tree, err := view.Finish(view.Card("Long form", view.Text(strings.Repeat("row\n", 6)), view.Select("0", options, 3, []byte("s"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.do(fmt.Sprintf("put-tree form %x", tree))
+	sel := formNode(t, d, abi.KindSelect, 0)
+	d.do("click form " + sel)
+	for range 19 {
+		d.do("selector moveDown:")
+	}
+	if _, shown := glyphRun(t, drawLines(t, d), "19"); !shown {
+		t.Fatal("keyboard navigation never revealed the last option")
+	}
+	d.do("selector moveUp:")
+	d.do("selector insertNewline:")
+	waitForm(t, d, "theme=18 events=1 last=4:s")
+	if got := eventLines(d, "choose "); len(got) != 1 || got[0] != `choose widget=form handler=3 value="18"` {
+		t.Fatalf("choices %q", got)
+	}
+	if got := d.query("composer")[0]; !strings.Contains(got, `text=""`) {
+		t.Fatalf("menu commands edited the composer: %s", got)
+	}
 }

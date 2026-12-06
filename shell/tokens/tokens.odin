@@ -66,10 +66,8 @@ FIELD_STATUS_GAP :: f32(4)
 CARET_WIDTH :: f32(1)
 MARKED_UNDERLINE :: f32(1)
 
-// A field or select a widget places: the width it takes before a row gives it more, the glyph that stands for each
-// character of a secret field, and the chevron at the right of a select.
+// A field or select a widget places: its width before a row gives it more, and the chevron at the right of a select.
 FIELD_MIN_WIDTH :: f32(96)
-FIELD_MASK_GLYPH :: "•"
 ICON_GLYPH_CHEVRON :: "▾"
 
 // A select's open list of options: the inset of its rows from its edge, the padding above and below a row's text, and

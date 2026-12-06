@@ -2,6 +2,7 @@ package retained
 
 import "core:strings"
 import abi "../abi"
+import "../composer"
 import "../draw"
 import "../kit"
 import "../layout"
@@ -41,6 +42,8 @@ Open_Menu :: struct {
 	key:    u64,
 	// armed is the option the pointer went down on, which only a release over the same one chooses.
 	armed:  Maybe(int),
+	first:  int,
+	cursor: int,
 }
 
 // set_sender says where the messages an edit makes go. Without one they go nowhere.
@@ -72,7 +75,7 @@ focus_field :: proc(s: ^Store, widget: string, key: u64) -> bool {
 	close_menu(s)
 	f := new(Field_Focus)
 	f.widget, f.key = strings.clone(widget), key
-	lineedit.init(&f.edit, lineedit.Host{data = s, changed = field_changed}, prop_string(view, node, .Text), prop_flag(view, node, .Secret))
+	lineedit.init(&f.edit, lineedit.Host{data = s, changed = field_changed}, prop_string(view, node, .Text))
 	s.focus = f
 	damage_rect(s, field_rect(e, i))
 	if s.sender.focus_changed != nil {
@@ -133,7 +136,6 @@ Field_Info :: struct {
 	widget:    string,
 	key:       u64,
 	text:      string,
-	secret:    bool,
 	selection: textfield.Range,
 	marked:    Maybe(textfield.Range),
 }
@@ -147,7 +149,6 @@ field_info :: proc(s: ^Store) -> (info: Field_Info, ok: bool) {
 		widget = f.widget,
 		key = f.key,
 		text = lineedit.text(&f.edit),
-		secret = f.edit.secret,
 		selection = textfield.selection(&f.edit.field),
 		marked = f.edit.field.marked,
 	}, true
@@ -184,13 +185,10 @@ field_index_at :: proc(s: ^Store, x: f32) -> int {
 	return textfield.to_utf16(&f.edit.field, offset_at(s, f, hit.rect, x))
 }
 
-// prefix_width is how far into the text the byte offset is drawn, which for a secret is the masks before it.
+// prefix_width is how far into the text the byte offset is drawn.
 @(private)
 prefix_width :: proc(s: ^Store, f: ^Field_Focus, offset: int) -> f32 {
 	text := lineedit.text(&f.edit)
-	if f.edit.secret {
-		return f32(lineedit.shown_offset(text, true, offset) / len(lineedit.MASK)) * s.m.width(s.m.data, lineedit.MASK, .Body)
-	}
 	return s.m.width(s.m.data, text[:clamp(offset, 0, len(text))], .Body)
 }
 
@@ -253,7 +251,7 @@ sync_focus :: proc(s: ^Store, widget: string, view: abi.Tree) {
 		return
 	}
 	node := view.nodes[i]
-	_ = lineedit.sync(&f.edit, prop_string(view, node, .Text), prop_flag(view, node, .Secret))
+	_ = lineedit.sync(&f.edit, prop_string(view, node, .Text))
 }
 
 // open_menu opens the list of options of the select with key in widget's painted tree, and reports whether it is one.
@@ -275,6 +273,8 @@ open_menu :: proc(s: ^Store, widget: string, key: u64) -> bool {
 	s.menu.widget, s.menu.key = strings.clone(widget), key
 	damage_rect(s, field_rect(e, i))
 	if menu, _, ok := menu_view(s); ok {
+		s.menu.cursor = max(menu.selected, 0)
+		reveal_option(s)
 		damage_rect(s, menu.rect)
 	}
 	return true
@@ -309,10 +309,10 @@ menu_options :: proc(s: ^Store) -> []string {
 // menu_option_rect is where option index of the open list is drawn, in the window.
 menu_option_rect :: proc(s: ^Store, index: int) -> (rect: layout.Rect, ok: bool) {
 	menu, _, open := menu_view(s)
-	if !open || index < 0 || index >= len(menu.options) || f32(index + 1) * menu.row > menu.rect.h - 2 * tokens.MENU_INSET + 0.5 {
+	if !open || index < menu.first || index >= len(menu.options) || f32(index - menu.first + 1) * menu.row > menu.rect.h - 2 * tokens.MENU_INSET + 0.5 {
 		return
 	}
-	return {menu.rect.x + tokens.MENU_INSET, menu.rect.y + tokens.MENU_INSET + f32(index) * menu.row, menu.rect.w - 2 * tokens.MENU_INSET, menu.row}, true
+	return {menu.rect.x + tokens.MENU_INSET, menu.rect.y + tokens.MENU_INSET + f32(index - menu.first) * menu.row, menu.rect.w - 2 * tokens.MENU_INSET, menu.row}, true
 }
 
 // menu_selected is the index of the option the open list's select shows, or -1 for none.
@@ -368,8 +368,69 @@ menu_view :: proc(s: ^Store) -> (menu: kit.Menu, anchor: layout.Rect, ok: bool) 
 		append(&s.options, option)
 	}
 	anchor = field_rect(e, i)
-	rect, row := kit.menu_rect(s.m, anchor, len(s.options), s.height)
-	return kit.Menu{rect = rect, row = row, options = s.options[:], selected = selected}, anchor, true
+	rect, row := kit.menu_rect(s.m, anchor, len(s.options), s.height, top_height(s))
+	rows := max(int((rect.h - 2 * tokens.MENU_INSET) / row + 0.5), 0)
+	m.first = clamp(m.first, 0, max(len(s.options) - rows, 0))
+	return kit.Menu{rect = rect, row = row, options = s.options[:], selected = selected, first = m.first, highlight = m.cursor}, anchor, true
+}
+
+scroll_menu :: proc(s: ^Store, x, y, delta: f32) -> bool {
+	menu, _, open := menu_view(s)
+	if !open || x < menu.rect.x || x >= menu.rect.x + menu.rect.w || y < menu.rect.y || y >= menu.rect.y + menu.rect.h {
+		return false
+	}
+	if delta != delta || delta == 0 {
+		return true
+	}
+	rows := max(int((menu.rect.h - 2 * tokens.MENU_INSET) / menu.row + 0.5), 0)
+	step := int(clamp(delta / menu.row, -f32(len(menu.options)), f32(len(menu.options))))
+	if step == 0 {
+		step = 1 if delta > 0 else -1
+	}
+	next := clamp(s.menu.first + step, 0, max(len(menu.options) - rows, 0))
+	if next != s.menu.first {
+		s.menu.first = next
+		s.menu.armed = nil
+		damage_rect(s, menu.rect)
+	}
+	return true
+}
+
+menu_command :: proc(s: ^Store, command: composer.Command) -> bool {
+	if s.menu == nil {
+		return false
+	}
+	menu, _, open := menu_view(s)
+	if !open {
+		close_menu(s)
+		return true
+	}
+	#partial switch command {
+	case .Move_Up, .Move_Down:
+		step := -1 if command == .Move_Up else 1
+		s.menu.cursor = clamp(s.menu.cursor + step, 0, max(len(menu.options) - 1, 0))
+		s.menu.armed = nil
+		reveal_option(s)
+		damage_rect(s, menu.rect)
+	case .Submit, .Newline:
+		if len(menu.options) == 0 {
+			close_menu(s)
+		} else if msg, send := choose_option(s, s.menu.cursor); send && s.sender.send != nil {
+			s.sender.send(s.sender.data, msg)
+		}
+	case:
+	}
+	return true
+}
+
+@(private)
+reveal_option :: proc(s: ^Store) {
+	menu, _, open := menu_view(s)
+	if !open {
+		return
+	}
+	rows := max(int((menu.rect.h - 2 * tokens.MENU_INSET) / menu.row + 0.5), 1)
+	s.menu.first = clamp(s.menu.first, max(s.menu.cursor - rows + 1, 0), s.menu.cursor)
 }
 
 // menu_down is a pointer going down while a list is open, which belongs to the list: on an option it arms it, and
@@ -439,11 +500,9 @@ release_field :: proc(s: ^Store) -> bool {
 	return true
 }
 
-// emit_field appends a field as it stands: from the edit while it has the keyboard, else from its widget's value. A
-// secret is drawn as masks either way, so its text is never in a draw list.
+// emit_field appends a field as it stands: from the edit while it has the keyboard, else from its widget's value.
 @(private)
 emit_field :: proc(s: ^Store, e: ^Entry, view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw_List) {
-	secret := prop_flag(view, node, .Secret)
 	paint := kit.Field_Paint {
 		placeholder = prop_string(view, node, .Placeholder),
 	}
@@ -452,40 +511,19 @@ emit_field :: proc(s: ^Store, e: ^Entry, view: abi.Tree, node: abi.Node, rect: l
 		field := &f.edit.field
 		value = lineedit.text(&f.edit)
 		paint.focused = true
-		paint.caret = lineedit.shown_offset(value, secret, textfield.caret(field))
+		paint.caret = textfield.caret(field)
 		selection := textfield.selection(field)
-		paint.selection = {lineedit.shown_offset(value, secret, selection.start), lineedit.shown_offset(value, secret, selection.end)}
+		paint.selection = {selection.start, selection.end}
 		if marked, has := field.marked.?; has {
-			paint.marked = [2]int{lineedit.shown_offset(value, secret, marked.start), lineedit.shown_offset(value, secret, marked.end)}
+			paint.marked = [2]int{marked.start, marked.end}
 		}
-		f.edit.secret = secret
-		paint.text = shown(s, value, secret)
+		paint.text = value
 		f.edit.scroll = kit.field_scroll(s.m, rect, paint.text, paint.caret, f.edit.scroll)
 		paint.scroll = f.edit.scroll
 	} else {
-		paint.text = shown(s, value, secret)
+		paint.text = value
 	}
 	kit.emit_field(s.m, rect, paint, list)
-}
-
-// shown is the text a field draws for value, which a secret masks. A mask lives until the next frame, since the draw
-// list that points into it is gone by then.
-@(private)
-shown :: proc(s: ^Store, value: string, secret: bool) -> string {
-	if !secret {
-		return value
-	}
-	masked := lineedit.shown(value, true)
-	append(&s.masks, masked)
-	return masked
-}
-
-@(private)
-release_masks :: proc(s: ^Store) {
-	for mask in s.masks {
-		delete(mask)
-	}
-	clear(&s.masks)
 }
 
 // damage_rect asks the next frame to paint again what is in r, a rect of the window. It is how an edit or a list opening
@@ -537,16 +575,4 @@ prop_bytes :: proc(view: abi.Tree, node: abi.Node, id: abi.Prop_Id) -> []byte {
 		}
 	}
 	return nil
-}
-
-@(private)
-prop_flag :: proc(view: abi.Tree, node: abi.Node, id: abi.Prop_Id) -> bool {
-	for prop in abi.node_props(view, node) {
-		if prop.id == id {
-			if value, ok := prop.value.(u32); ok {
-				return value != 0
-			}
-		}
-	}
-	return false
 }

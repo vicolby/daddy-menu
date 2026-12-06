@@ -2,8 +2,8 @@
 // commands, input method calls, and pasteboard actions of a field that has one line and a value its widget owns.
 //
 // It is pure, like the model it wraps, so the platform's text input and the test driver drive it through the same procs.
-// Its interface is the text and the edits. It hides what the field shows of a secret, the composition of an input
-// method, and which values the widget has not yet answered.
+// Its interface is the text and the edits. It hides the composition of an input method, and which values the widget
+// has not yet answered.
 //
 // A field reports through its host each time it changed, and says whether the committed text did. The committed text is
 // what the widget is told: an input method's composition in progress is shown but is not sent until it is committed.
@@ -13,16 +13,8 @@
 package lineedit
 
 import "core:strings"
-import "core:unicode/utf8"
 import "../composer"
 import "../textfield"
-
-// MASK is what a secret field shows for each character the user sees in it.
-MASK :: "•"
-
-// MAX_UNANSWERED is how many sent values the field remembers while it waits for the widget to answer them.
-@(private)
-MAX_UNANSWERED :: 64
 
 // Host is what the field asks of whoever holds it.
 Host :: struct {
@@ -35,30 +27,30 @@ Host :: struct {
 Edit :: struct {
 	host:   Host,
 	field:  textfield.Field,
-	// secret is whether the field shows a mask in place of its text, and keeps its text off the pasteboard.
-	secret: bool,
 	// scroll is how far the text is moved left so the caret stays inside the field, in points.
 	scroll: f32,
 	// last is the committed text the host was last told of, and sent the values it was told since the widget last
 	// answered one. Both are owned.
 	last:   string,
+	rendered: string,
 	sent:   [dynamic]string,
 }
 
 // init makes an edit of text, with the caret at its end. A line break in text is a space.
-init :: proc(e: ^Edit, host: Host, text: string, secret: bool) {
+init :: proc(e: ^Edit, host: Host, text: string) {
 	e^ = Edit {
 		host   = host,
-		secret = secret,
 	}
 	textfield.init(&e.field)
 	textfield.set_text(&e.field, one_line(text, context.temp_allocator))
 	e.last = textfield.committed(&e.field)
+	e.rendered = strings.clone(text)
 }
 
 destroy :: proc(e: ^Edit) {
 	textfield.destroy(&e.field)
 	delete(e.last)
+	delete(e.rendered)
 	for value in e.sent {
 		delete(value)
 	}
@@ -73,22 +65,22 @@ text :: proc(e: ^Edit) -> string {
 
 // committed is the text without a composition in progress. The caller owns it.
 committed :: proc(e: ^Edit, allocator := context.allocator) -> string {
-	return textfield.committed(&e.field, allocator)
+	return strings.clone(e.last, allocator)
 }
 
 // sync takes the value the widget's tree now holds, and reports whether it replaced the text. A composition in progress
 // is never replaced: the input method owns the text until it ends.
-sync :: proc(e: ^Edit, value: string, secret: bool) -> bool {
-	e.secret = secret
+sync :: proc(e: ^Edit, value: string) -> bool {
 	if textfield.has_marked(&e.field) {
 		return false
 	}
-	if value == e.last {
-		clear_sent(e)
+	if value == e.rendered {
 		return false
 	}
 	for sent, i in e.sent {
 		if sent == value {
+			delete(e.rendered)
+			e.rendered = strings.clone(value)
 			for old in e.sent[:i + 1] {
 				delete(old)
 			}
@@ -97,6 +89,8 @@ sync :: proc(e: ^Edit, value: string, secret: bool) -> bool {
 			return false
 		}
 	}
+	delete(e.rendered)
+	e.rendered = strings.clone(value)
 	textfield.set_text(&e.field, one_line(value, context.temp_allocator))
 	delete(e.last)
 	e.last = textfield.committed(&e.field)
@@ -116,16 +110,12 @@ clear_sent :: proc(e: ^Edit) {
 // done tells the host what an edit changed.
 @(private)
 done :: proc(e: ^Edit) {
-	now := textfield.committed(&e.field)
+	now := committed(e) if textfield.has_marked(&e.field) else textfield.committed(&e.field)
 	changed := now != e.last
 	if changed {
 		delete(e.last)
 		e.last = now
 		append(&e.sent, strings.clone(now))
-		if len(e.sent) > MAX_UNANSWERED {
-			delete(e.sent[0])
-			ordered_remove(&e.sent, 0)
-		}
 	} else {
 		delete(now)
 	}
@@ -170,7 +160,9 @@ cancel_marked_text :: proc(e: ^Edit) {
 	if !textfield.has_marked(&e.field) {
 		return
 	}
-	textfield.cancel_marked(&e.field)
+	start := textfield.marked_range(&e.field).start
+	textfield.set_text(&e.field, e.last)
+	textfield.set_caret_at(&e.field, min(start, len(e.last)))
 	done(e)
 }
 
@@ -232,19 +224,15 @@ set_caret_at :: proc(e: ^Edit, offset: int, extend := false) {
 	done(e)
 }
 
-// copy_text is the selection, for the pasteboard. A secret field gives none, and nor does nothing selected. It aliases
-// the edit.
+// copy_text is the selection for the pasteboard. It aliases the edit.
 copy_text :: proc(e: ^Edit) -> string {
-	if e.secret {
-		return ""
-	}
 	return textfield.selected_text(&e.field)
 }
 
-// cut_text is the selection, for the pasteboard, and deletes it. A secret field, a composition in progress, and nothing
-// selected take nothing and give "". The caller owns the result.
+// cut_text is the selection for the pasteboard, and deletes it. A composition in progress and nothing selected take
+// nothing and give "". The caller owns the result.
 cut_text :: proc(e: ^Edit, allocator := context.allocator) -> string {
-	if e.secret || textfield.has_marked(&e.field) || !textfield.has_selection(&e.field) {
+	if textfield.has_marked(&e.field) || !textfield.has_selection(&e.field) {
 		return ""
 	}
 	value := strings.clone(textfield.selected_text(&e.field), allocator)
@@ -299,24 +287,6 @@ bytes_of :: proc(e: ^Edit, r: Maybe(textfield.Range)) -> Maybe(textfield.Range) 
 		return textfield.range_from_utf16(&e.field, units)
 	}
 	return nil
-}
-
-// shown is what the field draws for value: value itself, or one mask for each character of a secret. The caller owns it.
-shown :: proc(value: string, secret: bool, allocator := context.allocator) -> string {
-	if !secret {
-		return value
-	}
-	count, _, _ := utf8.grapheme_count(value)
-	return strings.repeat(MASK, count, allocator)
-}
-
-// shown_offset is where the byte offset of value lands in shown(value, secret).
-shown_offset :: proc(value: string, secret: bool, offset: int) -> int {
-	if !secret {
-		return offset
-	}
-	count, _, _ := utf8.grapheme_count(value[:clamp(offset, 0, len(value))])
-	return count * len(MASK)
 }
 
 // one_line is value with each line break and tab a space, since a field has one line. The result is the caller's, in

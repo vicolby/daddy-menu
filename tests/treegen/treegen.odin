@@ -26,9 +26,8 @@ Spec :: struct {
 	mask:        u32,
 	width:       u32,
 	height:      u32,
-	// placeholder, secret and options are the props of a field and of a select.
+	// placeholder and options are the props of a field and of a select.
 	placeholder: string,
-	secret:      bool,
 	options:     []string,
 }
 
@@ -66,7 +65,6 @@ encode :: proc(specs: []Spec) -> []byte {
 		for b in transmute([]byte)s.placeholder {
 			h = mix(h, u64(b))
 		}
-		h = mix(h, u64(s.secret))
 		for option in s.options {
 			h = mix(h, u64(len(option)))
 			for b in transmute([]byte)option {
@@ -138,11 +136,6 @@ encode :: proc(specs: []Spec) -> []byte {
 				prop(&props, .Placeholder, .String)
 				put_u32(&props, u32(len(s.placeholder)))
 				append(&props, ..transmute([]byte)s.placeholder)
-				count += 1
-			}
-			if s.secret {
-				prop(&props, .Secret, .U32)
-				put_u32(&props, 1)
 				count += 1
 			}
 			if s.kind == .Select {

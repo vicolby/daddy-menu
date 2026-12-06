@@ -132,23 +132,9 @@ func Image(label string, data []byte, width, height uint32, fit abi.ImageFit, ma
 // until the widget sends a different value, and every edit reaches on_event as an EventInput event whose Value is the
 // whole text now. placeholder is shown while the text is empty. handler and payload are those of the event.
 func Field(value, placeholder string, handler uint32, payload []byte) Node {
-	return field(value, placeholder, false, handler, payload)
-}
-
-// SecretField is a Field that draws its text as bullets, for a token or password. The shell keeps no more of the text
-// than the field shows, and the widget receives it only as events.
-func SecretField(value, placeholder string, handler uint32, payload []byte) Node {
-	return field(value, placeholder, true, handler, payload)
-}
-
-func field(value, placeholder string, secret bool, handler uint32, payload []byte) Node {
 	n := labeled(abi.KindField, value)
 	n.props = appendBlob(n.props, abi.PropPlaceholder, abi.TypeString, []byte(placeholder))
 	n.propCount++
-	if secret {
-		n.props = appendU32(n.props, abi.PropSecret, 1)
-		n.propCount++
-	}
 	n.props = appendU32(n.props, abi.PropHandler, handler)
 	n.props = appendBlob(n.props, abi.PropPayload, abi.TypeBytes, payload)
 	n.propCount += 2

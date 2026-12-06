@@ -51,6 +51,9 @@ cancel_marked :: proc(r: Route) {
 
 // command runs a key command.
 command :: proc(r: Route, command: composer.Command) {
+	if retained.menu_command(r.store, command) {
+		return
+	}
 	if e := retained.focused_edit(r.store); e != nil {
 		lineedit.run_command(e, command)
 		return
@@ -75,7 +78,7 @@ paste :: proc(r: Route, text: string) {
 	composer.paste_text(r.composer, text)
 }
 
-// copy is the selection for the pasteboard, which a secret field never gives.
+// copy is the selection for the pasteboard.
 copy :: proc(r: Route) -> string {
 	if e := retained.focused_edit(r.store); e != nil {
 		return lineedit.copy_text(e)

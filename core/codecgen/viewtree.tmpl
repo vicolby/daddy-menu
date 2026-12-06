@@ -372,10 +372,6 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 			err = .Invalid_Image
 			return
 		}
-		if id == u16(Prop_Id.Secret) && v > 1 {
-			err = .Invalid_Secret
-			return
-		}
 		prop.value = v
 	case .F32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)

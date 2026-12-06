@@ -239,11 +239,14 @@ func validTablePlacement(nodes []Node, i int) bool {
 	if (kind == KindTableRow) != (parent == KindTable) {
 		return false
 	}
-	if parent == KindTableRow {
-		switch kind {
-		case KindText, KindBadge, KindStatus, KindProgress, KindBox, KindRow, KindColumn:
-		default:
-			return false
+	for cursor := nodes[i].Parent; cursor != RootParent; cursor = nodes[cursor].Parent {
+		if nodes[cursor].Kind == KindTableRow {
+			switch kind {
+			case KindText, KindBadge, KindStatus, KindProgress, KindBox, KindRow, KindColumn:
+				return true
+			default:
+				return false
+			}
 		}
 	}
 	return true

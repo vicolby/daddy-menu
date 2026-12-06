@@ -183,9 +183,6 @@ type Column struct {
 	Width     float32
 }
 
-// DefaultColumn is the column a table gives every column its PropColumns does not describe.
-var DefaultColumn = Column{Align: AlignStart, Overflow: OverflowWrap, WidthKind: WidthFlex, Width: 1}
-
 // Valid reports whether c uses only known values and a finite width above zero.
 func (c Column) Valid() bool {
 	return c.Align >= AlignStart && c.Align <= AlignEnd &&

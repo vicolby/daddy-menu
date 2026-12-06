@@ -523,7 +523,14 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		inset := (lead - lh) / 2
 		offset := tokens.STATUS_DOT + tokens.STATUS_GAP
 		node.lead = lead
-		lines := wrap(c, i, text, w - offset, offset, inset) or_return
+		col, in_cell := cell_column(c, i)
+		lines: f32
+		if in_cell && col.overflow == .Truncate {
+			label(c, i, text, .Body, offset, inset, w - offset) or_return
+			lines = lh if text != "" else 0
+		} else {
+			lines = wrap(c, i, text, w - offset, offset, inset) or_return
+		}
 		node.rect.h = max(lead, inset + lines)
 	case .Progress:
 		node.rect.h = tokens.PROGRESS_HEIGHT
@@ -960,28 +967,35 @@ is_header_row :: proc(tree: abi.Tree, i: int) -> bool {
 	return false
 }
 
-// cell_column is the column of a shown table cell. ok is false for every other node.
+@(private)
+table_cell :: proc(c: ^Context, i: int) -> (int, int) {
+	if c.shown[i] {
+		for cell := i; cell > 0; cell = int(c.view.nodes[cell].parent) {
+			row := int(c.view.nodes[cell].parent)
+			if c.view.nodes[row].kind == .Table_Row {
+				return cell, row
+			}
+		}
+	}
+	return -1, -1
+}
+
 @(private)
 cell_column :: proc(c: ^Context, i: int) -> (col: abi.Column, ok: bool) {
-	if i == 0 || !c.shown[i] {
-		return
-	}
-	row := int(c.view.nodes[i].parent)
-	if c.view.nodes[row].kind != .Table_Row {
+	cell, row := table_cell(c, i)
+	if cell < 0 {
 		return
 	}
 	table := int(c.view.nodes[row].parent)
-	return abi.column_at(columns_prop(c.view, table), c.cell_col[i]), true
+	return abi.column_at(columns_prop(c.view, table), c.cell_col[cell]), true
 }
 
 // text_style is the style of a text node: the title style in the header row of a table, the body style elsewhere.
 @(private)
 text_style :: proc(c: ^Context, i: int) -> tokens.Text_Style {
-	if i > 0 && c.shown[i] {
-		row := int(c.view.nodes[i].parent)
-		if c.view.nodes[row].kind == .Table_Row && is_header_row(c.view, row) {
-			return .Title
-		}
+	_, row := table_cell(c, i)
+	if row >= 0 && is_header_row(c.view, row) {
+		return .Title
 	}
 	return .Body
 }

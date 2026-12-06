@@ -268,6 +268,18 @@ func malformedFixtures() map[string][]byte {
 		"duplicate_key-siblings":           tree(root(), child(9, 0), child(9, 0)),
 		"duplicate_key-root":               tree(root(), child(1, 0)),
 	}
+	for _, container := range []uint8{kindBox, 2, 3} {
+		for _, kind := range []uint8{5, kindButton, kindIconButton, kindTable, kindTableRow} {
+			props := []rawProp{handler, payload}
+			if kind == kindIconButton {
+				props = append(props, rawProp{id: propIcon, typ: typeU32, val: u32Value(1)})
+			}
+			fixtures[fmt.Sprintf("bad_parent-cell_container_%d_kind_%d", container, kind)] = withTable(
+				table(), row(3, 1), cell(container, 4, 2), cell(kindBox, 5, 3),
+				rawNode{key: 6, kind: kind, parent: 4, props: props},
+			)
+		}
+	}
 	for _, kind := range []uint8{1, 2, 3, 4, 6, 7, 8, 9, kindTable, kindTableRow} {
 		parent := root(handler, payload)
 		parent.kind = kind

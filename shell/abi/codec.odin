@@ -452,11 +452,14 @@ valid_table_placement :: proc(prior: []Node, kind: Node_Kind, parent: u32) -> bo
 	if (kind == .Table_Row) != (parent_kind == .Table) {
 		return false
 	}
-	if parent_kind == .Table_Row {
-		#partial switch kind {
-		case .Text, .Badge, .Status, .Progress, .Box, .Row, .Column:
-		case:
-			return false
+	for cursor := parent; cursor != ROOT_PARENT; cursor = prior[cursor].parent {
+		if prior[cursor].kind == .Table_Row {
+			#partial switch kind {
+			case .Text, .Badge, .Status, .Progress, .Box, .Row, .Column:
+				return true
+			case:
+				return false
+			}
 		}
 	}
 	return true

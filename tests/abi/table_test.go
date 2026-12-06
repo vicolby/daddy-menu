@@ -26,13 +26,10 @@ func TestTableEncodesColumnsAndHeader(t *testing.T) {
 		}
 	}
 
-	var want []byte
-	for _, c := range []abi.Column{
-		{Align: abi.AlignStart, Overflow: abi.OverflowTruncate, WidthKind: abi.WidthFlex, Width: 2},
-		{Align: abi.AlignEnd, Overflow: abi.OverflowWrap, WidthKind: abi.WidthFixed, Width: 48},
-		{Align: abi.AlignCenter, Overflow: abi.OverflowWrap, WidthKind: abi.WidthFlex, Width: 1},
-	} {
-		want = abi.AppendColumn(want, c)
+	want := []byte{
+		1, 2, 1, 0x00, 0x00, 0x00, 0x40,
+		3, 1, 2, 0x00, 0x00, 0x40, 0x42,
+		2, 1, 1, 0x00, 0x00, 0x80, 0x3f,
 	}
 	if props := tree.Nodes[0].Props; len(props) != 1 || props[0].ID != abi.PropColumns || !bytes.Equal(props[0].Bytes, want) {
 		t.Errorf("table props %+v, want columns %x", props, want)
@@ -88,7 +85,7 @@ func indexAfter(tree abi.Tree, key uint64) int {
 
 func TestColumnValidity(t *testing.T) {
 	ok := abi.Column{Align: abi.AlignCenter, Overflow: abi.OverflowTruncate, WidthKind: abi.WidthFixed, Width: 0.5}
-	if !ok.Valid() || !abi.DefaultColumn.Valid() {
+	if !ok.Valid() {
 		t.Fatal("a column with known values and a positive width was refused")
 	}
 	for name, mutate := range map[string]func(*abi.Column){

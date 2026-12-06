@@ -1109,3 +1109,69 @@ table_in_a_row_takes_a_share_of_the_spare_width :: proc(t: ^testing.T) {
 	// The label keeps 20 and the gap 8; the table, which grows, takes the rest.
 	expect_rect(t, out.nodes[table].rect, {28, 0, 172, ROW})
 }
+
+@(test)
+table_labels_in_containers_inherit_column_rules_and_header_style :: proc(t: ^testing.T) {
+	for container in ([?]abi.Node_Kind{.Box, .Row, .Column}) {
+		for align in ([?]abi.Column_Align{.Start, .Center, .End}) {
+			for overflow in ([?]abi.Column_Overflow{.Wrap, .Truncate}) {
+				for header in ([?]bool{false, true}) {
+					b: Builder
+					defer free_builder(&b)
+					defer free_columns(&b)
+					table := add_table(&b, -1, {{align = align, overflow = overflow, width_kind = .Fixed, width = 60}})
+					row := add_row(&b, table, header = header)
+					cell := add(&b, container, row)
+					inner := add(&b, .Box, cell)
+					text := add(&b, .Text, inner, "abcdefgh")
+					out := lay(t, &b, 60)
+					defer layout.destroy(out)
+
+					runs := runs_of(out, text)
+					testing.expect_value(t, len(runs), 1 if overflow == .Truncate else 2)
+					testing.expect_value(t, runs[0].style, tokens.Text_Style.Title if header else .Body)
+					if overflow == .Truncate {
+						expect_run(t, runs[0], "abcde", 0, tokens.TABLE_ROW_PADDING_Y, ellipsis = true)
+					} else {
+						x := f32(0) if align == .Start else (f32(20) if align == .Center else f32(40))
+						expect_run(t, runs[1], "gh", x, tokens.TABLE_ROW_PADDING_Y + LINE)
+					}
+					expect_sane(t, out)
+				}
+			}
+		}
+	}
+}
+
+@(test)
+table_status_labels_inherit_overflow_through_containers :: proc(t: ^testing.T) {
+	for container in ([?]abi.Node_Kind{.Table_Row, .Box, .Row, .Column}) {
+		for overflow in ([?]abi.Column_Overflow{.Wrap, .Truncate}) {
+			b: Builder
+			defer free_builder(&b)
+			defer free_columns(&b)
+			offset := tokens.STATUS_DOT + tokens.STATUS_GAP
+			width := offset + 60
+			table := add_table(&b, -1, {{align = .End, overflow = overflow, width_kind = .Fixed, width = width}})
+			row := add_row(&b, table)
+			parent := row
+			if container != .Table_Row {
+				parent = add(&b, container, row)
+			}
+			status := add(&b, .Status, parent, "abcdefgh")
+			out := lay(t, &b, width)
+			defer layout.destroy(out)
+
+			runs := runs_of(out, status)
+			testing.expect_value(t, len(runs), 1 if overflow == .Truncate else 2)
+			if overflow == .Truncate {
+				expect_run(t, runs[0], "abcde", offset, tokens.TABLE_ROW_PADDING_Y, ellipsis = true)
+				testing.expect_value(t, out.nodes[status].rect.h, max(tokens.STATUS_DOT, LINE))
+			} else {
+				expect_run(t, runs[1], "gh", offset, tokens.TABLE_ROW_PADDING_Y + LINE)
+				testing.expect_value(t, out.nodes[status].rect.h, 2 * LINE)
+			}
+			expect_sane(t, out)
+		}
+	}
+}

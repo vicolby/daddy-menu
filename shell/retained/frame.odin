@@ -243,6 +243,9 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 	if len(old.nodes) != len(new.nodes) || len(base.nodes) != len(new.nodes) {
 		return
 	}
+	if base.nodes[0].rect.w > max(s.width - 2 * tokens.POPOVER_INSET, 0) {
+		return
+	}
 	n := len(new.nodes)
 	subs := make([]layout.Tree, len(d.dirty))
 	defer {

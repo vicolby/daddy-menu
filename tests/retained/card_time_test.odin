@@ -210,22 +210,41 @@ card_time_stays_inside_every_narrow_container :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_longer_time_relayouts_the_cards_ancestors :: proc(t: ^testing.T) {
-	f: Fixture
-	retained.init(&f.store, layout.fixed_measurer(&fixed), 100 + 2 * INSET)
-	retained.set_visible(&f.store, true)
-	defer teardown(&f)
-	for time in ([?]string{"10:16", "10:16:01 UTC"}) {
-		put(t, &f, "usage", encode({
-			{key = 1, kind = .Column, parent = -1},
-			{key = 2, kind = .Card, parent = 0, time = time},
-			{key = 3, kind = .Icon_Button, parent = 1, icon = u32(abi.Icon.Refresh), handler = 5},
-		}))
-		testing.expect(t, paint(&f))
-		parent := rect_of(t, &f, "usage", 1)
-		card := rect_of(t, &f, "usage", 2)
-		testing.expect(t, card.x >= parent.x && card.x + card.w <= parent.x + parent.w, "the time widened its card without its parent")
-		run := time_run(t, &f, time)
-		testing.expect(t, !run.ellipsis && run.x >= card.x + tokens.CARD_PADDING)
+changed_times_relayout_expanded_ancestors :: proc(t: ^testing.T) {
+	for kind in ([?]abi.Node_Kind{.Box, .Column, .Card, .Row}) {
+		available := f32(100) + (2 * tokens.CARD_PADDING if kind == .Card else 0)
+		f: Fixture
+		retained.init(&f.store, layout.fixed_measurer(&fixed), available + 2 * INSET)
+		retained.set_visible(&f.store, true)
+		defer teardown(&f)
+		for time in ([?]string{"10:16", "10:17", "10:16:01 UTC", "10:16", "10:16:01 UTC", ""}) {
+			put(t, &f, "usage", encode({
+				{key = 1, kind = kind, parent = -1},
+				{key = 2, kind = .Card, parent = 0, time = time},
+				{key = 3, kind = .Icon_Button, parent = 1, icon = u32(abi.Icon.Refresh), handler = 5},
+			}))
+			testing.expect(t, paint(&f))
+			parent := rect_of(t, &f, "usage", 1)
+			card := rect_of(t, &f, "usage", 2)
+			icon := rect_of(t, &f, "usage", 3)
+			testing.expect(t, card.x >= parent.x && card.x + card.w <= parent.x + parent.w, "the time widened its card without its parent")
+			if time == "10:16:01 UTC" {
+				testing.expect(t, parent.w > available, "the long time must expand the ancestor")
+			} else {
+				testing.expect_value(t, parent.w, available)
+				testing.expect(t, icon.x + icon.w <= INSET + available, "the refresh button remains outside the viewport")
+			}
+			if time != "" {
+				run := time_run(t, &f, time)
+				testing.expect(t, !run.ellipsis && run.x >= card.x + tokens.CARD_PADDING)
+				testing.expect_value(t, run.x + run.width, icon.x - tokens.CARD_TIME_GAP)
+			} else {
+				for op in f.rec.last.list.ops {
+					if run, ok := op.(draw.Glyph_Run); ok {
+						testing.expect(t, run.style != .Label, "the removed time is still drawn")
+					}
+				}
+			}
+		}
 	}
 }

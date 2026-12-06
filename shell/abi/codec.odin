@@ -440,8 +440,7 @@ valid_parent :: proc(prior: []Node, parent: u32) -> bool {
 	return cursor == parent
 }
 
-// valid_table_placement reports whether a node of kind after prior may sit where it does: a table row only directly in
-// a table, only table rows directly in a table, and only display kinds as the cells of a row.
+// valid_table_placement checks the placement contract in sdk/abi/view_tree.go.
 // parent is already known to be the previous node or one of its ancestors.
 @(private)
 valid_table_placement :: proc(prior: []Node, kind: Node_Kind, parent: u32) -> bool {

@@ -227,8 +227,7 @@ func validParent(nodes []Node, i int) bool {
 	return cursor == parent
 }
 
-// validTablePlacement reports whether nodes[i] sits where a table node may: a table row only directly in a table,
-// only table rows directly in a table, and only display kinds as the cells of a row.
+// validTablePlacement checks the placement contract documented on KindTable and KindTableRow.
 // nodes[i]'s parent is already known to precede it.
 func validTablePlacement(nodes []Node, i int) bool {
 	kind := nodes[i].Kind

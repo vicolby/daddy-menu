@@ -39,8 +39,8 @@ func (c TableColumn) Truncate() TableColumn { c.Overflow = abi.OverflowTruncate;
 // A table is display only, so it takes no input. Its first row may be a header.
 // A row with more cells than there are columns gives the extra columns the default: a flexible column of weight 1.
 // An empty columns list gives every column the default.
-// Text in a table draws in the same style as elsewhere, a header's text in the emphasized style, and rows are
-// told apart by a thin line between them.
+// Text nodes in a header, including inside cell containers, use the emphasized style; other labels keep their usual styles.
+// Column overflow applies to text and status labels inside cell containers too. Rows are told apart by a thin line between them.
 func Table(columns []TableColumn, rows ...Node) Node {
 	n := Node{kind: abi.KindTable, children: rows}
 	if len(columns) > 0 {
@@ -55,7 +55,7 @@ func Table(columns []TableColumn, rows ...Node) Node {
 }
 
 // TableRow is one row of a Table. Each of cells is one cell, from the left.
-// A cell is a Text, Badge, Status, Progress, Box, Row, or Column; the encoded tree is refused otherwise.
+// Cells and their descendants must follow abi.KindTableRow's display-only restrictions; the encoded tree is refused otherwise.
 func TableRow(cells ...Node) Node { return Node{kind: abi.KindTableRow, children: cells} }
 
 // TableHeader is a TableRow drawn as a header: its text is emphasized. Put it first in a Table.

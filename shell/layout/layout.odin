@@ -8,11 +8,7 @@
 // so the root can exceed the available width when the headers cannot fit.
 // Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
 // the height of its lines; card titles, badge labels, and labels on text buttons stay on one line and end in an ellipsis when cut short.
-// A table stacks its rows with no gap. Its columns share the table's width: a fixed column takes its width in points,
-// and the flexible columns share what is left by weight. Each cell takes its column's width, and a row is as tall as its
-// tallest cell plus the inset above and below. A text cell wraps, or is cut with an ellipsis, and sits at the start, center,
-// or end of its column; a badge or status takes its own width and is placed the same way. The cells of a header row are set
-// in the title style.
+// Table column behavior is documented in sdk/view/table.go; row spacing and separators in ARCHITECTURE.md's Rendering section.
 // Children of a leaf kind take no space and carry no runs.
 package layout
 

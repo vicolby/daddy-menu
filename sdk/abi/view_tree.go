@@ -73,12 +73,13 @@ const (
 	// KindIconButton is a button drawn as an icon. Its text is the accessible label and is never drawn.
 	// It requires a KindCard parent and PropIcon set to IconRefresh; other parents or icons are rejected.
 	KindIconButton
-	// KindTable is a table: its children are KindTableRow nodes, and the first prop it reads is PropColumns.
+	// KindTable is a table: its children are KindTableRow nodes, and PropColumns describes its columns.
 	// A table needs no column prop; every column then wraps its text, starts it at the left, and shares spare width equally.
 	KindTable
 	// KindTableRow is one row of a table. It requires a KindTable parent. Each child is one cell, and a cell is
-	// a text, badge, status, progress, box, row, or column node. The table counts a row's cells from the left, so a row
-	// with fewer cells than the table has columns leaves the rest empty. PropHeader set to 1 makes the row a header row.
+	// a text, badge, status, progress, box, row, or column node. Every descendant of a cell must also be one of these kinds.
+	// The table counts cells from the left; a row with fewer cells than columns leaves the rest empty.
+	// PropHeader set to 1 makes the row a header row.
 	KindTableRow
 )
 
@@ -109,7 +110,7 @@ const (
 	// It requires a KindCard with a direct KindIconButton child; any other node with it is rejected.
 	PropTime
 	// PropColumns is a table's column list: ColumnSize bytes per column, from the left, in the form AppendColumn writes.
-	// A table with more cells in a row than columns here gives the extra columns the default Column.
+	// Extra columns use the defaults documented on KindTable.
 	PropColumns
 	// PropHeader is 1 on a table row that is a header row and 0 on one that is not.
 	PropHeader
@@ -162,8 +163,7 @@ type ColumnWidthKind uint8
 
 // The column width kinds. Zero is never a kind.
 const (
-	// WidthFlex is the column's content width, and a share of the spare width weighted by Column.Width.
-	// A table too narrow for its content narrows its flexible columns in proportion to their content.
+	// WidthFlex shares the width left after fixed columns and column gaps in proportion to Column.Width.
 	WidthFlex ColumnWidthKind = iota + 1
 	// WidthFixed is Column.Width points, narrowed only when the table is narrower than its fixed columns together.
 	WidthFixed
@@ -231,8 +231,8 @@ const (
 	// DecodeEmptyTree is a tree with no root node.
 	DecodeEmptyTree
 	// DecodeBadParent is an invalid pre-order parent, an icon button without a KindCard parent, a table row
-	// without a KindTable parent, a child of a table that is not a table row, or a table cell that is not a text, badge,
-	// status, progress, box, row, or column.
+	// without a KindTable parent, a child of a table that is not a table row, or a table cell or descendant that violates
+	// KindTableRow's display-only restrictions.
 	DecodeBadParent
 	// DecodeUnknownKind is a node kind this version does not know.
 	DecodeUnknownKind

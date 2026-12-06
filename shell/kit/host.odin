@@ -60,7 +60,8 @@ NOT_KEPT_EDITED :: "Edited - not kept yet"
 MARK_KEY :: u64(0x444d5f4d41524b)
 
 // marked_tree encodes view with a badge saying label, alone in a row so it is as wide as its text and no wider, as the
-// first child of its root. A leaf root is wrapped in a column so both badge and original content remain visible.
+// first child of its root. A root that cannot hold that row, a leaf or a table, is wrapped in a column so the badge
+// and the original content both stay visible.
 // Every original node keeps its key, props and handler, so a press goes where it would have gone. The decorated root
 // has a different hash so the store sees a changed tree. A prop the decoder skipped is not
 // carried. ok is false when the marked tree cannot be made, as when a node already has MARK_KEY, and the widget is then
@@ -71,7 +72,7 @@ marked_tree :: proc(view: abi.Tree, label: string, allocator := context.allocato
 	}
 	wrap := false
 	#partial switch view.nodes[0].kind {
-	case .Text, .Status, .Badge, .Button, .Progress:
+	case .Text, .Status, .Badge, .Button, .Progress, .Table:
 		wrap = true
 	}
 	for node in view.nodes {

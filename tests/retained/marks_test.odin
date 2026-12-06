@@ -198,6 +198,35 @@ a_mark_goes_on_the_root_of_a_tree_that_is_not_a_card :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_table_rooted_widget_shows_its_change_mark :: proc(t: ^testing.T) {
+	f: Fixture
+	wide_setup(&f)
+	defer teardown(&f)
+	put(t, &f, "clock", encode({
+		{key = 2, kind = .Table, parent = -1},
+		{key = 3, kind = .Table_Row, parent = 0},
+		{key = 4, kind = .Text, parent = 1, text = "Team"},
+	}))
+	plain, _ := retained.summary(&f.store, "clock")
+	testing.expect(t, retained.set_marks(&f.store, {NEW}))
+	marked, _ := retained.summary(&f.store, "clock")
+	// The mark is a column, a row, and a badge beside the table. A row inserted under the table does not decode.
+	testing.expect_value(t, marked.nodes, plain.nodes + 3)
+	testing.expect(t, marked.root_hash != plain.root_hash)
+	testing.expect(t, paint(&f))
+	texts := drawn_texts(&f)
+	defer delete(texts)
+	testing.expect(t, slice.contains(texts[:], kit.NOT_KEPT_NEW))
+	testing.expect(t, slice.contains(texts[:], "Team"))
+	badge := rect_of(t, &f, "clock", kit.MARK_KEY + 1)
+	table := rect_of(t, &f, "clock", 2)
+	testing.expect(t, badge.y + badge.h <= table.y)
+	cell := rect_of(t, &f, "clock", 4)
+	testing.expect(t, cell.w > 0 && cell.h > 0)
+	testing.expect(t, cell.y >= table.y)
+}
+
+@(test)
 leaf_roots_show_both_marks_without_losing_the_original_node :: proc(t: ^testing.T) {
 	for kind in ([?]abi.Node_Kind{.Text, .Status, .Badge, .Button, .Progress}) {
 		for label in ([?]string{kit.NOT_KEPT_NEW, kit.NOT_KEPT_EDITED}) {

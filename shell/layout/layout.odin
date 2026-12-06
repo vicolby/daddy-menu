@@ -279,7 +279,7 @@ intrinsic :: proc(c: ^Context, i: int) {
 		c.pref[i] = hi
 	case .Table:
 		tm := table_metrics(c, i, math.F32_MAX)
-		lo, hi: f32
+		lo, hi, flex: f32
 		for j in 0 ..< tm.count {
 			col := abi.column_at(tm.columns, j)
 			if col.width_kind == .Fixed {
@@ -293,8 +293,11 @@ intrinsic :: proc(c: ^Context, i: int) {
 					pref = max(pref, c.pref[cell])
 				}
 			}
-			hi += pref
+			// A column of weight w is flex_space * w / flex_total wide, so the flex space that fits this
+			// column's content and keeps every column's share is content * flex_total / w.
+			flex = max(flex, pref * tm.flex_total / col.width)
 		}
+		hi += flex
 		if tm.count > 1 {
 			lo += tm.gap * f32(tm.count - 1)
 			hi += tm.gap * f32(tm.count - 1)

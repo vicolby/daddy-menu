@@ -1094,6 +1094,70 @@ table_has_more_cells_than_columns_use_the_default_column :: proc(t: ^testing.T) 
 	expect_rect(t, out.nodes[extra].rect, {58, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
 }
 
+// Two weight-1 columns of advances 140 and 20 need flex space max(140*2/1, 20*2/1) = 280, plus one column gap, 288.
+// column_width gives each column flex_space * weight / flex_total, so 288 keeps both at 140. Summing the advances
+// (168) and splitting a row's leftover with a growing sibling leaves each column at 114 and wraps the wide cell.
+@(test)
+table_preferred_width_fits_unequal_flex_columns :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	row := add(&b, .Row, -1)
+	table := add_table(&b, row, {
+		{align = .Start, overflow = .Wrap, width_kind = .Flex, width = 1},
+		{align = .Start, overflow = .Wrap, width_kind = .Flex, width = 1},
+	})
+	tr := add_row(&b, table)
+	wide := add(&b, .Text, tr, "abcdefghijklmn")
+	narrow := add(&b, .Text, tr, "ab")
+	box := add(&b, .Box, row)
+	add(&b, .Text, box, "abcd")
+	out := lay(t, &b, 336)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	expect_rect(t, out.nodes[table].rect, {0, 0, 288, ROW})
+	expect_rect(t, out.nodes[wide].rect, {0, pad, 140, LINE})
+	expect_rect(t, out.nodes[narrow].rect, {148, pad, 140, LINE})
+	expect_rect(t, out.nodes[box].rect, {296, 0, 40, LINE})
+	expect_run(t, runs_of(out, wide)[0], "abcdefghijklmn", 0, pad)
+	testing.expect_value(t, len(runs_of(out, wide)), 1)
+	expect_sane(t, out)
+}
+
+// Weight 1 beside weight 3, advances 100 and 30, plus a fixed 50. Flex weights sum to 4, so flex space is
+// max(100*4/1, 30*4/3) = 400. The table is 50 + 400 + two gaps = 466, and the columns are 50, 100, and 300.
+@(test)
+table_preferred_width_keeps_flex_proportions_with_a_fixed_column :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	row := add(&b, .Row, -1)
+	table := add_table(&b, row, {
+		{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 50},
+		{align = .Start, overflow = .Wrap, width_kind = .Flex, width = 1},
+		{align = .Start, overflow = .Wrap, width_kind = .Flex, width = 3},
+	})
+	tr := add_row(&b, table)
+	pinned := add(&b, .Text, tr, "ab")
+	light := add(&b, .Text, tr, "abcdefghij")
+	heavy := add(&b, .Text, tr, "abc")
+	box := add(&b, .Box, row)
+	add(&b, .Text, box, "abcd")
+	out := lay(t, &b, 514)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	gap := tokens.TABLE_COLUMN_GAP
+	expect_rect(t, out.nodes[table].rect, {0, 0, 466, ROW})
+	expect_rect(t, out.nodes[pinned].rect, {0, pad, 50, LINE})
+	expect_rect(t, out.nodes[light].rect, {50 + gap, pad, 100, LINE})
+	expect_rect(t, out.nodes[heavy].rect, {50 + 100 + 2 * gap, pad, 300, LINE})
+	expect_run(t, runs_of(out, light)[0], "abcdefghij", 50 + gap, pad)
+	testing.expect_value(t, len(runs_of(out, light)), 1)
+	expect_sane(t, out)
+}
+
 @(test)
 table_in_a_row_takes_a_share_of_the_spare_width :: proc(t: ^testing.T) {
 	b: Builder

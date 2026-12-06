@@ -220,18 +220,22 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 	return prop, true, off, nil
 }
 
-// validImageBox reports whether props give an image a box of 1 to ImageMaxSide points on each side.
+// validImageBox reports whether props give an image a box of 1 to ImageMaxSide points on each side and at least one
+// encoded byte. A missing picture and an empty one are the same refusal.
 func validImageBox(props []Prop) bool {
 	var width, height uint32
+	bytes := -1
 	for _, p := range props {
 		switch p.ID {
 		case PropWidth:
 			width = p.U32
 		case PropHeight:
 			height = p.U32
+		case PropImage:
+			bytes = len(p.Bytes)
 		}
 	}
-	return width >= 1 && width <= ImageMaxSide && height >= 1 && height <= ImageMaxSide
+	return bytes >= 1 && width >= 1 && width <= ImageMaxSide && height >= 1 && height <= ImageMaxSide
 }
 
 // validParent reports whether nodes[i] extends the pre-order walk of nodes[:i].

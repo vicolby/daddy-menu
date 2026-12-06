@@ -91,7 +91,8 @@ func TestImageLiveResizeAcrossContainers(t *testing.T) {
 }
 
 // The published image contract permits PNG and JPEG and draws a placeholder for
-// unsupported, corrupt, empty, or oversized sources. EXIF 5-8 swap display axes.
+// unsupported, corrupt, or oversized sources. An image with no bytes is rejected.
+// EXIF 5-8 swap display axes.
 func TestImageLiveOrientationAndRejectedSources(t *testing.T) {
 	_, _, d := startDriver(t)
 	d.do("open-popover")
@@ -129,17 +130,22 @@ func TestImageLiveOrientationAndRejectedSources(t *testing.T) {
 			fmt.Fprintf(&evidence, "EXIF=%d fit=%d actual=%+v\n", orientation, fit, images[0])
 		}
 	}
-	for _, file := range []string{"corrupt.png", "not-an-image.bin", "huge.png", ""} {
-		var data []byte
-		if file != "" {
-			data = imageFixture(t, file)
-		}
-		frame := putImageTree(t, d, view.Image("Broken", data, 32, 32, abi.FitCover, abi.MaskRounded))
+	for _, file := range []string{"corrupt.png", "not-an-image.bin", "huge.png"} {
+		frame := putImageTree(t, d, view.Image("Broken", imageFixture(t, file), 32, 32, abi.FitCover, abi.MaskRounded))
 		if len(imageLines(t, strings.Split(frame, "\n"))) != 0 || !strings.Contains(frame, "32 32 Badge") {
 			t.Fatalf("%q missing placeholder: %s", file, frame)
 		}
 		fmt.Fprintf(&evidence, "source=%q placeholder frame:\n%s\n", file, frame)
 	}
+	empty, err := view.Finish(view.Image("Broken", nil, 32, 32, abi.FitCover, abi.MaskRounded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := d.do("put-tree empty " + hex.EncodeToString(empty))
+	if !strings.HasPrefix(got, "error:") {
+		t.Fatalf("empty image accepted: %s", got)
+	}
+	fmt.Fprintf(&evidence, "empty image: %s\n", got)
 	for _, file := range []string{"invalid_image-fit_zero.bin", "invalid_image-no_size.bin", "invalid_image-wide.bin"} {
 		b, err := os.ReadFile("../abi/testdata/malformed/" + file)
 		if err != nil {

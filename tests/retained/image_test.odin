@@ -167,7 +167,7 @@ the_mask_rounds_the_box_or_makes_it_a_circle :: proc(t: ^testing.T) {
 
 @(test)
 bytes_that_do_not_decode_show_a_placeholder_plate_never_a_blank :: proc(t: ^testing.T) {
-	for data in ([?][]byte{CORRUPT_PNG, {1, 2, 3}, {}}) {
+	for data in ([?][]byte{CORRUPT_PNG, {1, 2, 3}}) {
 		f: Fixture
 		setup(&f)
 		put(t, &f, "logo", picture_widget(data, 48, 32, .Cover, .Rounded))
@@ -185,6 +185,15 @@ bytes_that_do_not_decode_show_a_placeholder_plate_never_a_blank :: proc(t: ^test
 		}
 		teardown(&f)
 	}
+}
+
+@(test)
+an_image_with_no_bytes_is_refused_and_draws_nothing :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	put(t, &f, "logo", picture_widget({}, 48, 32, .Cover, .Rounded), .Rejected)
+	testing.expect(t, !paint(&f), "a refused image was painted")
 }
 
 @(test)

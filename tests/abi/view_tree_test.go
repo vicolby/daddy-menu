@@ -150,7 +150,7 @@ func validFixtures(t *testing.T) map[string][]byte {
 		)),
 		"image": finish(t, view.Column(
 			view.Image("Logo", []byte{0x89, 'P', 'N', 'G'}, 32, 24, abi.FitCover, abi.MaskCircle),
-			view.Image("Chart", nil, 256, 1, abi.FitFill, abi.MaskRounded),
+			view.Image("Chart", []byte{1}, 256, 1, abi.FitFill, abi.MaskRounded),
 		)),
 		"unknown_minor": rawTree(1, 99,
 			root(
@@ -213,6 +213,8 @@ func malformedFixtures() map[string][]byte {
 	}
 	enum := func(id uint16, v uint32) rawProp { return rawProp{id: id, typ: typeU32, val: u32Value(v)} }
 	fixtures := map[string][]byte{
+		"invalid_image-empty_bytes":        image(append(size(8, 8), rawProp{id: propImage, typ: typeBytes, val: lenValue("")})...),
+		"invalid_image-no_bytes":           image(size(8, 8)...),
 		"invalid_image-no_size":            image(),
 		"invalid_image-no_height":          image(size(8, 8)[0]),
 		"invalid_image-no_width":           image(size(8, 8)[1]),

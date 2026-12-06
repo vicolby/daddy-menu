@@ -82,7 +82,8 @@ const (
 	// PropHeader set to 1 makes the row a header row.
 	KindTableRow
 	// KindImage is a bitmap the shell decodes from PropImage and draws in a PropWidth by PropHeight box. Its text is
-	// the accessible label and is never drawn. Bytes that do not decode as PNG or JPEG draw a placeholder, not an error.
+	// the accessible label and is never drawn. PropImage must hold at least one byte; an image with no bytes is
+	// rejected. Bytes that are present and do not decode as PNG or JPEG draw a placeholder, not an error.
 	KindImage
 )
 
@@ -117,7 +118,7 @@ const (
 	PropColumns
 	// PropHeader is 1 on a table row that is a header row and 0 on one that is not.
 	PropHeader
-	// PropImage is the encoded PNG or JPEG bytes of an image, at most ImageMaxBytes.
+	// PropImage is the encoded PNG or JPEG bytes of an image, from one byte to ImageMaxBytes. An image without it is rejected.
 	PropImage
 	// PropFit is the ImageFit of an image. An image without it is FitContain.
 	PropFit
@@ -303,8 +304,8 @@ const (
 	DecodeInvalidTime
 	// DecodeInvalidTable is a PropColumns that is not a whole number of valid columns, or a PropHeader other than 0 or 1.
 	DecodeInvalidTable
-	// DecodeInvalidImage is an image without a PropWidth and PropHeight inside 1 to ImageMaxSide, with more than
-	// ImageMaxBytes of PropImage, or any PropFit or PropMask value this version does not know.
+	// DecodeInvalidImage is an image without a PropWidth and PropHeight inside 1 to ImageMaxSide, with no PropImage
+	// bytes or more than ImageMaxBytes of them, or any PropFit or PropMask value this version does not know.
 	DecodeInvalidImage
 )
 

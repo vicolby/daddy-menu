@@ -9,8 +9,8 @@ import (
 	"github.com/vicolby/daddy-menu/sdk/view"
 )
 
-// pixel is bytes that stand for an encoded image. The decoder checks only the size of the bytes: whether they decode as
-// PNG or JPEG is the shell's call, and a failure there draws the placeholder.
+// pixel is bytes that stand for an encoded image. The decoder checks that the bytes are present and within the cap:
+// whether they decode as PNG or JPEG is the shell's call, and a failure there draws the placeholder.
 var pixel = []byte{0x89, 'P', 'N', 'G', 1, 2, 3}
 
 func imageProps(t *testing.T, n abi.Node) (label string, data []byte, fit, mask, width, height uint32) {
@@ -61,10 +61,15 @@ func TestImageIsValidUnderEveryContainer(t *testing.T) {
 	}
 }
 
-func TestImageWithNoBytesStillDecodesSoTheShellShowsItsPlaceholder(t *testing.T) {
-	tree := decode(t, finish(t, view.Image("Logo", nil, 16, 16, abi.FitContain, abi.MaskNone)))
-	if _, data, _, _, _, _ := imageProps(t, tree.Nodes[0]); len(data) != 0 {
-		t.Fatalf("data %x", data)
+func TestImageWithNoBytesIsInvalid(t *testing.T) {
+	for name, data := range map[string][]byte{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			_, err := abi.Decode(finish(t, view.Image("Logo", data, 16, 16, abi.FitContain, abi.MaskNone)))
+			var de *abi.DecodeError
+			if !errors.As(err, &de) || de.Kind != abi.DecodeInvalidImage {
+				t.Fatalf("got %v, want InvalidImage", err)
+			}
+		})
 	}
 }
 

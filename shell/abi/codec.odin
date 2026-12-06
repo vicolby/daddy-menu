@@ -458,19 +458,25 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 	return
 }
 
-// valid_image_box reports whether props give an image a box of 1 to IMAGE_MAX_SIDE points on each side.
+// valid_image_box reports whether props give an image a box of 1 to IMAGE_MAX_SIDE points on each side and at least one
+// encoded byte. A missing picture and an empty one are the same refusal.
 @(private)
 valid_image_box :: proc(props: []Prop) -> bool {
 	width, height: u32
+	bytes := -1
 	for prop in props {
 		#partial switch prop.id {
 		case .Width:
 			width, _ = prop.value.(u32)
 		case .Height:
 			height, _ = prop.value.(u32)
+		case .Image:
+			if data, ok := prop.value.([]byte); ok {
+				bytes = len(data)
+			}
 		}
 	}
-	return width >= 1 && width <= IMAGE_MAX_SIDE && height >= 1 && height <= IMAGE_MAX_SIDE
+	return bytes >= 1 && width >= 1 && width <= IMAGE_MAX_SIDE && height >= 1 && height <= IMAGE_MAX_SIDE
 }
 
 @(private)

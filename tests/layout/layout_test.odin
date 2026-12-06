@@ -807,6 +807,44 @@ first_row_never_overlaps_the_icon_button :: proc(t: ^testing.T) {
 	}
 }
 
+// The title, the update time, and the refresh icon read as one header line: with a title line taller than the inset
+// leaves room for, the icon's box and the time are centered on the title's line, and the icon keeps its right inset.
+@(test)
+card_header_centers_the_icon_and_time_on_the_title_line :: proc(t: ^testing.T) {
+	tall := layout.Fixed_Measurer {
+		advance = ADVANCE,
+		metrics = {ascent = 16, descent = 4},
+	}
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1, "Usage")
+	append(&b.props, abi.Prop{id = .Time, value = "10:16"})
+	b.nodes[card].prop_count += 1
+	text := add(&b, .Text, card, "ab")
+	icon := add(&b, .Icon_Button, card, "Refresh")
+	out, err := layout.layout(view(&b), 200, layout.fixed_measurer(&tall))
+	defer layout.destroy(out)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+
+	runs := runs_of(out, card)
+	testing.expect_value(t, len(runs), 2)
+	title, time := runs[0], runs[1]
+	testing.expect_value(t, title.text, "Usage")
+	testing.expect_value(t, time.text, "10:16")
+	line := f32(20)
+	title_middle := title.y + line / 2
+	testing.expect_value(t, title.y, tokens.CARD_PADDING)
+	r := out.nodes[icon].rect
+	size, inset := tokens.ICON_BUTTON_SIZE, tokens.ICON_BUTTON_INSET
+	expect_rect(t, r, {200 - inset - size, title_middle - size / 2, size, size})
+	testing.expect_value(t, time.y + line / 2, title_middle)
+	testing.expect_value(t, time.baseline, title.baseline)
+	// The first row still starts below both the title and the icon.
+	testing.expect(t, out.nodes[text].rect.y >= r.y + r.h, "the first row runs through the icon")
+	testing.expect(t, out.nodes[card].rect.h >= r.y + r.h + inset, "the card is too short for its icon")
+	expect_sane(t, out)
+}
+
 // Issue 108: the card's preferred width is never below its minimum, so a row that shrinks it never leaves it narrower
 // than its icon button.
 @(test)

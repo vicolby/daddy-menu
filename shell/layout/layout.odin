@@ -640,7 +640,7 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		time_w := time_width(c, i)
 		if anchored {
 			// The header band reaches below the anchored button and the time, so flow content never runs through it.
-			c.head[i] = max(0, tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE - tokens.CARD_PADDING - tokens.CARD_TITLE_GAP)
+			c.head[i] = max(0, icon_top(c, i) + tokens.ICON_BUTTON_SIZE - tokens.CARD_PADDING - tokens.CARD_TITLE_GAP)
 		}
 		if text != "" {
 			c.head[i] = max(c.head[i], c.line_height[.Title])
@@ -653,7 +653,7 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		if time_w > 0 {
 			// The time is centered on the icon button's box, immediately left of it, and is never cut.
 			lh := c.line_height[.Label]
-			y := tokens.ICON_BUTTON_INSET + (tokens.ICON_BUTTON_SIZE - lh) / 2
+			y := icon_top(c, i) + (tokens.ICON_BUTTON_SIZE - lh) / 2
 			x := w - TIME_RIGHT_INSET - time_w
 			label(c, i, time_prop(c.view, i), .Label, x, y, time_w) or_return
 		}
@@ -691,7 +691,7 @@ container_height :: proc(c: ^Context, i: int) {
 		}
 		h += c.head[i] + 2 * tokens.CARD_PADDING
 		if has_anchored(c, i) {
-			h = max(h, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
+			h = max(h, icon_top(c, i) + tokens.ICON_BUTTON_SIZE + tokens.ICON_BUTTON_INSET)
 		}
 	}
 	c.nodes[i].rect.h = h
@@ -747,7 +747,7 @@ position :: proc(c: ^Context, i: int) {
 		r := &c.nodes[child].rect
 		if is_anchored(c, child) {
 			r.x = node.rect.x + node.rect.w - tokens.ICON_BUTTON_INSET - tokens.ICON_BUTTON_SIZE
-			r.y = node.rect.y + tokens.ICON_BUTTON_INSET
+			r.y = node.rect.y + icon_top(c, i)
 			continue
 		}
 		r.x, r.y = x, y
@@ -995,6 +995,18 @@ has_anchored :: proc(c: ^Context, card: int) -> bool {
 		}
 	}
 	return false
+}
+
+// icon_top is the distance from a card's top edge to its anchored icon button's box. A titled card centers the box on
+// the title's line, so the title, the time centered on the box, and the icon read as one line; the box is never nearer
+// the top edge than its inset.
+@(private)
+icon_top :: proc(c: ^Context, card: int) -> f32 {
+	top := tokens.ICON_BUTTON_INSET
+	if text_prop(c.view, card) != "" {
+		top = max(top, tokens.CARD_PADDING + (c.line_height[.Title] - tokens.ICON_BUTTON_SIZE) / 2)
+	}
+	return top
 }
 
 // header_reserve is the width the corner header takes from the right edge of its card, with the gap before it: the

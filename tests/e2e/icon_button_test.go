@@ -146,14 +146,14 @@ func TestRefreshIconButtonSitsAtTheCardCornerAndActivatesOnRelease(t *testing.T)
 		t.Fatalf("the refresh glyph is not painted:\n%s", strings.Join(lines, "\n"))
 	}
 	boxLeft := card.x + card.w - iconBoxInset - iconBoxSize
-	boxTop := card.y + iconBoxInset
+	boxTop := card.y + max(iconBoxInset, cardPadding+(driverLine-iconBoxSize)/2.0)
 	if glyph.style != "Icon" || glyph.fill != "Text_Secondary" {
 		t.Fatalf("glyph style %s fill %s, want Icon in Text_Secondary", glyph.style, glyph.fill)
 	}
 	if glyph.width != driverAdvance {
 		t.Fatalf("glyph width %v", glyph.width)
 	}
-	// Top right corner: centered in a box inset 6 points from the card's top and right edges.
+	// Top right corner: centered in a box inset 6 points from the card's right edge, at least as far from its top.
 	if want := boxLeft + (iconBoxSize-glyph.width)/2; glyph.x != want {
 		t.Fatalf("glyph x %v, want %v (card %+v)", glyph.x, want, card)
 	}
@@ -241,12 +241,15 @@ func TestCardTimeSitsLeftOfTheRefreshIconAtTheTopRight(t *testing.T) {
 		if run.x+run.width >= icon.x {
 			t.Fatalf("time %+v is not left of the icon %+v", run, icon)
 		}
-		// Vertically centered with the icon box, in the same top band.
-		boxMid := card.y + iconBoxInset + iconBoxSize/2
-		if mid := run.baseline - driverAscent + driverLine/2.0; mid != boxMid {
-			t.Fatalf("time centered at y=%v, want the icon box's %v (card %+v run %+v)", mid, boxMid, card, run)
-		}
+		// Vertically centered on the title's line, as the icon box is, so the header reads as one line.
 		title, _ := glyphRun(t, lines, "Claude usage")
+		titleMid := title.baseline - driverAscent + driverLine/2.0
+		if mid := run.baseline - driverAscent + driverLine/2.0; mid != titleMid {
+			t.Fatalf("time centered at y=%v, want the title's %v (card %+v run %+v title %+v)", mid, titleMid, card, run, title)
+		}
+		if mid := icon.baseline - driverAscent + driverLine/2.0; mid != titleMid {
+			t.Fatalf("refresh glyph centered at y=%v, want the title's %v (icon %+v title %+v)", mid, titleMid, icon, title)
+		}
 		if title.x+title.width > run.x {
 			t.Fatalf("title %+v runs into the time %+v", title, run)
 		}

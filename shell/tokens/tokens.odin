@@ -25,7 +25,8 @@ PROGRESS_MIN_WIDTH :: f32(24)
 STATUS_DOT :: f32(8)
 STATUS_GAP :: f32(6)
 
-// Icon button: its square box, and the inset of that box from the top and right edges of the card it is anchored in.
+// Icon button: its square box, and the inset of that box from the right edge of the card it is anchored in, which is
+// also the least inset from the card's top edge.
 ICON_BUTTON_SIZE :: f32(24)
 ICON_BUTTON_INSET :: f32(6)
 

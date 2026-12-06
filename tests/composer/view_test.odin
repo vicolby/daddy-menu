@@ -354,7 +354,7 @@ a_finished_turns_long_failure_wraps_in_full_under_the_field :: proc(t: ^testing.
 	type(&v.rig, "x")
 	_ = composer.submit(&v.c)
 	composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED})
-	detail := "Claude Code is not signed in, or its credentials were rejected. Run `claude` in a terminal to sign in, then try again."
+	detail := "Claude Code is not signed in, or its credentials were rejected. Run \"claude\" in a terminal to sign in, then try again."
 	composer.apply(&v.c, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = detail})
 	paint(&v)
 	g := composer.geometry(&v.c, WIDTH)

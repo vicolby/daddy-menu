@@ -72,7 +72,7 @@ marked_tree :: proc(view: abi.Tree, label: string, allocator := context.allocato
 	}
 	wrap := false
 	#partial switch view.nodes[0].kind {
-	case .Text, .Status, .Badge, .Button, .Progress, .Table:
+	case .Text, .Status, .Badge, .Button, .Progress, .Table, .Image:
 		wrap = true
 	}
 	for node in view.nodes {

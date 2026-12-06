@@ -127,7 +127,7 @@ emit_row :: proc(b: ^Bar, g: Geometry, row: Row, y: f32, list: ^draw.Draw_List) 
 		x        = x,
 		baseline = y + g.ascent,
 		width    = text_width,
-		fill     = .Text if row.tone == .None else .Text_Secondary,
+		fill     = .Text if row.tone == .None || row.change else .Text_Secondary,
 		clip     = layout.Rect{g.text_x, y, g.inner_width, g.row_height},
 	})
 	if detail != "" {

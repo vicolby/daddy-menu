@@ -669,6 +669,61 @@ the_slug_is_drawn_quieter_beside_the_title_and_the_title_gives_way_first :: proc
 	testing.expect(t, cut && whole)
 }
 
+// Drawn is a run of text the bar is expected to draw, and its color.
+Drawn :: struct {
+	text: string,
+	fill: draw.Fill,
+}
+
+// expect_drawn checks that the bar draws each run, in its color.
+expect_drawn :: proc(t: ^testing.T, r: ^Rig, want: ..Drawn, loc := #caller_location) {
+	list: draw.Draw_List
+	defer draw.destroy(&list)
+	changebar.emit(&r.b, 0, WIDTH, &list)
+	for w in want {
+		found := false
+		for op in list.ops {
+			if run, ok := op.(draw.Glyph_Run); ok && run.text == w.text {
+				found = true
+				testing.expectf(t, run.fill == w.fill, "%q is drawn in %v, want %v", w.text, run.fill, w.fill, loc = loc)
+			}
+		}
+		testing.expectf(t, found, "%q is not drawn", w.text, loc = loc)
+	}
+}
+
+// A row that names a change draws the name in the primary color and the slug quieter beside it, before and after the
+// decision, so the first decided row, which carries the dot, reads like the rows under it. Only rows that report a state
+// are quieter.
+@(test)
+a_row_that_names_a_change_keeps_the_primary_color_after_the_decision :: proc(t: ^testing.T) {
+	Case :: struct {
+		action:        u8,
+		first, second: string,
+	}
+	for c in ([?]Case{{wire.ACTION_KEEP, "Kept new Moon", "Kept changes to Clock"}, {wire.ACTION_UNDO, "Removed Moon", "Reverted clock"}}) {
+		r: Rig
+		setup(&r)
+		defer teardown(&r)
+		changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, titled(wire.CHANGE_CREATED, "moon", "Moon"), titled(wire.CHANGE_UPDATED, "clock", "Clock")))
+		expect_drawn(t, &r, {"Changed on disk", .Text_Secondary}, {"Created Moon", .Text}, {"moon", .Text_Secondary})
+
+		testing.expect(t, changebar.press(&r.b, .Keep if c.action == wire.ACTION_KEEP else .Undo))
+		changebar.apply(&r.b, wire.Change_Action_Result{action = c.action, ok = true})
+		testing.expect_value(t, changebar.lines(&r.b)[0].tone, changebar.Tone.Changed)
+		expect_drawn(t, &r, {c.first, .Text}, {"moon", .Text_Secondary}, {c.second, .Text})
+	}
+
+	// A decision with no changes to name reports a state, so it stays quieter.
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+	changebar.apply(&r.b, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, can_keep = true, can_undo = true})
+	testing.expect(t, changebar.press(&r.b, .Keep))
+	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_KEEP, ok = true})
+	expect_drawn(t, &r, {"Kept the changes", .Text_Secondary})
+}
+
 @(test)
 a_row_wider_than_the_bar_is_cut_with_an_ellipsis :: proc(t: ^testing.T) {
 	r: Rig

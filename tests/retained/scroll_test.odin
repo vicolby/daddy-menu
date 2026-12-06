@@ -5,6 +5,7 @@ import "../../shell/draw"
 import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/retained"
+import "../../shell/tokens"
 
 // SHORT is a window too short for three widgets under a TOP point top region.
 SHORT :: f32(120)
@@ -319,4 +320,48 @@ shorter :: proc() -> []byte {
 		{key = 1, kind = .Column, parent = -1},
 		{key = 2, kind = .Text, parent = 0, text = "Loading"},
 	})
+}
+
+// edge_lines are the quads of the last frame that draw a hairline across the window at the top of the column.
+edge_lines :: proc(f: ^Fixture) -> (lines: int) {
+	for op in f.rec.last.list.ops {
+		if q, ok := op.(draw.Quad); ok && q.rect == (layout.Rect{0, TOP, WIDTH, tokens.SCROLL_EDGE}) && q.fill == .Card_Border {
+			lines += 1
+		}
+	}
+	return
+}
+
+// A column scrolled under the top region is cut at the region's bottom edge, so a hairline marks that edge while
+// anything is under it, drawn over the widgets, and is gone once the column is back at its top.
+@(test)
+a_hairline_marks_the_edge_a_scrolled_column_is_cut_at :: proc(t: ^testing.T) {
+	f: Fixture
+	top: Top_Fake
+	overflowing(t, &f, &top)
+	defer teardown(&f)
+	testing.expect_value(t, edge_lines(&f), 0)
+
+	testing.expect(t, retained.scroll_by(&f.store, 15))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, edge_lines(&f), 1)
+	ops := f.rec.last.list.ops
+	last, is_quad := ops[len(ops) - 1].(draw.Quad)
+	testing.expect(t, is_quad && last.rect.y == TOP, "the hairline is not drawn over the widgets")
+	below_the_top(t, &f)
+
+	// Scrolling further repaints the widgets under it, and the hairline with them.
+	testing.expect(t, retained.scroll_by(&f.store, 5))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, edge_lines(&f), 1)
+
+	testing.expect(t, retained.scroll_by(&f.store, -10000))
+	testing.expect(t, paint(&f))
+	testing.expect_value(t, edge_lines(&f), 0)
+	edge := layout.Rect{0, TOP, WIDTH, tokens.SCROLL_EDGE}
+	cleared := false
+	for r in f.rec.last.list.damage {
+		cleared ||= r.x <= edge.x && r.y <= edge.y && r.x + r.w >= edge.x + edge.w && r.y + r.h >= edge.y + edge.h
+	}
+	testing.expect(t, cleared, "the hairline's strip is not repainted when the column returns to its top")
 }

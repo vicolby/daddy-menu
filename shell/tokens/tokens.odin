@@ -80,6 +80,10 @@ MENU_GAP :: f32(4)
 // The Keep/Undo bar under the composer: the gap between its rows.
 BAR_ROW_GAP :: f32(2)
 
+// SCROLL_EDGE is the thickness of the hairline across the popover at the top of the column of widgets, drawn while the
+// column is scrolled under the region above it, so the edge it is cut at reads as an edge.
+SCROLL_EDGE :: f32(1)
+
 // ELLIPSIS ends a label cut short.
 ELLIPSIS :: "…"
 

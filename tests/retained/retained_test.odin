@@ -6,6 +6,7 @@ import "core:strings"
 import "core:testing"
 import abi "../../shell/abi"
 import "../../shell/draw"
+import "../../shell/images"
 import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/retained"
@@ -46,15 +47,20 @@ column :: proc(a, b: string) -> []byte {
 Fixture :: struct {
 	store: retained.Store,
 	rec:   draw.Recording_Painter,
+	// pictures decodes the images of the widgets the store holds.
+	pictures: images.Cache,
 }
 
 setup :: proc(f: ^Fixture, visible := true) {
 	retained.init(&f.store, layout.fixed_measurer(&fixed), WIDTH)
+	images.init(&f.pictures, images.imageio_decoder())
+	retained.set_images(&f.store, &f.pictures)
 	retained.set_visible(&f.store, visible)
 }
 
 teardown :: proc(f: ^Fixture) {
 	retained.destroy(&f.store)
+	images.destroy(&f.pictures)
 	draw.destroy_recording(&f.rec)
 }
 

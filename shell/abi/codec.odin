@@ -33,6 +33,7 @@ Node_Kind :: enum u8 {
 	Icon_Button = 10,
 	Table = 11,
 	Table_Row = 12,
+	Image = 13,
 }
 
 Prop_Type :: enum u8 {
@@ -52,6 +53,11 @@ Prop_Id :: enum u16 {
 	Time = 7,
 	Columns = 8,
 	Header = 9,
+	Image = 10,
+	Fit = 11,
+	Mask = 12,
+	Width = 13,
+	Height = 14,
 }
 
 Status_State :: enum u32 {
@@ -112,6 +118,22 @@ column_at :: proc(columns: []byte, index: int) -> Column {
 	return Column{align = Column_Align(b[0]), overflow = Column_Overflow(b[1]), width_kind = Column_Width(b[2]), width = transmute(f32)bits}
 }
 
+Image_Fit :: enum u32 {
+	Contain = 1,
+	Cover = 2,
+	Fill = 3,
+}
+
+Image_Mask :: enum u32 {
+	None = 1,
+	Rounded = 2,
+	Circle = 3,
+}
+
+// IMAGE_MAX_BYTES is the most encoded bytes one image carries, and IMAGE_MAX_SIDE the longest side of its box in points.
+IMAGE_MAX_BYTES :: 131072
+IMAGE_MAX_SIDE :: 256
+
 // Prop_Value is one decoded value. Strings and bytes alias the decoded input.
 Prop_Value :: union {
 	u32,
@@ -164,6 +186,7 @@ Decode_Error_Kind :: enum {
 	Invalid_Icon = 13,
 	Invalid_Time = 14,
 	Invalid_Table = 15,
+	Invalid_Image = 16,
 	Out_Of_Memory,
 }
 
@@ -273,6 +296,10 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 		}
 		if kind != u8(Node_Kind.Card) && seen & prop_bit(.Time) != 0 {
 			err.kind = .Invalid_Time
+			return
+		}
+		if kind == u8(Node_Kind.Image) && !valid_image_box(props[first_prop:]) {
+			err.kind = .Invalid_Image
 			return
 		}
 		if interactive && (seen & prop_bit(.Handler) == 0 || seen & prop_bit(.Payload) == 0) {
@@ -399,6 +426,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 			err = .Invalid_Table
 			return
 		}
+		if (id == u16(Prop_Id.Fit) && !valid_fit(v)) || (id == u16(Prop_Id.Mask) && !valid_mask(v)) {
+			err = .Invalid_Image
+			return
+		}
 		prop.value = v
 	case .F32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)
@@ -415,12 +446,57 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 			err = .Invalid_Table
 			return
 		}
+		if id == u16(Prop_Id.Image) && len(value) > IMAGE_MAX_BYTES {
+			err = .Invalid_Image
+			return
+		}
 		prop.value = value
 	}
 	prop.id = Prop_Id(id)
 	known = true
 	next = off
 	return
+}
+
+// valid_image_box reports whether props give an image a box of 1 to IMAGE_MAX_SIDE points on each side.
+@(private)
+valid_image_box :: proc(props: []Prop) -> bool {
+	width, height: u32
+	for prop in props {
+		#partial switch prop.id {
+		case .Width:
+			width, _ = prop.value.(u32)
+		case .Height:
+			height, _ = prop.value.(u32)
+		}
+	}
+	return width >= 1 && width <= IMAGE_MAX_SIDE && height >= 1 && height <= IMAGE_MAX_SIDE
+}
+
+@(private)
+valid_fit :: proc(v: u32) -> bool {
+	switch Image_Fit(v) {
+	case .Contain:
+		return true
+	case .Cover:
+		return true
+	case .Fill:
+		return true
+	}
+	return false
+}
+
+@(private)
+valid_mask :: proc(v: u32) -> bool {
+	switch Image_Mask(v) {
+	case .None:
+		return true
+	case .Rounded:
+		return true
+	case .Circle:
+		return true
+	}
+	return false
 }
 
 // valid_parent reports whether a node after prior extends their pre-order walk.
@@ -529,6 +605,8 @@ kind_info :: proc(kind: u8) -> (known: bool, interactive: bool) {
 		return true, false
 	case u8(Node_Kind.Table_Row):
 		return true, false
+	case u8(Node_Kind.Image):
+		return true, false
 	}
 	return false, false
 }
@@ -553,6 +631,16 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 	case u16(Prop_Id.Columns):
 		return .Bytes, true
 	case u16(Prop_Id.Header):
+		return .U32, true
+	case u16(Prop_Id.Image):
+		return .Bytes, true
+	case u16(Prop_Id.Fit):
+		return .U32, true
+	case u16(Prop_Id.Mask):
+		return .U32, true
+	case u16(Prop_Id.Width):
+		return .U32, true
+	case u16(Prop_Id.Height):
 		return .U32, true
 	}
 	return

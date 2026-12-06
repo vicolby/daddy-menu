@@ -19,6 +19,7 @@ import "core:slice"
 import "core:strings"
 import abi "../abi"
 import "../draw"
+import "../images"
 import "../kit"
 import "../layout"
 
@@ -95,6 +96,9 @@ BANNER :: ""
 
 Store :: struct {
 	m:          layout.Measurer,
+	// pictures decodes the bitmaps of image nodes. It is the caller's and nil until set_images, and an image node
+	// without one draws as a placeholder.
+	pictures:   ^images.Cache,
 	core:       Core_State,
 	width:      f32,
 	// height is the window's, which the column scrolls in, and zero for a window as tall as the column.
@@ -594,6 +598,13 @@ set_visible :: proc(s: ^Store, visible: bool) {
 	s.visible = visible
 	s.force_full = visible
 	invalidate(s)
+}
+
+// set_images gives the store the cache that decodes the bitmaps of image nodes, which the caller keeps until the store is
+// destroyed, or nil for none, so every image is a placeholder. Set it before the first frame: the store begins a cache
+// frame with each of its own, so the bitmaps a draw list holds stay valid until the next one.
+set_images :: proc(s: ^Store, pictures: ^images.Cache) {
+	s.pictures = pictures
 }
 
 // set_width sets the width every widget is laid out in. A new width lays every widget out again in the next frame.

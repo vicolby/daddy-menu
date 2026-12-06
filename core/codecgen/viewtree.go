@@ -34,7 +34,12 @@ func EmitViewTree(s abi.Schema) ([]byte, error) {
 		Aligns:     viewMembers(s.Aligns),
 		Overflows:  viewMembers(s.Overflows),
 		WidthKinds: viewMembers(s.WidthKinds),
+		Fits:       viewMembers(s.Fits),
+		Masks:      viewMembers(s.Masks),
 		Errors:     viewMembers(s.Errors),
+
+		ImageMaxBytes: s.ImageMaxBytes,
+		ImageMaxSide:  s.ImageMaxSide,
 	}
 	for _, k := range s.Kinds {
 		model.Kinds = append(model.Kinds, viewKind{Name: adaCase(k.Name), Value: uint8(k.Value), Interactive: k.Interactive})
@@ -89,7 +94,12 @@ type viewTreeModel struct {
 	Aligns     []viewMember
 	Overflows  []viewMember
 	WidthKinds []viewMember
+	Fits       []viewMember
+	Masks      []viewMember
 	Errors     []viewMember
+
+	ImageMaxBytes uint32
+	ImageMaxSide  uint32
 }
 
 type viewField struct {

@@ -269,7 +269,7 @@ overlapping_damage_rects_paint_their_overlap_once :: proc(t: ^testing.T) {
 }
 
 @(test)
-glyph_runs_paths_and_images_are_skipped_without_error :: proc(t: ^testing.T) {
+glyph_runs_without_a_text_engine_and_paths_are_skipped_without_error :: proc(t: ^testing.T) {
 	p, ok := make_painter(t, 1)
 	if !ok {
 		return
@@ -279,12 +279,12 @@ glyph_runs_paths_and_images_are_skipped_without_error :: proc(t: ^testing.T) {
 	defer draw.destroy(&list)
 	points := []draw.Point{{0, 0}, {10, 0}, {10, 10}}
 	append(&list.damage, layout.Rect{0, 0, WIDTH, HEIGHT})
-	append(&list.ops, draw.Glyph_Run{text = "hello", width = 35}, draw.Path{points = points, closed = true}, draw.Image{rect = {0, 0, 10, 10}, id = 1})
+	append(&list.ops, draw.Glyph_Run{text = "hello", width = 35}, draw.Path{points = points, closed = true})
 	metal.paint(&p, list)
 	pixels := make([]byte, p.width * p.height * 4)
 	defer delete(pixels)
 	testing.expect(t, metal.read_pixels(&p, pixels))
-	testing.expect_value(t, p.counters.skipped, 3)
+	testing.expect_value(t, p.counters.skipped, 2)
 	testing.expect_value(t, p.counters.quads, 0)
 	for b in pixels {
 		testing.expect_value(t, b, 0)

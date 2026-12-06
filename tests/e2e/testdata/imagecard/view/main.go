@@ -1,0 +1,54 @@
+// Command view is the live-run fixture for the image node: a card with a circular avatar beside a name, a logo
+// that fits its box, and a picture whose bytes are not an image, which the shell draws as a placeholder plate.
+package main
+
+import (
+	"unsafe"
+
+	"github.com/vicolby/daddy-menu/sdk/abi"
+	"github.com/vicolby/daddy-menu/sdk/view"
+)
+
+func main() {}
+
+var out []byte
+
+func pack(b []byte) uint64 {
+	out = b
+	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+}
+
+// logo is a 24 by 12 PNG, red on its left half and blue on its right.
+var logo = []byte{
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+	0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x0c,
+	0x08, 0x06, 0x00, 0x00, 0x00, 0x78, 0x30, 0x7d, 0x75, 0x00, 0x00, 0x00,
+	0x26, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x62, 0xf9, 0xcf, 0xc0, 0xf0,
+	0x9f, 0x81, 0x04, 0xc0, 0x48, 0x9a, 0x72, 0x06, 0x26, 0x18, 0x83, 0x56,
+	0x60, 0xd4, 0x82, 0x51, 0x0b, 0x46, 0x2d, 0xa0, 0x83, 0x05, 0x34, 0x87,
+	0x80, 0x01, 0x00, 0xab, 0xb0, 0x03, 0x17, 0xa6, 0x6a, 0x03, 0xa1, 0x00,
+	0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+}
+
+//lint:ignore U1000 Called through the TinyGo Wasm export, not by native Go code.
+//go:wasmexport render
+func render(ptr, n uint32) uint64 {
+	tree, err := view.Finish(view.Card("Team",
+		view.Row(
+			view.Image("Ada's avatar", logo, 40, 40, abi.FitCover, abi.MaskCircle),
+			view.Text("Ada"),
+		),
+		view.Image("Acme logo", logo, 48, 48, abi.FitContain, abi.MaskNone),
+		view.Image("Broken picture", []byte("not an image"), 32, 32, abi.FitCover, abi.MaskRounded),
+	))
+	if err != nil {
+		panic(err)
+	}
+	return pack(tree)
+}
+
+//lint:ignore U1000 Called through the TinyGo Wasm export, not by native Go code.
+//go:wasmexport on_event
+func onEvent(ptr, n uint32) uint64 {
+	return pack([]byte{0})
+}

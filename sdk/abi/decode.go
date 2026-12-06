@@ -111,6 +111,9 @@ func Decode(data []byte) (Tree, error) {
 		if n.Kind != KindCard && seen&propBit(PropTime) != 0 {
 			return tree, fail(DecodeInvalidTime)
 		}
+		if n.Kind == KindImage && !validImageBox(n.Props) {
+			return tree, fail(DecodeInvalidImage)
+		}
 		if def.Interactive && (seen&propBit(PropHandler) == 0 || seen&propBit(PropPayload) == 0) {
 			return tree, fail(DecodeMissingInteractiveProp)
 		}
@@ -194,6 +197,10 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 		if prop.ID == PropHeader && prop.U32 > 1 {
 			return prop, false, 0, fail(DecodeInvalidTable)
 		}
+		if (prop.ID == PropFit && (prop.U32 < uint32(FitContain) || prop.U32 > uint32(FitFill))) ||
+			(prop.ID == PropMask && (prop.U32 < uint32(MaskNone) || prop.U32 > uint32(MaskCircle))) {
+			return prop, false, 0, fail(DecodeInvalidImage)
+		}
 	case TypeF32:
 		prop.F32 = math.Float32frombits(binary.LittleEndian.Uint32(value))
 	case TypeString:
@@ -205,9 +212,26 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 		if prop.ID == PropColumns && !ValidColumns(value) {
 			return prop, false, 0, fail(DecodeInvalidTable)
 		}
+		if prop.ID == PropImage && len(value) > ImageMaxBytes {
+			return prop, false, 0, fail(DecodeInvalidImage)
+		}
 		prop.Bytes = value
 	}
 	return prop, true, off, nil
+}
+
+// validImageBox reports whether props give an image a box of 1 to ImageMaxSide points on each side.
+func validImageBox(props []Prop) bool {
+	var width, height uint32
+	for _, p := range props {
+		switch p.ID {
+		case PropWidth:
+			width = p.U32
+		case PropHeight:
+			height = p.U32
+		}
+	}
+	return width >= 1 && width <= ImageMaxSide && height >= 1 && height <= ImageMaxSide
 }
 
 // validParent reports whether nodes[i] extends the pre-order walk of nodes[:i].

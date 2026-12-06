@@ -66,6 +66,7 @@ import "../composer"
 import "../draw"
 import "../header"
 import "../hostcounters"
+import "../images"
 import "../input"
 import "../layout"
 import "../popover"
@@ -83,6 +84,8 @@ SCALE :: 1
 Driver :: struct {
 	text:         atlas.Text,
 	text_ready:   bool,
+	// pictures decodes the images of widgets, with the system decoder, so a draw list holds the real bitmaps.
+	pictures:     images.Cache,
 	popover:      ^popover.Popover,
 	inbox:        ^session.Inbox,
 	store:        retained.Store,
@@ -108,6 +111,8 @@ init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 		measurer = {advance = 7, metrics = {ascent = 10, descent = 3}},
 	}
 	retained.init(&d.store, layout.fixed_measurer(&d.measurer), 0)
+	images.init(&d.pictures, images.imageio_decoder())
+	retained.set_images(&d.store, &d.pictures)
 	d.text_ready = atlas.text_init(&d.text)
 	composer.init(&d.composer, composer.Host {
 		data = d,
@@ -150,6 +155,7 @@ destroy :: proc(d: ^Driver) {
 		atlas.text_destroy(&d.text)
 	}
 	retained.destroy(&d.store)
+	images.destroy(&d.pictures)
 	composer.destroy(&d.composer)
 	changebar.destroy(&d.bar)
 	draw.destroy_recording(&d.recording)
@@ -640,7 +646,7 @@ draw_list :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
 		case draw.Path:
 			append(&lines, fmt.aprintf("path points=%d closed=%t %v", len(o.points), o.closed, o.fill, allocator = allocator))
 		case draw.Image:
-			append(&lines, fmt.aprintf("image %v %v %v %v id=%d", o.rect.x, o.rect.y, o.rect.w, o.rect.h, o.id, allocator = allocator))
+			append(&lines, fmt.aprintf("image %v %v %v %v dest=%v,%v,%v,%v radius=%v bitmap=%dx%d id=%d", o.rect.x, o.rect.y, o.rect.w, o.rect.h, o.dest.x, o.dest.y, o.dest.w, o.dest.h, o.radius, o.width, o.height, o.id, allocator = allocator))
 		}
 	}
 	return {head = fmt.aprintf("ok %d", len(lines), allocator = allocator), body = lines[:]}

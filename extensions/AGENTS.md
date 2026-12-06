@@ -36,7 +36,7 @@ A view describes what to show. It never paints, and it cannot reach the network,
 - Build the tree with nested constructors from `view`:
   - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
   - Text: `view.Text`.
-  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.IconButton`, `view.Progress` (a fraction from 0 to 1), `view.Status`, and `view.Table`.
+  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.IconButton`, `view.Image`, `view.Progress` (a fraction from 0 to 1), `view.Status`, and `view.Table`.
   - `view.Node.Key` gives a node a key that stays with it when siblings move. Put one on every list item. Keys must be unique among siblings, or `view.Finish` returns `view.ErrDuplicateKey`. A zero node returns `view.ErrInvalidNode`.
   - Text must be valid UTF-8.
 - `view.Status` takes one of `abi.StateOK`, `abi.StateUnavailable`, `abi.StateSignInRequired`, or `abi.StateStale`, from `github.com/vicolby/daddy-menu/sdk/abi`, and a label.
@@ -50,6 +50,12 @@ A view describes what to show. It never paints, and it cannot reach the network,
   - Pass the time alone, short, in the form the widget's data suggests (`10:16`), and refresh it when the data refreshes. Do not write an empty one; a card that has not updated yet sets none.
   - The host paints it in the secondary color at the card's top right, immediately left of the refresh icon and vertically centered with it, and gives it no room in the card's flow. It is never cut: the title is cut short before it, as it is before the icon.
   - It requires a `view.Card` with a direct refresh icon button child; `view.Finish` returns `view.ErrInvalidTime` otherwise, and the host rejects the same invalid tree.
+- `view.Image` shows a logo, an avatar, or a small chart. It takes a label, the encoded bytes, a width and a height in points, an `abi.ImageFit`, and an `abi.ImageMask`. The host decodes the bytes, so you never draw pixels.
+  - The bytes are a PNG or a JPEG of at most 128 KiB (`abi.ImageMaxBytes`), and each side of the box is from 1 to 256 points (`abi.ImageMaxSide`). The host rejects a tree with a larger image or a box outside that range, so a widget with one shows the error card. A source picture is at most 1024 by 1024 pixels, the decoded bitmap is at most 512 by 512 pixels, and the host shows at most 4 MiB of decoded images at once: past either limit, and for bytes that are not a PNG or a JPEG, the host paints a placeholder plate in the box, never a blank. Never send placeholder bytes of your own.
+  - The label names the image for assistive technology and is never painted, so say what it shows, such as "Acme logo".
+  - `abi.FitContain` shows the whole bitmap inside the box, `abi.FitCover` fills the box and crops the excess, and `abi.FitFill` stretches the bitmap to the box. `abi.MaskNone` leaves the box square, `abi.MaskRounded` rounds its corners, and `abi.MaskCircle` makes a square box a circle. An avatar is `abi.FitCover` with `abi.MaskCircle`.
+  - The box keeps its proportions and shrinks when its parent is narrower than the width. It is left aligned, and a `view.Row` puts it beside text.
+  - Get the bytes from a server action (`server.Get`, `server.ReadFile`) and store them in a module variable for `render`, or embed a fixed logo in the view module with `go:embed`. Never invent a picture: when the source is unavailable, show a `view.Status` instead of an image.
 
 - `view.Table` shows rows and columns, so use it instead of stacked text lines whenever a widget lists items with the same few fields. It takes the columns, then the rows. It is display only: it takes no input.
   - `view.Table([]view.TableColumn{view.Flex(2), view.Fixed(48).AlignEnd()}, view.TableHeader(view.Text("Name"), view.Text("Seats")), view.TableRow(view.Text("Team"), view.Text("12")))`.

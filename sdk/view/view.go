@@ -110,6 +110,22 @@ func IconButton(icon abi.Icon, label string, handler uint32, payload []byte) Nod
 	return n
 }
 
+// Image is a bitmap in a width by height box of points, each from 1 to abi.ImageMaxSide. data is a PNG or JPEG of at
+// most abi.ImageMaxBytes. The shell decodes it, and draws a placeholder in the box when it cannot.
+// label names the image for assistive technology and is never drawn, so say what it shows, such as "Acme logo".
+// fit places the bitmap in the box and mask cuts the box's shape: abi.FitCover with abi.MaskCircle makes an avatar.
+// The box shrinks, keeping its proportions, when its parent is narrower than width.
+func Image(label string, data []byte, width, height uint32, fit abi.ImageFit, mask abi.ImageMask) Node {
+	n := labeled(abi.KindImage, label)
+	n.props = appendBlob(n.props, abi.PropImage, abi.TypeBytes, data)
+	n.props = appendU32(n.props, abi.PropFit, uint32(fit))
+	n.props = appendU32(n.props, abi.PropMask, uint32(mask))
+	n.props = appendU32(n.props, abi.PropWidth, width)
+	n.props = appendU32(n.props, abi.PropHeight, height)
+	n.propCount += 5
+	return n
+}
+
 // Progress is a kit progress bar. value is a fraction of the whole.
 func Progress(value float32) Node {
 	props := appendPropHeader(nil, abi.PropValue, abi.TypeF32)

@@ -9,6 +9,8 @@
 // Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
 // the height of its lines; card titles, badge labels, and labels on text buttons stay on one line and end in an ellipsis when cut short.
 // Table column behavior is documented in sdk/view/table.go; row spacing and separators in ARCHITECTURE.md's Rendering section.
+// An image takes the box its props name and sits at the left of its slot; a slot narrower than the box shrinks it, keeping its
+// proportions. In a row an image keeps its width and the text beside it shrinks first.
 // Children of a leaf kind take no space and carry no runs.
 package layout
 
@@ -231,6 +233,10 @@ intrinsic :: proc(c: ^Context, i: int) {
 		c.min[i] = c.pref[i]
 	case .Icon_Button:
 		return
+	case .Image:
+		box, _ := image_box(c.view, i)
+		c.pref[i] = box
+		c.min[i] = box
 	case .Status:
 		c.pref[i] = tokens.STATUS_DOT
 		c.min[i] = c.pref[i]
@@ -533,6 +539,11 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		node.rect.h = max(lead, inset + lines)
 	case .Progress:
 		node.rect.h = tokens.PROGRESS_HEIGHT
+	case .Image:
+		// The box keeps its size and sits at the left of its slot. A slot narrower than the box shrinks it, keeping its proportions.
+		box_w, box_h := image_box(c.view, i)
+		node.rect.w = min(w, box_w)
+		node.rect.h = box_h * node.rect.w / box_w if box_w > 0 else 0
 	case .Card:
 		anchored := has_anchored(c, i)
 		time_w := time_width(c, i)
@@ -1009,6 +1020,22 @@ align_runs :: proc(c: ^Context, first: int, w: f32, align: abi.Column_Align) {
 		free := max(0, w - run.width)
 		run.x += free / 2 if align == .Center else free
 	}
+}
+
+// image_box is the width and height of an image node's box, in points. A tree the decoder accepted has both at least one.
+@(private)
+image_box :: proc(tree: abi.Tree, i: int) -> (width, height: f32) {
+	for prop in abi.node_props(tree, tree.nodes[i]) {
+		if v, ok := prop.value.(u32); ok {
+			#partial switch prop.id {
+			case .Width:
+				width = f32(v)
+			case .Height:
+				height = f32(v)
+			}
+		}
+	}
+	return
 }
 
 // text_prop is a node's text, or empty when it has none.

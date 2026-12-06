@@ -11,6 +11,7 @@ import "changebar"
 import "composer"
 import "header"
 import "hostcounters"
+import "images"
 import "input"
 import "layout"
 import "metal"
@@ -28,6 +29,8 @@ Core :: struct {
 	// text outlives every painter: the atlas it holds is what lets the popover reopen without rasterizing a glyph.
 	text:       atlas.Text,
 	text_ready: bool,
+	// pictures decodes the bitmaps of image nodes. Like text it belongs to the process, so reopening the popover decodes nothing again.
+	pictures:   images.Cache,
 	painter:    metal.Painter,
 	// store holds every widget's tree. Only the main thread touches it; the supervise thread hands messages over in inbox.
 	store:      retained.Store,
@@ -128,6 +131,8 @@ main :: proc() {
 				measurer = layout.core_text_measurer(&core.text.shaper.styles)
 			}
 			retained.init(&core.store, measurer, f32(width))
+			images.init(&core.pictures, images.imageio_decoder())
+			retained.set_images(&core.store, &core.pictures)
 			start_composer(core, measurer)
 			if !metal.init(&core.painter, f32(width), f32(height), f32(scale), &core.text if core.text_ready else nil) {
 				fmt.eprintln("shell: no Metal device, the popover will not paint")

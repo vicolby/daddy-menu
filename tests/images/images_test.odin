@@ -232,6 +232,32 @@ sized_png :: proc(w, h, tag: byte) -> [23]byte {
 	return {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', w, h, tag, 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82}
 }
 
+// Two payloads of equal length and different bytes are different pictures. A later get of the first bytes is the same
+// picture and does not decode again. A cache that compared only the length would return the first picture for the second.
+@(test)
+same_length_pictures_decode_apart_and_an_unchanged_one_stays_decoded :: proc(t: ^testing.T) {
+	s: Sized
+	c: images.Cache
+	images.init(&c, sized_decoder(&s))
+	defer images.destroy(&c)
+	first := sized_png(8, 8, 1)
+	second := sized_png(8, 8, 2)
+	images.begin_frame(&c)
+	a, first_failure := images.get(&c, first[:])
+	testing.expect_value(t, first_failure, images.Failure.None)
+	testing.expect_value(t, s.decodes, 1)
+	images.begin_frame(&c)
+	b, second_failure := images.get(&c, second[:])
+	testing.expect_value(t, second_failure, images.Failure.None)
+	testing.expect(t, a.id != b.id)
+	testing.expect_value(t, s.decodes, 2)
+	images.begin_frame(&c)
+	again, repeat_failure := images.get(&c, first[:])
+	testing.expect_value(t, repeat_failure, images.Failure.None)
+	testing.expect_value(t, again.id, a.id)
+	testing.expect_value(t, s.decodes, 2)
+}
+
 @(test)
 decoded_bitmaps_never_exceed_the_budget_and_the_least_recently_used_go_first :: proc(t: ^testing.T) {
 	s: Sized

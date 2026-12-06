@@ -69,6 +69,38 @@ a_jpeg_decodes :: proc(t: ^testing.T) {
 }
 
 @(test)
+jpeg_orientation_sets_both_dimensions_and_pixel_positions :: proc(t: ^testing.T) {
+	fixtures := [?][]byte{
+		#load("testdata/orientation-1.jpg"), #load("testdata/orientation-2.jpg"),
+		#load("testdata/orientation-3.jpg"), #load("testdata/orientation-4.jpg"),
+		#load("testdata/orientation-5.jpg"), #load("testdata/orientation-6.jpg"),
+		#load("testdata/orientation-7.jpg"), #load("testdata/orientation-8.jpg"),
+		#load("testdata/portrait.jpg"),
+	}
+	colors := [4][4]byte{{0, 0, 255, 255}, {0, 200, 0, 255}, {255, 0, 0, 255}, {0, 255, 255, 255}}
+	corners := [9][4]int{{0, 1, 2, 3}, {1, 0, 3, 2}, {3, 2, 1, 0}, {2, 3, 0, 1}, {0, 2, 1, 3}, {2, 0, 3, 1}, {3, 1, 2, 0}, {1, 3, 0, 2}, {2, 0, 3, 1}}
+	sizes := [9][2]int{{64, 32}, {64, 32}, {64, 32}, {64, 32}, {32, 64}, {32, 64}, {32, 64}, {32, 64}, {384, 512}}
+	c: images.Cache
+	images.init(&c, images.imageio_decoder())
+	defer images.destroy(&c)
+	for data, i in fixtures {
+		images.begin_frame(&c)
+		p, failure := images.get(&c, data)
+		testing.expect_value(t, failure, images.Failure.None)
+		testing.expect_value(t, p.width, sizes[i][0])
+		testing.expect_value(t, p.height, sizes[i][1])
+		if failure != .None || p.width != sizes[i][0] || p.height != sizes[i][1] {
+			continue
+		}
+		for color, corner in corners[i] {
+			x := p.width / 4 + (corner % 2) * p.width / 2
+			y := p.height / 4 + (corner / 2) * p.height / 2
+			testing.expectf(t, near(pixel(p, x, y), colors[color], 6), "orientation %d corner %d: %v", i + 1, corner, pixel(p, x, y))
+		}
+	}
+}
+
+@(test)
 a_bitmap_over_the_stored_side_is_scaled_down_keeping_its_proportions :: proc(t: ^testing.T) {
 	c: images.Cache
 	images.init(&c, images.imageio_decoder())

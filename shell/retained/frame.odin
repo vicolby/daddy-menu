@@ -232,6 +232,9 @@ can_splice :: proc(d: ^Diff, old, new: abi.Tree, root: int) -> bool {
 	if !found || o != root || subtree_end(old, o) != subtree_end(new, root) {
 		return false
 	}
+	if old.nodes[o].kind == .Image || new.nodes[root].kind == .Image {
+		return false
+	}
 	for p := new.nodes[root].parent; p != abi.ROOT_PARENT; p = new.nodes[p].parent {
 		if new.nodes[p].kind == .Row || new.nodes[p].kind == .Table {
 			return false

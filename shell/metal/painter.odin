@@ -29,9 +29,7 @@ import "../layout"
 
 PIXEL_FORMAT :: MTL.PixelFormat.BGRA8Unorm
 
-// IMAGE_TEXTURE_BUDGET is the most memory, in bytes, the painter keeps in image textures. The shell keeps at most
-// images.MAX_BYTES of decoded bitmaps for a frame, and a mip chain adds a third to a bitmap, so the budget holds all of
-// them with room for the pictures of the frame before.
+// IMAGE_TEXTURE_BUDGET is the most memory, in bytes, the painter keeps in image textures.
 IMAGE_TEXTURE_BUDGET :: images.MAX_BYTES + images.MAX_BYTES / 2
 
 // Display_Link is the platform's frame clock. start asks for on_display_link on every display refresh until stop.
@@ -102,7 +100,6 @@ Image_Instance :: struct {
 @(private)
 Image_Texture :: struct {
 	texture: ^MTL.Texture,
-	bytes:   int,
 	used:    u64,
 }
 
@@ -636,12 +633,6 @@ image_texture :: proc(p: ^Painter, image: draw.Image) -> (texture: ^MTL.Texture,
 		held.used = p.frame
 		return held.texture, true
 	}
-	size := mip_chain_bytes(image.width, image.height)
-	for p.image_bytes + size > IMAGE_TEXTURE_BUDGET {
-		if !evict_image_texture(p) {
-			return nil, false
-		}
-	}
 	descriptor := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(PIXEL_FORMAT, NS.UInteger(image.width), NS.UInteger(image.height), true)
 	descriptor->setUsage({.ShaderRead})
 	descriptor->setStorageMode(.Shared)
@@ -649,11 +640,22 @@ image_texture :: proc(p: ^Painter, image: draw.Image) -> (texture: ^MTL.Texture,
 	if texture == nil {
 		return nil, false
 	}
+	size := int(texture->allocatedSize())
+	if size > IMAGE_TEXTURE_BUDGET {
+		texture->release()
+		return nil, false
+	}
+	for p.image_bytes + size > IMAGE_TEXTURE_BUDGET || len(p.image_textures) >= images.MAX_ENTRIES {
+		if !evict_image_texture(p) {
+			texture->release()
+			return nil, false
+		}
+	}
 	region := MTL.Region {
 		size = {NS.UInteger(image.width), NS.UInteger(image.height), 1},
 	}
 	texture->replaceRegion(region, 0, raw_data(image.pixels), NS.UInteger(image.width * 4))
-	p.image_textures[image.id] = Image_Texture{texture = texture, bytes = size, used = p.frame}
+	p.image_textures[image.id] = Image_Texture{texture = texture, used = p.frame}
 	p.image_bytes += size
 	p.counters.image_textures += 1
 	append(&p.fresh, texture)
@@ -674,24 +676,11 @@ evict_image_texture :: proc(p: ^Painter) -> bool {
 		return false
 	}
 	entry := p.image_textures[oldest]
+	p.image_bytes -= int(entry.texture->allocatedSize())
 	entry.texture->release()
-	p.image_bytes -= entry.bytes
 	delete_key(&p.image_textures, oldest)
 	p.counters.image_evictions += 1
 	return true
-}
-
-// mip_chain_bytes is the memory of a width by height BGRA texture with every mip level.
-@(private)
-mip_chain_bytes :: proc(width, height: int) -> (bytes: int) {
-	w, h := width, height
-	for {
-		bytes += w * h * 4
-		if w == 1 && h == 1 {
-			return
-		}
-		w, h = max(w / 2, 1), max(h / 2, 1)
-	}
 }
 
 // remember keeps command as the one a page texture write must wait for.

@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -37,6 +38,26 @@ func fill(w, h int, at func(x, y int) color.Color) *image.NRGBA {
 	return img
 }
 
+func orientedJPEG(w, h int, orientation byte) []byte {
+	img := fill(w, h, func(x, y int) color.Color {
+		colors := [4]color.NRGBA{{255, 0, 0, 255}, {0, 200, 0, 255}, {0, 0, 255, 255}, {255, 255, 0, 255}}
+		return colors[(y/(h/2))*2+x/(w/2)]
+	})
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, img, &jpeg.Options{Quality: 95}); err != nil {
+		panic(err)
+	}
+	exif := []byte{
+		0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0,
+		'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0,
+		0x12, 1, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0,
+		0, 0, 0, 0,
+	}
+	result := append([]byte{}, encoded.Bytes()[:2]...)
+	result = append(result, exif...)
+	return append(result, encoded.Bytes()[2:]...)
+}
+
 func main() {
 	red := color.NRGBA{255, 0, 0, 255}
 	blue := color.NRGBA{0, 0, 255, 255}
@@ -62,6 +83,10 @@ func main() {
 		panic(err)
 	}
 	write("photo.jpg", j.Bytes())
+	for orientation := byte(1); orientation <= 8; orientation++ {
+		write(fmt.Sprintf("orientation-%d.jpg", orientation), orientedJPEG(64, 32, orientation))
+	}
+	write("portrait.jpg", orientedJPEG(800, 600, 6))
 
 	// wide.png is 1000 by 500, over the stored side, so a decoder scales it down to 512 by 256.
 	write("wide.png", encodePNG(fill(1000, 500, func(x, y int) color.Color { return red })))

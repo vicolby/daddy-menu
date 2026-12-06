@@ -30,6 +30,44 @@ image_op :: proc(t: ^testing.T, f: ^Fixture, loc := #caller_location) -> (image:
 }
 
 @(test)
+image_size_and_kind_updates_match_a_fresh_paint :: proc(t: ^testing.T) {
+	for parent in ([?]abi.Node_Kind{.Box, .Column, .Card, .Row}) {
+		for width in ([?]f32{WIDTH, 60 + 2 * INSET}) {
+			f: Fixture
+			setup(&f)
+			defer teardown(&f)
+			retained.set_width(&f.store, width)
+			for size in ([?][2]u32{{40, 40}, {80, 80}, {80, 40}, {40, 80}, {20, 20}, {80, 80}, {0, 0}, {80, 80}}) {
+				specs := []Spec{
+					{key = 1, kind = parent, parent = -1},
+					{key = 2, kind = .Image, parent = 0, image = LOGO, width = size[0], height = size[1], fit = u32(abi.Image_Fit.Contain), mask = u32(abi.Image_Mask.None)},
+					{key = 3, kind = .Text, parent = 0, text = "next"},
+				}
+				if size[0] == 0 {
+					specs[1] = Spec{key = 2, kind = .Text, parent = 0, text = "a longer label"}
+				}
+				put(t, &f, "logo", encode(specs))
+				testing.expect(t, paint(&f))
+				fresh: Fixture
+				setup(&fresh)
+				retained.set_width(&fresh.store, width)
+				put(t, &fresh, "logo", encode(specs))
+				testing.expect(t, paint(&fresh))
+				for key in 1 ..= 3 {
+					testing.expect_value(t, rect_of(t, &f, "logo", u64(key)), rect_of(t, &fresh, "logo", u64(key)))
+				}
+				if width == WIDTH && size[0] > 0 {
+					box := rect_of(t, &f, "logo", 2)
+					testing.expect_value(t, box.w, f32(size[0]))
+					testing.expect_value(t, box.h, f32(size[1]))
+				}
+				teardown(&fresh)
+			}
+		}
+	}
+}
+
+@(test)
 an_image_draws_its_decoded_bitmap_in_its_box :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(&f)
@@ -67,6 +105,23 @@ contain_fits_the_whole_bitmap_in_the_box_and_centers_it :: proc(t: ^testing.T) {
 	image, _ := image_op(t, &f)
 	testing.expect_value(t, image.rect, box)
 	testing.expect_value(t, image.dest, layout.Rect{box.x, box.y + 12, 48, 24})
+}
+
+@(test)
+oriented_portraits_use_their_displayed_proportions_for_contain_and_cover :: proc(t: ^testing.T) {
+	for fit in ([?]abi.Image_Fit{.Contain, .Cover}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		put(t, &f, "portrait", picture_widget(#load("../images/testdata/portrait.jpg"), 48, 48, fit))
+		testing.expect(t, paint(&f))
+		box := rect_of(t, &f, "portrait", 2)
+		image, _ := image_op(t, &f)
+		testing.expect_value(t, image.width, 384)
+		testing.expect_value(t, image.height, 512)
+		want := layout.Rect{box.x + 6, box.y, 36, 48} if fit == .Contain else layout.Rect{box.x, box.y - 8, 48, 64}
+		testing.expect_value(t, image.dest, want)
+	}
 }
 
 @(test)

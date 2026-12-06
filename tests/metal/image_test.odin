@@ -41,6 +41,16 @@ paint_images :: proc(t: ^testing.T, p: ^metal.Painter, ops: ..draw.Op) -> (pixel
 	return
 }
 
+expect_texture_budget :: proc(t: ^testing.T, p: ^metal.Painter) {
+	allocated := 0
+	for _, entry in p.image_textures {
+		allocated += int(entry.texture->allocatedSize())
+	}
+	testing.expect_value(t, p.image_bytes, allocated)
+	testing.expect(t, allocated <= 6 << 20, "Metal allocations outgrew 6 MiB")
+	testing.expect(t, len(p.image_textures) <= 128, "the texture cache outgrew 128 entries")
+}
+
 @(test)
 an_image_draws_its_bitmap_over_its_box_at_both_scales :: proc(t: ^testing.T) {
 	bitmap := split_bitmap()
@@ -191,7 +201,7 @@ texture_memory_stays_within_its_budget_however_many_pictures_come_and_go :: proc
 		op := image_op(bitmap, box, box, u64(id))
 		op.width, op.height = 256, 256
 		delete(paint_images(t, &p, op))
-		testing.expect(t, p.image_bytes <= metal.IMAGE_TEXTURE_BUDGET, "the textures outgrew their budget")
+		expect_texture_budget(t, &p)
 	}
 	testing.expect_value(t, p.counters.image_textures, 40)
 	testing.expect(t, p.counters.image_evictions > 0, "nothing was ever evicted")
@@ -219,15 +229,67 @@ a_frame_of_pictures_over_the_budget_draws_what_fits_and_skips_the_rest :: proc(t
 		ops[i] = op
 	}
 	delete(paint_images(t, &p, ..ops[:]))
-	testing.expect(t, p.image_bytes <= metal.IMAGE_TEXTURE_BUDGET, "the textures outgrew their budget")
+	expect_texture_budget(t, &p)
 	testing.expect(t, p.counters.images > 0 && p.counters.images < len(ops))
 	testing.expect_value(t, p.counters.images + p.counters.skipped, len(ops))
 }
 
 @(test)
-the_texture_budget_holds_every_picture_the_shell_keeps_decoded :: proc(t: ^testing.T) {
-	// The cache keeps at most images.MAX_BYTES of bitmaps in a frame, so their textures, mip chains included, must fit.
-	testing.expect(t, metal.IMAGE_TEXTURE_BUDGET >= images.MAX_BYTES + images.MAX_BYTES / 3 + 4096 * images.MAX_ENTRIES / 16)
+the_texture_budget_holds_four_maximum_square_pictures :: proc(t: ^testing.T) {
+	bitmap := make([]byte, images.MAX_SIDE * images.MAX_SIDE * 4)
+	defer delete(bitmap)
+	p, ok := make_painter(t, 1)
+	if !ok {
+		return
+	}
+	defer metal.destroy(&p)
+	ops: [4]draw.Op
+	for &op, i in ops {
+		op = draw.Image{rect = {0, 0, 32, 32}, dest = {0, 0, 32, 32}, id = u64(i + 1), width = images.MAX_SIDE, height = images.MAX_SIDE, pixels = bitmap}
+	}
+	delete(paint_images(t, &p, ..ops[:]))
+	expect_texture_budget(t, &p)
+	testing.expect_value(t, p.counters.images, 4)
+	testing.expect_value(t, p.counters.skipped, 0)
+}
+
+@(test)
+small_chart_updates_evict_old_textures_and_keep_the_latest :: proc(t: ^testing.T) {
+	bitmap: [16 * 16 * 4]byte
+	p, ok := make_painter(t, 1)
+	if !ok {
+		return
+	}
+	defer metal.destroy(&p)
+	op := draw.Image{rect = {0, 0, 16, 16}, dest = {0, 0, 16, 16}, width = 16, height = 16, pixels = bitmap[:]}
+	for id in 1 ..= 260 {
+		op.id = u64(id)
+		delete(paint_images(t, &p, op))
+		expect_texture_budget(t, &p)
+	}
+	testing.expect(t, p.counters.image_evictions > 0)
+	delete(paint_images(t, &p, op))
+	testing.expect_value(t, p.counters.image_textures, 260)
+	testing.expect_value(t, p.counters.skipped, 0)
+}
+
+@(test)
+a_frame_cannot_evict_its_own_textures_to_fit_more_entries :: proc(t: ^testing.T) {
+	bitmap: [16 * 16 * 4]byte
+	p, ok := make_painter(t, 1)
+	if !ok {
+		return
+	}
+	defer metal.destroy(&p)
+	ops: [129]draw.Op
+	for &op, i in ops {
+		op = draw.Image{rect = {0, 0, 16, 16}, dest = {0, 0, 16, 16}, id = u64(i + 1), width = 16, height = 16, pixels = bitmap[:]}
+	}
+	delete(paint_images(t, &p, ..ops[:]))
+	expect_texture_budget(t, &p)
+	testing.expect_value(t, p.counters.images, 128)
+	testing.expect_value(t, p.counters.skipped, 1)
+	testing.expect_value(t, p.counters.image_evictions, 0)
 }
 
 @(test)

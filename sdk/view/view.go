@@ -41,7 +41,7 @@ func (n Node) Key(key string) Node {
 // Time sets a Card's update time, a short text such as "10:16", which the host draws in the secondary color at the
 // card's top right, immediately left of the refresh icon, and never over the title. Write the time alone, with no
 // "Updated" label: beside the refresh icon it needs none. An empty text sets nothing.
-// Finish returns ErrInvalidTime when the node is not a Card with a direct icon button child.
+// For non-empty text, Finish returns ErrInvalidTime unless the node is a Card with a direct icon button child.
 func (n Node) Time(text string) Node {
 	n.time = text
 	return n

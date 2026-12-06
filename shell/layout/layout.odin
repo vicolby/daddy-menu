@@ -1,9 +1,11 @@
-// Package layout positions every node of a decoded view tree within a width.
+// Package layout positions every node of a decoded view tree for an available width.
 // It is pure: text is measured through a Measurer, and every spacing and size comes from tokens.
 //
 // Box and column stack their children, box with no gap; a row places them side by side.
 // Flow children of a stack take its full width. A row gives each child its preferred width, shares what is left among the
 // children that grow (containers and progress), and when space runs short shrinks text, statuses, and containers before labels.
+// Card headers keep enough width for their icon and optional time. This requirement propagates through containers,
+// so the root can exceed the available width when the headers cannot fit.
 // Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
 // the height of its lines; card titles, badge labels, and labels on text buttons stay on one line and end in an ellipsis when cut short.
 // Children of a leaf kind take no space and carry no runs.
@@ -100,7 +102,7 @@ Context :: struct {
 	head:         []f32,
 }
 
-// layout positions every node of tree, a tree abi.decode returned, within available_width.
+// layout positions every node of tree, a tree abi.decode returned, using available_width and the header sizing rules above.
 // A width that is negative or not finite is zero. An empty tree lays out to an empty tree.
 // On error the returned tree is empty and owns nothing.
 layout :: proc(tree: abi.Tree, available_width: f32, m: Measurer, allocator := context.allocator) -> (out: Tree, err: mem.Allocator_Error) {
@@ -343,7 +345,7 @@ distribute :: proc(c: ^Context, row: int, w: f32) {
 	}
 }
 
-// leaf_content lays out a shown node's own text and sets the height of a leaf, or of a card's title.
+// leaf_content lays out a shown node's own text and sets the height of a leaf, or of a card's header.
 @(private)
 leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 	node := &c.nodes[i]

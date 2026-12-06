@@ -28,6 +28,8 @@ const (
 	kindButton = 7
 
 	kindIconButton = 10
+	kindTable      = 11
+	kindTableRow   = 12
 
 	typeU32    = 1
 	typeF32    = 2
@@ -41,6 +43,8 @@ const (
 	propPayload = 5
 	propIcon    = 6
 	propTime    = 7
+	propColumns = 8
+	propHeader  = 9
 
 	propUnknown = 999
 	noParent    = 0xFFFFFFFF
@@ -130,6 +134,14 @@ func validFixtures(t *testing.T) map[string][]byte {
 			view.Progress(0.5),
 		)),
 		"card_time": finish(t, view.Card("Usage", view.Progress(0.5), view.IconButton(abi.IconRefresh, "Refresh", 7, nil)).Time("10:16")),
+		"table": finish(t, view.Card("Plans",
+			view.Table([]view.TableColumn{view.Flex(2).Truncate(), view.Fixed(48).AlignEnd(), view.Flex(1).AlignCenter()},
+				view.TableHeader(view.Text("Plan"), view.Text("Seats"), view.Text("State")),
+				view.TableRow(view.Text("Team"), view.Text("12"), view.Badge("Active")),
+				view.TableRow(view.Text("Solo"), view.Box(view.Text("1")), view.Status(abi.StateStale, "2h ago")),
+			),
+			view.Table(nil, view.TableRow(view.Text("only"), view.Progress(0.5), view.Row(view.Text("x"), view.Badge("y")))),
+		)),
 		"unknown_minor": rawTree(1, 99,
 			root(
 				rawProp{id: propUnknown, typ: typeU32, val: u32Value(7)},
@@ -167,6 +179,22 @@ func malformedFixtures() map[string][]byte {
 	icon := rawNode{key: 3, kind: kindIconButton, parent: 1, props: []rawProp{handler, payload, {id: propIcon, typ: typeU32, val: u32Value(1)}}}
 	siblingTimedCard := timedCard
 	siblingTimedCard.key, siblingTimedCard.parent = 4, 0
+	column := func(align, overflow, width uint8, points float32) []byte {
+		return abi.AppendColumn(nil, abi.Column{Align: abi.ColumnAlign(align), Overflow: abi.ColumnOverflow(overflow), WidthKind: abi.ColumnWidthKind(width), Width: points})
+	}
+	bytesProp := func(id uint16, b []byte) rawProp {
+		return rawProp{id: id, typ: typeBytes, val: append(u32Value(uint32(len(b))), b...)}
+	}
+	table := func(props ...rawProp) rawNode {
+		return rawNode{key: 2, kind: kindTable, parent: 0, hash: 2, props: props}
+	}
+	row := func(key uint64, parent uint32, props ...rawProp) rawNode {
+		return rawNode{key: key, kind: kindTableRow, parent: parent, hash: key, props: props}
+	}
+	cell := func(kind uint8, key uint64, parent uint32) rawNode {
+		return rawNode{key: key, kind: kind, parent: parent, hash: key}
+	}
+	withTable := func(nodes ...rawNode) []byte { return rawTree(1, 2, append([]rawNode{root()}, nodes...)...) }
 	fixtures := map[string][]byte{
 		"invalid_icon-zero":                withIcon(&zero),
 		"invalid_icon-high":                withIcon(&unknown),
@@ -177,6 +205,29 @@ func malformedFixtures() map[string][]byte {
 		"invalid_time-empty_without_icon":  tree(emptyTimeCard),
 		"invalid_time-nested_icon":         tree(timedCard, nestedCard, icon),
 		"invalid_time-sibling_icon":        tree(root(), nestedCard, icon, siblingTimedCard),
+		"invalid_table-columns_length":     withTable(table(bytesProp(propColumns, column(1, 1, 1, 1)[:6]))),
+		"invalid_table-columns_extra_byte": withTable(table(bytesProp(propColumns, append(column(1, 1, 1, 1), 0)))),
+		"invalid_table-align_zero":         withTable(table(bytesProp(propColumns, column(0, 1, 1, 1)))),
+		"invalid_table-align_high":         withTable(table(bytesProp(propColumns, column(4, 1, 1, 1)))),
+		"invalid_table-overflow_zero":      withTable(table(bytesProp(propColumns, column(1, 0, 1, 1)))),
+		"invalid_table-overflow_high":      withTable(table(bytesProp(propColumns, column(1, 3, 1, 1)))),
+		"invalid_table-width_kind_zero":    withTable(table(bytesProp(propColumns, column(1, 1, 0, 1)))),
+		"invalid_table-width_kind_high":    withTable(table(bytesProp(propColumns, column(1, 1, 3, 1)))),
+		"invalid_table-width_zero":         withTable(table(bytesProp(propColumns, column(1, 1, 2, 0)))),
+		"invalid_table-width_negative":     withTable(table(bytesProp(propColumns, column(1, 1, 2, -4)))),
+		"invalid_table-width_nan":          withTable(table(bytesProp(propColumns, column(1, 1, 1, float32(math.NaN()))))),
+		"invalid_table-width_inf":          withTable(table(bytesProp(propColumns, column(1, 1, 1, float32(math.Inf(1)))))),
+		"invalid_table-second_column_bad":  withTable(table(bytesProp(propColumns, append(column(1, 1, 1, 1), column(1, 1, 1, 0)...)))),
+		"invalid_table-header_two":         withTable(table(), row(3, 1, rawProp{id: propHeader, typ: typeU32, val: u32Value(2)})),
+		"bad_parent-row_in_root":           withTable(row(3, 0)),
+		"bad_parent-row_is_root":           rawTree(1, 2, rawNode{key: 1, kind: kindTableRow, parent: noParent}),
+		"bad_parent-row_in_row":            withTable(table(), row(3, 1), row(4, 2)),
+		"bad_parent-table_child_text":      withTable(table(), cell(kindText, 3, 1)),
+		"bad_parent-table_child_table":     withTable(table(), cell(kindTable, 3, 1)),
+		"bad_parent-cell_card":             withTable(table(), row(3, 1), cell(5, 4, 2)),
+		"bad_parent-cell_table":            withTable(table(), row(3, 1), cell(kindTable, 4, 2)),
+		"bad_parent-cell_row_of_table":     withTable(table(), row(3, 1), cell(kindTableRow, 4, 2)),
+		"bad_parent-cell_button":           withTable(table(), row(3, 1), rawNode{key: 4, kind: kindButton, parent: 2, props: []rawProp{handler, payload}}),
 		"truncated-empty":                  {},
 		"truncated-short_header":           rawHeader(1, 0, 1)[:5],
 		"truncated-node_header":            tree(root())[:12],
@@ -217,7 +268,19 @@ func malformedFixtures() map[string][]byte {
 		"duplicate_key-siblings":           tree(root(), child(9, 0), child(9, 0)),
 		"duplicate_key-root":               tree(root(), child(1, 0)),
 	}
-	for _, kind := range []uint8{1, 2, 3, 4, 6, 7, 8, 9} {
+	for _, container := range []uint8{kindBox, 2, 3} {
+		for _, kind := range []uint8{5, kindButton, kindIconButton, kindTable, kindTableRow} {
+			props := []rawProp{handler, payload}
+			if kind == kindIconButton {
+				props = append(props, rawProp{id: propIcon, typ: typeU32, val: u32Value(1)})
+			}
+			fixtures[fmt.Sprintf("bad_parent-cell_container_%d_kind_%d", container, kind)] = withTable(
+				table(), row(3, 1), cell(container, 4, 2), cell(kindBox, 5, 3),
+				rawNode{key: 6, kind: kind, parent: 4, props: props},
+			)
+		}
+	}
+	for _, kind := range []uint8{1, 2, 3, 4, 6, 7, 8, 9, kindTable, kindTableRow} {
 		parent := root(handler, payload)
 		parent.kind = kind
 		fixtures[fmt.Sprintf("bad_parent-icon_parent_%d", kind)] = rawTree(1, 1, parent, rawNode{
@@ -299,7 +362,7 @@ func TestSchemaPins(t *testing.T) {
 	for _, k := range s.Kinds {
 		kinds = append(kinds, fmt.Sprintf("%s=%d/%v", k.Name, k.Value, k.Interactive))
 	}
-	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true"
+	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true Table=11/false TableRow=12/false"
 	if got := strings.Join(kinds, " "); got != want {
 		t.Fatalf("kinds %s", got)
 	}

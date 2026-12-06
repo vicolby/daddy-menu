@@ -17,6 +17,7 @@ valid_fixtures := [?]Valid_Fixture {
 	{"card_time", #load("testdata/valid/card_time.bin"), #load("testdata/valid/card_time.dump", string)},
 	{"icon_button", #load("testdata/valid/icon_button.bin"), #load("testdata/valid/icon_button.dump", string)},
 	{"root_only", #load("testdata/valid/root_only.bin"), #load("testdata/valid/root_only.dump", string)},
+	{"table", #load("testdata/valid/table.bin"), #load("testdata/valid/table.dump", string)},
 	{"unknown_minor", #load("testdata/valid/unknown_minor.bin"), #load("testdata/valid/unknown_minor.dump", string)},
 	{"widget", #load("testdata/valid/widget.bin"), #load("testdata/valid/widget.dump", string)},
 }
@@ -82,6 +83,14 @@ schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, u8(abi.Node_Kind.Button) == 7)
 	testing.expect(t, u8(abi.Node_Kind.Status) == 9)
 	testing.expect(t, u8(abi.Node_Kind.Icon_Button) == 10)
+	testing.expect(t, u8(abi.Node_Kind.Table) == 11)
+	testing.expect(t, u8(abi.Node_Kind.Table_Row) == 12)
+	testing.expect(t, u16(abi.Prop_Id.Columns) == 8)
+	testing.expect(t, u16(abi.Prop_Id.Header) == 9)
+	testing.expect(t, abi.COLUMN_SIZE == 7)
+	testing.expect(t, u8(abi.Column_Align.Start) == 1 && u8(abi.Column_Align.End) == 3)
+	testing.expect(t, u8(abi.Column_Overflow.Wrap) == 1 && u8(abi.Column_Overflow.Truncate) == 2)
+	testing.expect(t, u8(abi.Column_Width.Flex) == 1 && u8(abi.Column_Width.Fixed) == 2)
 	testing.expect(t, u16(abi.Prop_Id.Icon) == 6)
 	testing.expect(t, u32(abi.Icon.Refresh) == 1)
 	testing.expect(t, u16(abi.Prop_Id.Time) == 7)

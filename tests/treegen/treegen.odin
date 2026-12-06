@@ -17,6 +17,9 @@ Spec :: struct {
 	icon:    u32,
 	// time is a card's update time. Only a card takes it.
 	time:    string,
+	// columns describes the columns of a table, and header marks a table row as the header.
+	columns: []abi.Column,
+	header:  bool,
 }
 
 // encode makes view tree bytes in pre-order with Merkle hashes, as the SDK does.
@@ -41,6 +44,10 @@ encode :: proc(specs: []Spec) -> []byte {
 		h = mix(h, u64(len(s.time)))
 		for b in transmute([]byte)s.time {
 			h = mix(h, u64(b))
+		}
+		h = mix(h, u64(s.header))
+		for col in s.columns {
+			h = mix(h, u64(col.align) | u64(col.overflow) << 8 | u64(col.width_kind) << 16 | u64(transmute(u32)col.width) << 24)
 		}
 		for j in i + 1 ..< len(specs) {
 			if specs[j].parent == i {
@@ -86,6 +93,22 @@ encode :: proc(specs: []Spec) -> []byte {
 			put_u32(&props, u32(len(s.payload)))
 			append(&props, ..s.payload)
 			count += 3
+		case .Table:
+			if len(s.columns) > 0 {
+				prop(&props, .Columns, .Bytes)
+				put_u32(&props, u32(len(s.columns) * abi.COLUMN_SIZE))
+				for col in s.columns {
+					append(&props, u8(col.align), u8(col.overflow), u8(col.width_kind))
+					put_u32(&props, transmute(u32)col.width)
+				}
+				count += 1
+			}
+		case .Table_Row:
+			if s.header {
+				prop(&props, .Header, .U32)
+				put_u32(&props, 1)
+				count += 1
+			}
 		case .Progress:
 			prop(&props, .Value, .F32)
 			put_u32(&props, transmute(u32)s.value)

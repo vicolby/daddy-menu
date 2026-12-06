@@ -91,7 +91,7 @@ func Decode(data []byte) (Tree, error) {
 		if !ok {
 			return tree, fail(DecodeUnknownKind)
 		}
-		if !validParent(nodes, i) || (n.Kind == KindIconButton && (i == 0 || nodes[n.Parent].Kind != KindCard)) {
+		if !validParent(nodes, i) || (n.Kind == KindIconButton && (i == 0 || nodes[n.Parent].Kind != KindCard)) || !validTablePlacement(nodes, i) {
 			return tree, fail(DecodeBadParent)
 		}
 		var seen uint64
@@ -191,6 +191,9 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 		if prop.ID == PropIcon && Icon(prop.U32) != IconRefresh {
 			return prop, false, 0, fail(DecodeInvalidIcon)
 		}
+		if prop.ID == PropHeader && prop.U32 > 1 {
+			return prop, false, 0, fail(DecodeInvalidTable)
+		}
 	case TypeF32:
 		prop.F32 = math.Float32frombits(binary.LittleEndian.Uint32(value))
 	case TypeString:
@@ -199,6 +202,9 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 		}
 		prop.Str = string(value)
 	case TypeBytes:
+		if prop.ID == PropColumns && !ValidColumns(value) {
+			return prop, false, 0, fail(DecodeInvalidTable)
+		}
 		prop.Bytes = value
 	}
 	return prop, true, off, nil
@@ -219,6 +225,30 @@ func validParent(nodes []Node, i int) bool {
 		cursor = nodes[cursor].Parent
 	}
 	return cursor == parent
+}
+
+// validTablePlacement checks the placement contract documented on KindTable and KindTableRow.
+// nodes[i]'s parent is already known to precede it.
+func validTablePlacement(nodes []Node, i int) bool {
+	kind := nodes[i].Kind
+	var parent NodeKind // zero for the root, which is never a kind
+	if i > 0 {
+		parent = nodes[nodes[i].Parent].Kind
+	}
+	if (kind == KindTableRow) != (parent == KindTable) {
+		return false
+	}
+	for cursor := nodes[i].Parent; cursor != RootParent; cursor = nodes[cursor].Parent {
+		if nodes[cursor].Kind == KindTableRow {
+			switch kind {
+			case KindText, KindBadge, KindStatus, KindProgress, KindBox, KindRow, KindColumn:
+				return true
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func kindDef(kind NodeKind) (KindDef, bool) {

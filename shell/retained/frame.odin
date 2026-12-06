@@ -217,6 +217,7 @@ full_layout :: proc(s: ^Store, e: ^Entry, view: abi.Tree) {
 // can_splice is whether a dirty root's new layout can replace its old one without moving anything else.
 // A box, column, or card gives its children their width, so a subtree that keeps its height moves nothing, unless an
 // ancestor is a row, which shares its width by what its children ask for.
+// Table descendants also require the enclosing table's column alignment, overflow, and header context.
 @(private)
 can_splice :: proc(d: ^Diff, old, new: abi.Tree, root: int) -> bool {
 	if root == 0 {
@@ -227,7 +228,7 @@ can_splice :: proc(d: ^Diff, old, new: abi.Tree, root: int) -> bool {
 		return false
 	}
 	for p := new.nodes[root].parent; p != abi.ROOT_PARENT; p = new.nodes[p].parent {
-		if new.nodes[p].kind == .Row {
+		if new.nodes[p].kind == .Row || new.nodes[p].kind == .Table {
 			return false
 		}
 	}
@@ -506,7 +507,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 			}
 		}
 		first := len(list.ops)
-		kit.emit(view, node, rect, placed.lead, list, button)
+		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i))
 		clip := rect
 		if c, bounded := column.?; bounded {
 			clip = intersect(rect, c)

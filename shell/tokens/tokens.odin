@@ -32,6 +32,12 @@ ICON_BUTTON_INSET :: f32(6)
 // CARD_TIME_GAP is the space between a card's update time and the icon button it sits beside.
 CARD_TIME_GAP :: f32(4)
 
+// Table: the gap between columns, the inset above and below the cells of a row, and the thickness of the separator
+// drawn on the top edge of every row but the first.
+TABLE_COLUMN_GAP :: f32(8)
+TABLE_ROW_PADDING_Y :: f32(5)
+TABLE_SEPARATOR :: f32(1)
+
 // ICON_GLYPH_REFRESH is the glyph of the refresh icon: a clockwise open circle arrow.
 ICON_GLYPH_REFRESH :: "↻"
 

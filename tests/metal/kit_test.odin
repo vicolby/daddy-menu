@@ -60,7 +60,28 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 				{key = 2, kind = .Text, parent = 0, text = "Session 42% used"},
 				{key = 3, kind = .Icon_Button, parent = 0, text = "Refresh", icon = u32(abi.Icon.Refresh), handler = 1},
 			}
-		case .Box, .Row, .Column, .Text:
+		case .Table:
+			specs = {
+				{key = 1, kind = .Card, parent = -1},
+				{key = 2, kind = .Table, parent = 0, columns = {
+					{align = .Start, overflow = .Truncate, width_kind = .Flex, width = 2},
+					{align = .End, overflow = .Wrap, width_kind = .Fixed, width = 40},
+					{align = .Center, overflow = .Wrap, width_kind = .Flex, width = 1},
+				}},
+				{key = 3, kind = .Table_Row, parent = 1, header = true},
+				{key = 4, kind = .Text, parent = 2, text = "Plan"},
+				{key = 5, kind = .Text, parent = 2, text = "Seats"},
+				{key = 6, kind = .Text, parent = 2, text = "State"},
+				{key = 7, kind = .Table_Row, parent = 1},
+				{key = 8, kind = .Text, parent = 6, text = "Team workspace plan"},
+				{key = 9, kind = .Text, parent = 6, text = "12"},
+				{key = 10, kind = .Badge, parent = 6, text = "Active"},
+				{key = 11, kind = .Table_Row, parent = 1},
+				{key = 12, kind = .Text, parent = 10, text = "Solo"},
+				{key = 13, kind = .Text, parent = 10, text = "1"},
+				{key = 14, kind = .Status, parent = 10, state = u32(abi.Status_State.Stale), text = "Stale"},
+			}
+		case .Box, .Row, .Column, .Text, .Table_Row:
 			unreachable()
 		}
 		append(&scenes, Scene{entry.name, treegen.encode(specs)})

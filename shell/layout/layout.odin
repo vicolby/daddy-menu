@@ -8,6 +8,7 @@
 // so the root can exceed the available width when the headers cannot fit.
 // Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
 // the height of its lines; card titles, badge labels, and labels on text buttons stay on one line and end in an ellipsis when cut short.
+// Table column behavior is documented in sdk/view/table.go; row spacing and separators in ARCHITECTURE.md's Rendering section.
 // Children of a leaf kind take no space and carry no runs.
 package layout
 
@@ -100,6 +101,9 @@ Context :: struct {
 	required:     []f32,
 	pref:         []f32,
 	head:         []f32,
+	// cell_x is the x of a table cell from its row's left edge, and cell_col its column's index.
+	cell_x:       []f32,
+	cell_col:     []int,
 }
 
 // layout positions every node of tree, a tree abi.decode returned, using available_width and the header sizing rules above.
@@ -142,6 +146,11 @@ layout :: proc(tree: abi.Tree, available_width: f32, m: Measurer, allocator := c
 	defer delete(c.pref, allocator)
 	c.head = make([]f32, n, allocator) or_return
 	defer delete(c.head, allocator)
+
+	c.cell_x = make([]f32, n, allocator) or_return
+	defer delete(c.cell_x, allocator)
+	c.cell_col = make([]int, n, allocator) or_return
+	defer delete(c.cell_col, allocator)
 
 	link(&c, allocator) or_return
 	for i := n - 1; i >= 0; i -= 1 {
@@ -213,7 +222,7 @@ intrinsic :: proc(c: ^Context, i: int) {
 	switch kind {
 	case .Text:
 		c.min[i] = 0
-		c.pref[i] = text_width(c, text, .Body)
+		c.pref[i] = text_width(c, text, text_style(c, i))
 	case .Badge:
 		c.pref[i] = label_width(c, text, .Label) + 2 * tokens.BADGE_PADDING_X
 		c.min[i] = c.pref[i]
@@ -268,6 +277,35 @@ intrinsic :: proc(c: ^Context, i: int) {
 		}
 		c.min[i] = lo
 		c.pref[i] = hi
+	case .Table:
+		tm := table_metrics(c, i, math.F32_MAX)
+		lo, hi, flex: f32
+		for j in 0 ..< tm.count {
+			col := abi.column_at(tm.columns, j)
+			if col.width_kind == .Fixed {
+				lo += col.width
+				hi += col.width
+				continue
+			}
+			pref: f32
+			for row := c.first_child[i]; row >= 0; row = c.next_sibling[row] {
+				if cell := nth_child(c, row, j); cell >= 0 {
+					pref = max(pref, c.pref[cell])
+				}
+			}
+			// A column of weight w is flex_space * w / flex_total wide, so the flex space that fits this
+			// column's content and keeps every column's share is content * flex_total / w.
+			flex = max(flex, pref * tm.flex_total / col.width)
+		}
+		hi += flex
+		if tm.count > 1 {
+			lo += tm.gap * f32(tm.count - 1)
+			hi += tm.gap * f32(tm.count - 1)
+		}
+		c.min[i] = lo
+		c.pref[i] = hi
+	case .Table_Row:
+		return
 	case .Row:
 		lo, hi: f32
 		count := 0
@@ -305,6 +343,97 @@ assign_widths :: proc(c: ^Context, i: int) {
 		}
 	case .Row:
 		distribute(c, i, w)
+	case .Table:
+		assign_table(c, i, w)
+	}
+}
+
+// Table_Metrics is how a table of width w divides into columns.
+// A fixed column is its width in points, scaled by fixed_scale when they alone overflow;
+// a flexible column takes flex_space in proportion to its weight over flex_total.
+@(private)
+Table_Metrics :: struct {
+	columns:     []byte,
+	count:       int,
+	gap:         f32,
+	fixed_scale: f32,
+	flex_space:  f32,
+	flex_total:  f32,
+}
+
+@(private)
+table_metrics :: proc(c: ^Context, table: int, w: f32) -> (m: Table_Metrics) {
+	m.columns = columns_prop(c.view, table)
+	m.count = len(m.columns) / abi.COLUMN_SIZE
+	for row := c.first_child[table]; row >= 0; row = c.next_sibling[row] {
+		cells := 0
+		for cell := c.first_child[row]; cell >= 0; cell = c.next_sibling[cell] {
+			cells += 1
+		}
+		m.count = max(m.count, cells)
+	}
+	if m.count == 0 {
+		return
+	}
+	if m.count > 1 {
+		m.gap = min(tokens.TABLE_COLUMN_GAP, w / f32(m.count - 1))
+	}
+	avail := max(0, w - m.gap * f32(m.count - 1))
+	fixed: f32
+	for j in 0 ..< m.count {
+		col := abi.column_at(m.columns, j)
+		if col.width_kind == .Fixed {
+			fixed += col.width
+		} else {
+			m.flex_total += col.width
+		}
+	}
+	m.fixed_scale = 1
+	if fixed > avail {
+		m.fixed_scale = avail / fixed
+	}
+	m.flex_space = max(0, avail - fixed * m.fixed_scale)
+	return
+}
+
+@(private)
+column_width :: proc(m: Table_Metrics, j: int) -> f32 {
+	col := abi.column_at(m.columns, j)
+	if col.width_kind == .Fixed {
+		return col.width * m.fixed_scale
+	}
+	return m.flex_space * col.width / m.flex_total
+}
+
+// assign_table gives each row of a table the table's width, and each cell its width and its x within the row.
+// A badge or status takes its own width, or its column's when that is narrower, and sits where its column aligns it.
+@(private)
+assign_table :: proc(c: ^Context, table: int, w: f32) {
+	tm := table_metrics(c, table, w)
+	for row := c.first_child[table]; row >= 0; row = c.next_sibling[row] {
+		c.nodes[row].rect.w = w
+		x: f32
+		j := 0
+		for cell := c.first_child[row]; cell >= 0; cell = c.next_sibling[cell] {
+			col_w := column_width(tm, j)
+			width := col_w
+			#partial switch c.view.nodes[cell].kind {
+			case .Badge, .Status:
+				width = min(col_w, c.pref[cell])
+			}
+			offset: f32
+			#partial switch abi.column_at(tm.columns, j).align {
+			case .Center:
+				offset = (col_w - width) / 2
+			case .End:
+				offset = col_w - width
+			}
+			c.cell_x[cell] = x + offset
+			c.cell_col[cell] = j
+			c.nodes[cell].rect.w = width
+			x += col_w + tm.gap
+			j += 1
+		}
 	}
 }
 
@@ -354,7 +483,17 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 	text := text_prop(c.view, i)
 	#partial switch c.view.nodes[i].kind {
 	case .Text:
-		node.rect.h = wrap(c, i, text, w) or_return
+		style := text_style(c, i)
+		col, in_cell := cell_column(c, i)
+		if in_cell && col.overflow == .Truncate {
+			label(c, i, text, style, 0, 0, w) or_return
+			node.rect.h = c.line_height[style] if text != "" else 0
+		} else {
+			node.rect.h = wrap(c, i, text, w, 0, 0, style) or_return
+		}
+		if in_cell {
+			align_runs(c, node.first_run, w, col.align)
+		}
 	case .Badge:
 		lh := c.line_height[.Label]
 		node.rect.h = lh + 2 * tokens.BADGE_PADDING_Y
@@ -383,7 +522,14 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		inset := (lead - lh) / 2
 		offset := tokens.STATUS_DOT + tokens.STATUS_GAP
 		node.lead = lead
-		lines := wrap(c, i, text, w - offset, offset, inset) or_return
+		col, in_cell := cell_column(c, i)
+		lines: f32
+		if in_cell && col.overflow == .Truncate {
+			label(c, i, text, .Body, offset, inset, w - offset) or_return
+			lines = lh if text != "" else 0
+		} else {
+			lines = wrap(c, i, text, w - offset, offset, inset) or_return
+		}
 		node.rect.h = max(lead, inset + lines)
 	case .Progress:
 		node.rect.h = tokens.PROGRESS_HEIGHT
@@ -428,11 +574,14 @@ container_height :: proc(c: ^Context, i: int) {
 			continue
 		}
 		ch := c.nodes[child].rect.h
-		h = max(h, ch) if kind == .Row else h + ch
+		h = max(h, ch) if kind == .Row || kind == .Table_Row else h + ch
 		count += 1
 	}
-	if kind != .Row && count > 1 {
+	if kind != .Row && kind != .Table_Row && count > 1 {
 		h += stack_gap(kind) * f32(count - 1)
+	}
+	if kind == .Table_Row {
+		h += 2 * tokens.TABLE_ROW_PADDING_Y
 	}
 	if kind == .Card {
 		if c.head[i] > 0 && count > 0 {
@@ -470,6 +619,13 @@ position :: proc(c: ^Context, i: int) {
 	if !is_container(kind) {
 		return
 	}
+	if kind == .Table_Row {
+		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
+			c.nodes[child].rect.x = node.rect.x + c.cell_x[child]
+			c.nodes[child].rect.y = node.rect.y + tokens.TABLE_ROW_PADDING_Y
+		}
+		return
+	}
 	x, y := node.rect.x, node.rect.y
 	if kind == .Card {
 		x += tokens.CARD_PADDING
@@ -504,11 +660,11 @@ position :: proc(c: ^Context, i: int) {
 // wrap lays out text in lines no wider than width, with the first line's top left at (x, top), and returns their height.
 // Each line feed starts a line. Text that cannot place one cluster in a line ends there.
 @(private)
-wrap :: proc(c: ^Context, node: int, text: string, width: f32, x := f32(0), top := f32(0)) -> (height: f32, err: mem.Allocator_Error) {
+wrap :: proc(c: ^Context, node: int, text: string, width: f32, x := f32(0), top := f32(0), style := tokens.Text_Style.Body) -> (height: f32, err: mem.Allocator_Error) {
 	if text == "" || width <= 0 {
 		return
 	}
-	lh := c.line_height[.Body]
+	lh := c.line_height[style]
 	lines := 0
 	rest := text
 	paragraphs: for {
@@ -521,7 +677,7 @@ wrap :: proc(c: ^Context, node: int, text: string, width: f32, x := f32(0), top 
 					break
 				}
 			}
-			line, next, ok := break_line(c.m, s, .Body, width)
+			line, next, ok := break_line(c.m, s, style, width)
 			if !ok {
 				break paragraphs
 			}
@@ -529,12 +685,12 @@ wrap :: proc(c: ^Context, node: int, text: string, width: f32, x := f32(0), top 
 				y := top + f32(lines) * lh
 				append(&c.runs, Text_Run {
 					node     = node,
-					style    = .Body,
+					style    = style,
 					text     = line,
 					x        = x,
-					width    = measure(c.m, line, .Body),
+					width    = measure(c.m, line, style),
 					y        = y,
-					baseline = y + c.ascent[.Body],
+					baseline = y + c.ascent[style],
 				}) or_return
 			}
 			lines += 1
@@ -692,7 +848,7 @@ is_continuation :: proc(b: byte) -> bool {
 @(private)
 is_container :: proc(kind: abi.Node_Kind) -> bool {
 	#partial switch kind {
-	case .Box, .Row, .Column, .Card:
+	case .Box, .Row, .Column, .Card, .Table, .Table_Row:
 		return true
 	}
 	return false
@@ -706,7 +862,7 @@ grows :: proc(kind: abi.Node_Kind) -> bool {
 
 @(private)
 stack_gap :: proc(kind: abi.Node_Kind) -> f32 {
-	return 0 if kind == .Box else tokens.GAP
+	return 0 if kind == .Box || kind == .Table else tokens.GAP
 }
 
 // row_gap is the gap between a row's children, narrowed so the gaps alone never overflow the row.
@@ -769,6 +925,90 @@ time_prop :: proc(tree: abi.Tree, i: int) -> string {
 		}
 	}
 	return ""
+}
+
+// nth_child is the index of the n'th child of parent, or -1.
+@(private)
+nth_child :: proc(c: ^Context, parent, n: int) -> int {
+	child := c.first_child[parent]
+	for _ in 0 ..< n {
+		if child < 0 {
+			break
+		}
+		child = c.next_sibling[child]
+	}
+	return child
+}
+
+// columns_prop is a table's columns bytes, or empty when it has none.
+@(private)
+columns_prop :: proc(tree: abi.Tree, i: int) -> []byte {
+	for prop in abi.node_props(tree, tree.nodes[i]) {
+		if prop.id == .Columns {
+			if b, ok := prop.value.([]byte); ok {
+				return b
+			}
+		}
+	}
+	return nil
+}
+
+// is_header_row reports a table row with the header flag.
+@(private)
+is_header_row :: proc(tree: abi.Tree, i: int) -> bool {
+	for prop in abi.node_props(tree, tree.nodes[i]) {
+		if prop.id == .Header {
+			if v, ok := prop.value.(u32); ok {
+				return v == 1
+			}
+		}
+	}
+	return false
+}
+
+@(private)
+table_cell :: proc(c: ^Context, i: int) -> (int, int) {
+	if c.shown[i] {
+		for cell := i; cell > 0; cell = int(c.view.nodes[cell].parent) {
+			row := int(c.view.nodes[cell].parent)
+			if c.view.nodes[row].kind == .Table_Row {
+				return cell, row
+			}
+		}
+	}
+	return -1, -1
+}
+
+@(private)
+cell_column :: proc(c: ^Context, i: int) -> (col: abi.Column, ok: bool) {
+	cell, row := table_cell(c, i)
+	if cell < 0 {
+		return
+	}
+	table := int(c.view.nodes[row].parent)
+	return abi.column_at(columns_prop(c.view, table), c.cell_col[cell]), true
+}
+
+// text_style is the style of a text node: the title style in the header row of a table, the body style elsewhere.
+@(private)
+text_style :: proc(c: ^Context, i: int) -> tokens.Text_Style {
+	_, row := table_cell(c, i)
+	if row >= 0 && is_header_row(c.view, row) {
+		return .Title
+	}
+	return .Body
+}
+
+// align_runs moves the runs from first on within a cell of width w to its column's alignment.
+@(private)
+align_runs :: proc(c: ^Context, first: int, w: f32, align: abi.Column_Align) {
+	if align == .Start {
+		return
+	}
+	for &run in c.runs[first:] {
+		free := max(0, w - run.width)
+		run.x += free / 2 if align == .Center else free
+	}
 }
 
 // text_prop is a node's text, or empty when it has none.

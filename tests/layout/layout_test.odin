@@ -1115,6 +1115,87 @@ table_has_more_cells_than_columns_use_the_default_column :: proc(t: ^testing.T) 
 	expect_rect(t, out.nodes[extra].rect, {58, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
 }
 
+// A column title is one word the header cell must not break, so "Comments" in a 50 wide column widens it to its 80, and
+// the flexible column gives up the difference. Its body cells take the same width.
+@(test)
+table_fixed_column_widens_to_the_longest_word_of_its_header :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {
+		{align = .Start, overflow = .Truncate, width_kind = .Flex, width = 1},
+		{align = .End, overflow = .Wrap, width_kind = .Fixed, width = 50},
+	})
+	head := add_row(&b, table, header = true)
+	add(&b, .Text, head, "Title")
+	comments := add(&b, .Text, head, "Comments")
+	body := add_row(&b, table)
+	story := add(&b, .Text, body, "A story")
+	count := add(&b, .Text, body, "68")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	gap := tokens.TABLE_COLUMN_GAP
+	expect_rect(t, out.nodes[comments].rect, {112 + gap, pad, 80, LINE})
+	runs := runs_of(out, comments)
+	testing.expect_value(t, len(runs), 1)
+	expect_run(t, runs[0], "Comments", 112 + gap, pad)
+	expect_rect(t, out.nodes[story].rect, {0, ROW + pad, 112, LINE})
+	expect_rect(t, out.nodes[count].rect, {112 + gap, ROW + pad, 80, LINE})
+	expect_sane(t, out)
+}
+
+// A flexible column too narrow for its header's longest word takes that word's width, and the other flexible columns
+// share what is left by their weights.
+@(test)
+table_flex_column_widens_to_the_longest_word_of_its_header :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	head := add_row(&b, table, header = true)
+	wide := add(&b, .Text, head, "Total cost")
+	narrow := add(&b, .Text, head, "a")
+	other := add(&b, .Text, head, "b")
+	out := lay(t, &b, 116)
+	defer layout.destroy(out)
+
+	// Three columns of 100 / 3 leave "cost" (40) whole but not "Total" (50), so the first column takes 50 and the
+	// other two share the remaining 50 equally.
+	pad := tokens.TABLE_ROW_PADDING_Y
+	gap := tokens.TABLE_COLUMN_GAP
+	expect_rect(t, out.nodes[wide].rect, {0, pad, 50, 2 * LINE})
+	expect_rect(t, out.nodes[narrow].rect, {50 + gap, pad, 25, LINE})
+	expect_rect(t, out.nodes[other].rect, {75 + 2 * gap, pad, 25, LINE})
+	runs := runs_of(out, wide)
+	testing.expect_value(t, len(runs), 2)
+	expect_run(t, runs[0], "Total", 0, pad)
+	expect_run(t, runs[1], "cost", 0, pad + LINE)
+	expect_sane(t, out)
+}
+
+// A table too narrow for every header word keeps the widths its columns ask for, and the words break as other text does.
+@(test)
+table_too_narrow_for_its_header_words_keeps_its_column_widths :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {
+		{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 50},
+		{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 50},
+	})
+	head := add_row(&b, table, header = true)
+	first := add(&b, .Text, head, "Comments")
+	second := add(&b, .Text, head, "Points")
+	out := lay(t, &b, 108)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	expect_rect(t, out.nodes[first].rect, {0, pad, 50, 2 * LINE})
+	expect_rect(t, out.nodes[second].rect, {58, pad, 50, 2 * LINE})
+	expect_sane(t, out)
+}
+
 // Two weight-1 columns of advances 140 and 20 need flex space max(140*2/1, 20*2/1) = 280, plus one column gap, 288.
 // column_width gives each column flex_space * weight / flex_total, so 288 keeps both at 140. Summing the advances
 // (168) and splitting a row's leftover with a growing sibling leaves each column at 114 and wraps the wide cell.

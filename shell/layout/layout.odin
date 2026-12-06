@@ -298,7 +298,7 @@ intrinsic :: proc(c: ^Context, i: int) {
 			col := abi.column_at(tm.columns, j)
 			if col.width_kind == .Fixed {
 				lo += col.width
-				hi += col.width
+				hi += max(col.width, header_floor(c, tm, j))
 				continue
 			}
 			pref: f32
@@ -363,15 +363,19 @@ assign_widths :: proc(c: ^Context, i: int) {
 }
 
 // Table_Metrics is how a table of width w divides into columns.
-// A fixed column is its width in points, scaled by fixed_scale when they alone overflow;
-// a flexible column takes flex_space in proportion to its weight over flex_total.
+// A wrapping column's title is not broken inside a word while the table has room for every one: when the longest word of
+// each such column's header fits, the column is at least as wide as that word, and floors is set. A fixed column is then the larger
+// of its width and its floor, and all fixed columns scale by fixed_scale when they alone overflow. A flexible column takes
+// unit points per unit of weight, or its floor when that is wider; the floored columns leave the rest to the others.
 @(private)
 Table_Metrics :: struct {
 	columns:     []byte,
 	count:       int,
 	gap:         f32,
+	header:      int,
+	floors:      bool,
 	fixed_scale: f32,
-	flex_space:  f32,
+	unit:        f32,
 	flex_total:  f32,
 }
 
@@ -379,7 +383,11 @@ Table_Metrics :: struct {
 table_metrics :: proc(c: ^Context, table: int, w: f32) -> (m: Table_Metrics) {
 	m.columns = columns_prop(c.view, table)
 	m.count = len(m.columns) / abi.COLUMN_SIZE
+	m.header = -1
 	for row := c.first_child[table]; row >= 0; row = c.next_sibling[row] {
+		if m.header < 0 && is_header_row(c.view, row) {
+			m.header = row
+		}
 		cells := 0
 		for cell := c.first_child[row]; cell >= 0; cell = c.next_sibling[cell] {
 			cells += 1
@@ -393,11 +401,18 @@ table_metrics :: proc(c: ^Context, table: int, w: f32) -> (m: Table_Metrics) {
 		m.gap = min(tokens.TABLE_COLUMN_GAP, w / f32(m.count - 1))
 	}
 	avail := max(0, w - m.gap * f32(m.count - 1))
+	floored: f32
+	for j in 0 ..< m.count {
+		col := abi.column_at(m.columns, j)
+		floor := header_floor(c, m, j)
+		floored += max(col.width, floor) if col.width_kind == .Fixed else floor
+	}
+	m.floors = floored <= avail
 	fixed: f32
 	for j in 0 ..< m.count {
 		col := abi.column_at(m.columns, j)
 		if col.width_kind == .Fixed {
-			fixed += col.width
+			fixed += max(col.width, column_floor(c, m, j))
 		} else {
 			m.flex_total += col.width
 		}
@@ -406,17 +421,67 @@ table_metrics :: proc(c: ^Context, table: int, w: f32) -> (m: Table_Metrics) {
 	if fixed > avail {
 		m.fixed_scale = avail / fixed
 	}
-	m.flex_space = max(0, avail - fixed * m.fixed_scale)
+	if m.flex_total <= 0 {
+		return
+	}
+	// The unit only falls as more columns reach their floors, so this settles within one pass per column.
+	space := max(0, avail - fixed * m.fixed_scale)
+	m.unit = space / m.flex_total
+	for _ in 0 ..< m.count {
+		pinned, free: f32
+		for j in 0 ..< m.count {
+			col := abi.column_at(m.columns, j)
+			if col.width_kind == .Fixed {
+				continue
+			}
+			if floor := column_floor(c, m, j); floor > m.unit * col.width {
+				pinned += floor
+			} else {
+				free += col.width
+			}
+		}
+		unit := max(0, space - pinned) / free if free > 0 else 0
+		if unit >= m.unit {
+			break
+		}
+		m.unit = unit
+	}
 	return
 }
 
 @(private)
-column_width :: proc(m: Table_Metrics, j: int) -> f32 {
+column_width :: proc(c: ^Context, m: Table_Metrics, j: int) -> f32 {
 	col := abi.column_at(m.columns, j)
+	floor := column_floor(c, m, j)
 	if col.width_kind == .Fixed {
-		return col.width * m.fixed_scale
+		return max(col.width, floor) * m.fixed_scale
 	}
-	return m.flex_space * col.width / m.flex_total
+	return max(floor, m.unit * col.width)
+}
+
+// column_floor is the narrowest column j of a table may be, or 0 when the table cannot keep every header word whole.
+@(private)
+column_floor :: proc(c: ^Context, m: Table_Metrics, j: int) -> f32 {
+	return header_floor(c, m, j) if m.floors else 0
+}
+
+// header_floor is the width of the longest word of the text in the header row's cell of wrapping column j, or 0 when
+// there is no header row, that cell is not text, or the column truncates, which cuts a title as it cuts any label.
+@(private)
+header_floor :: proc(c: ^Context, m: Table_Metrics, j: int) -> f32 {
+	if m.header < 0 || abi.column_at(m.columns, j).overflow != .Wrap {
+		return 0
+	}
+	cell := nth_child(c, m.header, j)
+	if cell < 0 || c.view.nodes[cell].kind != .Text {
+		return 0
+	}
+	floor: f32
+	rest := text_prop(c.view, cell)
+	for word in strings.fields_iterator(&rest) {
+		floor = max(floor, measure(c.m, word, .Title))
+	}
+	return floor
 }
 
 // assign_table gives each row of a table the table's width, and each cell its width and its x within the row.
@@ -429,7 +494,7 @@ assign_table :: proc(c: ^Context, table: int, w: f32) {
 		x: f32
 		j := 0
 		for cell := c.first_child[row]; cell >= 0; cell = c.next_sibling[cell] {
-			col_w := column_width(tm, j)
+			col_w := column_width(c, tm, j)
 			width := col_w
 			#partial switch c.view.nodes[cell].kind {
 			case .Badge, .Status:

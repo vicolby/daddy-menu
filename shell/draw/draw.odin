@@ -50,10 +50,22 @@ Path :: struct {
 	fill:   Fill,
 }
 
-// Image is a bitmap placed in a rect. No v1 node produces one.
+// Image is a decoded bitmap drawn into a box. The image node produces it.
+// The bitmap is stretched over dest, and only what lies inside rect shows: rect's corners are rounded by radius, which a
+// painter limits to half the shorter side. So dest is rect for a bitmap that fills its box, smaller than rect for one that
+// is contained, with the box left clear around it, and larger than rect for one that covers, with the overflow cut off.
+// id names the bytes the bitmap was decoded from, so a painter can keep its texture for as long as the same id comes
+// back. pixels is width * height * 4 bytes of premultiplied BGRA, tightly packed, and valid until the painter returns.
 Image :: struct {
-	rect: layout.Rect,
-	id:   u64,
+	rect:   layout.Rect,
+	dest:   layout.Rect,
+	radius: f32,
+	id:     u64,
+	width:  int,
+	height: int,
+	pixels: []byte,
+	// clip, when set, cuts the image to that rectangle on top of the damage region.
+	clip:   Maybe(layout.Rect),
 }
 
 Op :: union {

@@ -83,6 +83,18 @@ column_at :: proc(columns: []byte, index: int) -> Column {
 	return Column{align = Column_Align(b[0]), overflow = Column_Overflow(b[1]), width_kind = Column_Width(b[2]), width = transmute(f32)bits}
 }
 
+Image_Fit :: enum u32 {
+{{range .Fits}}	{{.Name}} = {{.Value}},
+{{end}}}
+
+Image_Mask :: enum u32 {
+{{range .Masks}}	{{.Name}} = {{.Value}},
+{{end}}}
+
+// IMAGE_MAX_BYTES is the most encoded bytes one image carries, and IMAGE_MAX_SIDE the longest side of its box in points.
+IMAGE_MAX_BYTES :: {{.ImageMaxBytes}}
+IMAGE_MAX_SIDE :: {{.ImageMaxSide}}
+
 // Prop_Value is one decoded value. Strings and bytes alias the decoded input.
 Prop_Value :: union {
 	u32,
@@ -228,6 +240,10 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 			err.kind = .Invalid_Time
 			return
 		}
+		if kind == u8(Node_Kind.Image) && !valid_image_box(props[first_prop:]) {
+			err.kind = .Invalid_Image
+			return
+		}
 		if interactive && (seen & prop_bit(.Handler) == 0 || seen & prop_bit(.Payload) == 0) {
 			err.kind = .Missing_Interactive_Prop
 			return
@@ -352,6 +368,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 			err = .Invalid_Table
 			return
 		}
+		if (id == u16(Prop_Id.Fit) && !valid_fit(v)) || (id == u16(Prop_Id.Mask) && !valid_mask(v)) {
+			err = .Invalid_Image
+			return
+		}
 		prop.value = v
 	case .F32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)
@@ -368,12 +388,55 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 			err = .Invalid_Table
 			return
 		}
+		if id == u16(Prop_Id.Image) && len(value) > IMAGE_MAX_BYTES {
+			err = .Invalid_Image
+			return
+		}
 		prop.value = value
 	}
 	prop.id = Prop_Id(id)
 	known = true
 	next = off
 	return
+}
+
+// valid_image_box reports whether props give an image a box of 1 to IMAGE_MAX_SIDE points on each side and at least one
+// encoded byte. A missing picture and an empty one are the same refusal.
+@(private)
+valid_image_box :: proc(props: []Prop) -> bool {
+	width, height: u32
+	bytes := -1
+	for prop in props {
+		#partial switch prop.id {
+		case .Width:
+			width, _ = prop.value.(u32)
+		case .Height:
+			height, _ = prop.value.(u32)
+		case .Image:
+			if data, ok := prop.value.([]byte); ok {
+				bytes = len(data)
+			}
+		}
+	}
+	return bytes >= 1 && width >= 1 && width <= IMAGE_MAX_SIDE && height >= 1 && height <= IMAGE_MAX_SIDE
+}
+
+@(private)
+valid_fit :: proc(v: u32) -> bool {
+	switch Image_Fit(v) {
+{{range .Fits}}	case .{{.Name}}:
+		return true
+{{end}}	}
+	return false
+}
+
+@(private)
+valid_mask :: proc(v: u32) -> bool {
+	switch Image_Mask(v) {
+{{range .Masks}}	case .{{.Name}}:
+		return true
+{{end}}	}
+	return false
 }
 
 // valid_parent reports whether a node after prior extends their pre-order walk.

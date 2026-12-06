@@ -48,6 +48,27 @@ add :: proc(b: ^Builder, kind: abi.Node_Kind, parent: int, text := "") -> int {
 	return len(b.nodes) - 1
 }
 
+// add_image appends an image node whose box is width by height points. Its label is never laid out.
+add_image :: proc(b: ^Builder, parent: int, width, height: u32, label := "") -> int {
+	first := len(b.props)
+	if label != "" {
+		append(&b.props, abi.Prop{id = .Text, value = label})
+	}
+	append(&b.props, abi.Prop{id = .Image, value = []byte{}})
+	append(&b.props, abi.Prop{id = .Fit, value = u32(abi.Image_Fit.Contain)})
+	append(&b.props, abi.Prop{id = .Mask, value = u32(abi.Image_Mask.None)})
+	append(&b.props, abi.Prop{id = .Width, value = width})
+	append(&b.props, abi.Prop{id = .Height, value = height})
+	append(&b.nodes, abi.Node {
+		key        = u64(len(b.nodes) + 1),
+		kind       = .Image,
+		parent     = abi.ROOT_PARENT if parent < 0 else u32(parent),
+		first_prop = first,
+		prop_count = len(b.props) - first,
+	})
+	return len(b.nodes) - 1
+}
+
 view :: proc(b: ^Builder) -> abi.Tree {
 	return abi.Tree{major = abi.ABI_MAJOR, minor = abi.ABI_MINOR, nodes = b.nodes[:], props = b.props[:]}
 }
@@ -1238,4 +1259,82 @@ table_status_labels_inherit_overflow_through_containers :: proc(t: ^testing.T) {
 			expect_sane(t, out)
 		}
 	}
+}
+
+@(test)
+image_takes_its_box_and_sits_at_the_left_of_a_stack :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	image := add_image(&b, col, 48, 32, "Acme logo")
+	text := add(&b, .Text, col, "ab")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[image].rect, {0, 0, 48, 32})
+	expect_rect(t, out.nodes[text].rect, {0, 32 + tokens.GAP, 200, LINE})
+	testing.expect_value(t, out.nodes[image].run_count, 0)
+	expect_sane(t, out)
+}
+
+@(test)
+image_shrinks_to_a_narrow_parent_keeping_its_proportions :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	col := add(&b, .Column, -1)
+	image := add_image(&b, col, 300, 100)
+	out := lay(t, &b, 150)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[image].rect, {0, 0, 150, 50})
+	expect_rect(t, out.nodes[col].rect, {0, 0, 150, 50})
+}
+
+@(test)
+image_in_a_card_sits_inside_the_padding :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1, "Team")
+	image := add_image(&b, card, 40, 40)
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	r := out.nodes[image].rect
+	testing.expect_value(t, r.w, 40)
+	testing.expect_value(t, r.h, 40)
+	testing.expect_value(t, r.x, tokens.CARD_PADDING)
+	testing.expect(t, r.y >= tokens.CARD_PADDING + LINE, "the image starts below the title")
+	testing.expect_value(t, out.nodes[card].rect.h, r.y + r.h + tokens.CARD_PADDING)
+}
+
+@(test)
+image_beside_text_in_a_row_keeps_its_box_and_text_takes_the_rest :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	image := add_image(&b, row, 40, 40)
+	text := add(&b, .Text, row, "hello")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[image].rect, {0, 0, 40, 40})
+	testing.expect_value(t, out.nodes[text].rect.x, 40 + tokens.GAP)
+	testing.expect_value(t, out.nodes[row].rect.h, 40)
+	expect_sane(t, out)
+}
+
+@(test)
+images_in_a_short_row_shrink_together_keeping_their_proportions :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	first := add_image(&b, row, 40, 20)
+	second := add_image(&b, row, 40, 20)
+	out := lay(t, &b, 50)
+	defer layout.destroy(out)
+
+	w := (50 - tokens.GAP) / 2
+	expect_rect(t, out.nodes[first].rect, {0, 0, w, w / 2})
+	expect_rect(t, out.nodes[second].rect, {w + tokens.GAP, 0, w, w / 2})
+	expect_sane(t, out)
 }

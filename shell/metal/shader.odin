@@ -99,6 +99,55 @@ fragment float4 glyph_color_fragment(Glyph_Varying in [[stage_in]], texture2d<fl
 	return page.sample(atlas_sampler, in.uv);
 }
 
+struct Image_Instance {
+	float4 box;
+	float4 dest;
+	float4 clip;
+	float radius;
+	float pad0;
+	float pad1;
+	float pad2;
+};
+
+struct Image_Varying {
+	float4 position [[position]];
+	float2 pixel;
+	uint instance [[flat]];
+};
+
+// An image's quad is the part of its bitmap's rect that its box can show, grown by a pixel for the antialiased edge.
+vertex Image_Varying image_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                  constant Image_Instance *images [[buffer(0)]], constant float2 &viewport [[buffer(1)]]) {
+	Image_Instance q = images[iid];
+	float2 low = max(q.box.xy, q.dest.xy);
+	float2 high = min(q.box.xy + q.box.zw, q.dest.xy + q.dest.zw);
+	float2 corner = float2(vid & 1, vid >> 1);
+	float2 pixel = mix(low - 1.0, max(high, low) + 1.0, corner);
+	Image_Varying out;
+	out.position = float4(pixel.x / viewport.x * 2.0 - 1.0, 1.0 - pixel.y / viewport.y * 2.0, 0.0, 1.0);
+	out.pixel = pixel;
+	out.instance = iid;
+	return out;
+}
+
+// A bitmap is minified through its mip chain and magnified linearly, and never reads past its edge.
+constexpr sampler image_sampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
+
+// The bitmap is stretched over dest and shown through the box's rounded rect, both with an antialiased edge. The sample
+// comes before any early return, because its mip level is chosen from the neighboring pixels.
+fragment float4 image_fragment(Image_Varying in [[stage_in]], constant Image_Instance *images [[buffer(0)]],
+                               texture2d<float> bitmap [[texture(0)]]) {
+	Image_Instance q = images[in.instance];
+	float4 color = bitmap.sample(image_sampler, (in.pixel - q.dest.xy) / q.dest.zw);
+	bool clipped = in.pixel.x < q.clip.x || in.pixel.y < q.clip.y || in.pixel.x >= q.clip.x + q.clip.z || in.pixel.y >= q.clip.y + q.clip.w;
+	float2 half_size = q.box.zw * 0.5;
+	float radius = min(q.radius, min(half_size.x, half_size.y));
+	float inside_box = clamp(0.5 - rounded_distance(in.pixel - (q.box.xy + half_size), half_size, radius), 0.0, 1.0);
+	float2 dest_half = q.dest.zw * 0.5;
+	float inside_dest = clamp(0.5 - rounded_distance(in.pixel - (q.dest.xy + dest_half), dest_half, 0.0), 0.0, 1.0);
+	return clipped ? float4(0.0) : color * (inside_box * inside_dest);
+}
+
 fragment float4 clear_fragment() {
 	return float4(0.0);
 }

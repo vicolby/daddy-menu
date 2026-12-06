@@ -8,6 +8,8 @@ Recorded :: struct {
 	list:  Draw_List,
 	texts: [dynamic]string,
 	paths: [dynamic][]Point,
+	// bitmaps are the pixels of the images, copied because the cache that owns them may evict them after the frame.
+	bitmaps: [dynamic][]byte,
 }
 
 // Recording_Painter is the test adapter of the seam: it paints nothing and keeps the last draw list and counts.
@@ -49,7 +51,13 @@ record :: proc(r: ^Recording_Painter, list: Draw_List) {
 			}
 			append(&r.last.paths, dup.points)
 			append(&r.last.list.ops, dup)
-		case Quad, Image:
+		case Image:
+			dup := o
+			dup.pixels = make([]byte, len(o.pixels))
+			copy(dup.pixels, o.pixels)
+			append(&r.last.bitmaps, dup.pixels)
+			append(&r.last.list.ops, dup)
+		case Quad:
 			append(&r.last.list.ops, op)
 		}
 	}
@@ -62,8 +70,12 @@ forget :: proc(r: ^Recorded) {
 	for p in r.paths {
 		delete(p)
 	}
+	for b in r.bitmaps {
+		delete(b)
+	}
 	delete(r.texts)
 	delete(r.paths)
+	delete(r.bitmaps)
 	destroy(&r.list)
 	r^ = {}
 }

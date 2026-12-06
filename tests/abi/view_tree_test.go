@@ -30,6 +30,7 @@ const (
 	kindIconButton = 10
 	kindTable      = 11
 	kindTableRow   = 12
+	kindImage      = 13
 
 	typeU32    = 1
 	typeF32    = 2
@@ -45,6 +46,11 @@ const (
 	propTime    = 7
 	propColumns = 8
 	propHeader  = 9
+	propImage   = 10
+	propFit     = 11
+	propMask    = 12
+	propWidth   = 13
+	propHeight  = 14
 
 	propUnknown = 999
 	noParent    = 0xFFFFFFFF
@@ -142,6 +148,10 @@ func validFixtures(t *testing.T) map[string][]byte {
 			),
 			view.Table(nil, view.TableRow(view.Text("only"), view.Progress(0.5), view.Row(view.Text("x"), view.Badge("y")))),
 		)),
+		"image": finish(t, view.Column(
+			view.Image("Logo", []byte{0x89, 'P', 'N', 'G'}, 32, 24, abi.FitCover, abi.MaskCircle),
+			view.Image("Chart", []byte{1}, 256, 1, abi.FitFill, abi.MaskRounded),
+		)),
 		"unknown_minor": rawTree(1, 99,
 			root(
 				rawProp{id: propUnknown, typ: typeU32, val: u32Value(7)},
@@ -195,7 +205,29 @@ func malformedFixtures() map[string][]byte {
 		return rawNode{key: key, kind: kind, parent: parent, hash: key}
 	}
 	withTable := func(nodes ...rawNode) []byte { return rawTree(1, 2, append([]rawNode{root()}, nodes...)...) }
+	image := func(props ...rawProp) []byte {
+		return rawTree(1, 2, root(), rawNode{key: 2, kind: kindImage, parent: 0, hash: 3, props: props})
+	}
+	size := func(w, h uint32) []rawProp {
+		return []rawProp{{id: propWidth, typ: typeU32, val: u32Value(w)}, {id: propHeight, typ: typeU32, val: u32Value(h)}}
+	}
+	enum := func(id uint16, v uint32) rawProp { return rawProp{id: id, typ: typeU32, val: u32Value(v)} }
 	fixtures := map[string][]byte{
+		"invalid_image-empty_bytes":        image(append(size(8, 8), rawProp{id: propImage, typ: typeBytes, val: lenValue("")})...),
+		"invalid_image-no_bytes":           image(size(8, 8)...),
+		"invalid_image-no_size":            image(),
+		"invalid_image-no_height":          image(size(8, 8)[0]),
+		"invalid_image-no_width":           image(size(8, 8)[1]),
+		"invalid_image-zero_width":         image(size(0, 8)...),
+		"invalid_image-zero_height":        image(size(8, 0)...),
+		"invalid_image-wide":               image(size(257, 8)...),
+		"invalid_image-tall":               image(size(8, 257)...),
+		"invalid_image-fit_zero":           image(append(size(8, 8), enum(propFit, 0))...),
+		"invalid_image-fit_high":           image(append(size(8, 8), enum(propFit, 4))...),
+		"invalid_image-mask_zero":          image(append(size(8, 8), enum(propMask, 0))...),
+		"invalid_image-mask_high":          image(append(size(8, 8), enum(propMask, 4))...),
+		"invalid_image-fit_on_other_node":  tree(root(enum(propFit, 99))),
+		"invalid_image-mask_on_other_node": tree(root(enum(propMask, 99))),
 		"invalid_icon-zero":                withIcon(&zero),
 		"invalid_icon-high":                withIcon(&unknown),
 		"invalid_icon-missing":             withIcon(nil),
@@ -362,7 +394,7 @@ func TestSchemaPins(t *testing.T) {
 	for _, k := range s.Kinds {
 		kinds = append(kinds, fmt.Sprintf("%s=%d/%v", k.Name, k.Value, k.Interactive))
 	}
-	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true Table=11/false TableRow=12/false"
+	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true Table=11/false TableRow=12/false Image=13/false"
 	if got := strings.Join(kinds, " "); got != want {
 		t.Fatalf("kinds %s", got)
 	}

@@ -9,8 +9,12 @@
 //
 // Glyph runs are drawn from the text engine the painter is given, which outlives it: the engine's atlas holds the CPU
 // bitmaps and the painter only mirrors them into textures, so a painter made when the popover reopens uploads
-// what the atlas already holds and rasterizes nothing. Without a text engine, glyph runs are skipped, as are paths and
-// images.
+// what the atlas already holds and rasterizes nothing. Without a text engine, glyph runs are skipped, as are paths.
+//
+// An image is drawn from a mipmapped texture the painter makes the first time it sees the image's id, from the bitmap
+// the draw list carries, so a bitmap the shell keeps decoded is uploaded once. The textures are bounded by
+// IMAGE_TEXTURE_BUDGET: a texture the frame does not use is dropped, least recently used first, when a new one needs the
+// room, and a picture that would not fit beside the frame's other pictures is skipped and counted.
 package metal
 
 import "core:math"
@@ -20,9 +24,13 @@ import CA "vendor:darwin/QuartzCore"
 import NS "core:sys/darwin/Foundation"
 import "../atlas"
 import "../draw"
+import "../images"
 import "../layout"
 
 PIXEL_FORMAT :: MTL.PixelFormat.BGRA8Unorm
+
+// IMAGE_TEXTURE_BUDGET is the most memory, in bytes, the painter keeps in image textures.
+IMAGE_TEXTURE_BUDGET :: images.MAX_BYTES + images.MAX_BYTES / 2
 
 // Display_Link is the platform's frame clock. start asks for on_display_link on every display refresh until stop.
 Display_Link :: struct {
@@ -37,11 +45,16 @@ Counters :: struct {
 	frames:       int,
 	passes:       int,
 	pixels:       int,
-	// quads is quad draws and glyphs is glyph draws. skipped is glyph runs without a text engine, paths, and images
-	// left undrawn.
+	// quads is quad draws, glyphs is glyph draws, and images is image draws. skipped is glyph runs without a text
+	// engine, paths, and images left undrawn: a bitmap that does not match its size, or one that does not fit the
+	// texture budget.
 	quads:        int,
 	glyphs:       int,
+	images:       int,
 	skipped:      int,
+	// image_textures is the textures made for images, and image_evictions the ones dropped to stay in the budget.
+	image_textures: int,
+	image_evictions: int,
 	// uploads is atlas regions copied into page textures, and page_textures is the textures made.
 	uploads:      int,
 	page_textures: int,
@@ -72,13 +85,40 @@ Glyph_Instance :: struct {
 	color: [4]f32,
 }
 
-// Item is one draw of a frame, a quad or a glyph, so text and shapes interleave in paint order. page is the atlas
-// page a glyph reads.
+// Image_Instance is one image as the shader reads it, in backing pixels: the box that shows it, the rect its bitmap is
+// stretched over, the clip, and the radius of the box's corners.
+@(private)
+Image_Instance :: struct {
+	box:    [4]f32,
+	dest:   [4]f32,
+	clip:   [4]f32,
+	radius: f32,
+	pad:    [3]f32,
+}
+
+// Image_Texture is the texture of one picture, and the frame that last drew it.
+@(private)
+Image_Texture :: struct {
+	texture: ^MTL.Texture,
+	used:    u64,
+}
+
+// Kind is what an Item draws.
+@(private)
+Kind :: enum u8 {
+	Quad,
+	Glyph,
+	Image,
+}
+
+// Item is one draw of a frame, so text, shapes, and pictures interleave in paint order. page is the atlas page a glyph
+// reads, and texture the texture an image samples.
 @(private)
 Item :: struct {
-	glyph: bool,
-	index: int,
-	page:  atlas.Page_Id,
+	kind:    Kind,
+	index:   int,
+	page:    atlas.Page_Id,
+	texture: ^MTL.Texture,
 }
 
 // Bound is which instance buffer a pass has bound.
@@ -87,6 +127,7 @@ Bound :: enum u8 {
 	None,
 	Quads,
 	Glyphs,
+	Images,
 }
 
 Painter :: struct {
@@ -99,6 +140,14 @@ Painter :: struct {
 	// last is the newest command buffer, which must finish before a page texture is written.
 	last:          ^MTL.CommandBuffer,
 	glyph_instances: [dynamic]Glyph_Instance,
+	image_instances: [dynamic]Image_Instance,
+	// image_textures holds a texture for each picture drawn lately, by the id of the bytes it came from, and image_bytes
+	// is their size in memory. frame counts the lists built, and fresh is the textures made for this one, whose smaller
+	// levels are still to be filled in.
+	image_textures: map[u64]Image_Texture,
+	image_bytes:   int,
+	frame:         u64,
+	fresh:         [dynamic]^MTL.Texture,
 	items:         [dynamic]Item,
 	placed:        [dynamic]atlas.Placed,
 	changes:       [dynamic]atlas.Change,
@@ -107,6 +156,7 @@ Painter :: struct {
 	queue:         ^MTL.CommandQueue,
 	quad_pipeline: ^MTL.RenderPipelineState,
 	clear_pipeline: ^MTL.RenderPipelineState,
+	image_pipeline: ^MTL.RenderPipelineState,
 	canvas:        ^MTL.Texture,
 	// width and height are the canvas size in backing pixels.
 	width, height: int,
@@ -148,7 +198,8 @@ init :: proc(p: ^Painter, width, height: f32, scale: f32, text: ^atlas.Text = ni
 	p.clear_pipeline = make_pipeline(p, library, NS.AT("clear_fragment"), false)
 	p.glyph_pipelines[.Coverage] = make_pipeline(p, library, NS.AT("glyph_coverage_fragment"), true, NS.AT("glyph_vertex"))
 	p.glyph_pipelines[.Color] = make_pipeline(p, library, NS.AT("glyph_color_fragment"), true, NS.AT("glyph_vertex"))
-	if p.queue == nil || p.quad_pipeline == nil || p.clear_pipeline == nil {
+	p.image_pipeline = make_pipeline(p, library, NS.AT("image_fragment"), true, NS.AT("image_vertex"))
+	if p.queue == nil || p.quad_pipeline == nil || p.clear_pipeline == nil || p.image_pipeline == nil {
 		destroy(p)
 		return false
 	}
@@ -172,6 +223,15 @@ destroy :: proc(p: ^Painter) {
 	if p.clear_pipeline != nil {
 		p.clear_pipeline->release()
 	}
+	if p.image_pipeline != nil {
+		p.image_pipeline->release()
+	}
+	for _, entry in p.image_textures {
+		entry.texture->release()
+	}
+	delete(p.image_textures)
+	delete(p.fresh)
+	delete(p.image_instances)
 	for pipeline in p.glyph_pipelines {
 		if pipeline != nil {
 			pipeline->release()
@@ -327,6 +387,14 @@ paint :: proc(p: ^Painter, list: draw.Draw_List) {
 	sync_pages(p)
 
 	command := p.queue->commandBuffer()
+	if len(p.fresh) > 0 {
+		// A texture's smaller levels are made from its first, on the GPU, before any pass samples it.
+		blit := command->blitCommandEncoder()
+		for texture in p.fresh {
+			blit->generateMipmapsForTexture(texture)
+		}
+		blit->endEncoding()
+	}
 	pass := MTL.RenderPassDescriptor.renderPassDescriptor()
 	color := pass->colorAttachments()->object(0)
 	color->setTexture(p.canvas)
@@ -339,12 +407,15 @@ paint :: proc(p: ^Painter, list: draw.Draw_List) {
 		clip = {0, 0, viewport.x, viewport.y},
 	}
 	encoder->setVertexBytes(&viewport, size_of(viewport), 1)
-	buffer, glyph_buffer: ^MTL.Buffer
+	buffer, glyph_buffer, image_buffer: ^MTL.Buffer
 	if len(p.instances) > 0 {
 		buffer = p.device->newBufferWithBytes(slice.to_bytes(p.instances[:]), {})
 	}
 	if len(p.glyph_instances) > 0 {
 		glyph_buffer = p.device->newBufferWithBytes(slice.to_bytes(p.glyph_instances[:]), {})
+	}
+	if len(p.image_instances) > 0 {
+		image_buffer = p.device->newBufferWithBytes(slice.to_bytes(p.image_instances[:]), {})
 	}
 	// The command buffer keeps what it encoded alive until it completes.
 	defer if buffer != nil {
@@ -352,6 +423,9 @@ paint :: proc(p: ^Painter, list: draw.Draw_List) {
 	}
 	defer if glyph_buffer != nil {
 		glyph_buffer->release()
+	}
+	defer if image_buffer != nil {
+		image_buffer->release()
 	}
 	for scissor in scissors {
 		encoder->setScissorRect(scissor)
@@ -362,7 +436,8 @@ paint :: proc(p: ^Painter, list: draw.Draw_List) {
 		encoder->drawPrimitives(.TriangleStrip, 0, 4, 1)
 		bound := Bound.None
 		for item in p.items {
-			if item.glyph {
+			switch item.kind {
+			case .Glyph:
 				g := p.glyph_instances[item.index]
 				if !overlaps(g.rect, scissor) {
 					continue
@@ -375,7 +450,20 @@ paint :: proc(p: ^Painter, list: draw.Draw_List) {
 				encoder->setFragmentTexture(p.page_textures[item.page.kind][item.page.index], 0)
 				p.counters.glyphs += 1
 				encoder->drawPrimitives(.TriangleStrip, 0, 4, 1, NS.UInteger(item.index))
-			} else {
+			case .Image:
+				if !touches_image(p.image_instances[item.index], scissor) {
+					continue
+				}
+				if bound != .Images {
+					encoder->setRenderPipelineState(p.image_pipeline)
+					encoder->setVertexBuffer(image_buffer, 0, 0)
+					encoder->setFragmentBuffer(image_buffer, 0, 0)
+					bound = .Images
+				}
+				encoder->setFragmentTexture(item.texture, 0)
+				p.counters.images += 1
+				encoder->drawPrimitives(.TriangleStrip, 0, 4, 1, NS.UInteger(item.index))
+			case .Quad:
 				q := p.instances[item.index]
 				if !touches(q, scissor) {
 					continue
@@ -394,6 +482,7 @@ paint :: proc(p: ^Painter, list: draw.Draw_List) {
 	encoder->endEncoding()
 	command->commit()
 	remember(p, command)
+	clear(&p.fresh)
 	p.counters.frames += 1
 
 	if p.attached {
@@ -429,7 +518,9 @@ scissor_rects :: proc(p: ^Painter, damage: []layout.Rect) -> [dynamic]MTL.Scisso
 build_instances :: proc(p: ^Painter, list: draw.Draw_List) {
 	clear(&p.instances)
 	clear(&p.glyph_instances)
+	clear(&p.image_instances)
 	clear(&p.items)
+	p.frame += 1
 	if p.text != nil {
 		atlas.begin_frame(&p.text.atlas)
 	}
@@ -439,7 +530,9 @@ build_instances :: proc(p: ^Painter, list: draw.Draw_List) {
 			add_quad(p, o)
 		case draw.Glyph_Run:
 			add_glyphs(p, o)
-		case draw.Path, draw.Image:
+		case draw.Image:
+			add_image(p, o)
+		case draw.Path:
 			p.counters.skipped += 1
 		}
 	}
@@ -456,7 +549,7 @@ add_quad :: proc(p: ^Painter, quad: draw.Quad) {
 	if c, clipped := quad.clip.?; clipped {
 		clip = {c.x * s, c.y * s, c.w * s, c.h * s}
 	}
-	append(&p.items, Item{index = len(p.instances)})
+	append(&p.items, Item{kind = .Quad, index = len(p.instances)})
 	append(&p.instances, Instance {
 		rect         = {rect.x * s, rect.y * s, rect.w * s, rect.h * s},
 		clip         = clip,
@@ -497,9 +590,97 @@ add_glyphs :: proc(p: ^Painter, run: draw.Glyph_Run) {
 			}
 			rect = {x0, y0, x1 - x0, y1 - y0}
 		}
-		append(&p.items, Item{glyph = true, index = len(p.glyph_instances), page = g.slot.page})
+		append(&p.items, Item{kind = .Glyph, index = len(p.glyph_instances), page = g.slot.page})
 		append(&p.glyph_instances, Glyph_Instance{rect = rect, uv = uv, color = color})
 	}
+}
+
+// add_image adds the draw of image, uploading its bitmap first when the painter has no texture for its id. An image
+// whose bitmap is not width by height pixels, or that has no room in the texture budget, is skipped and counted.
+@(private)
+add_image :: proc(p: ^Painter, image: draw.Image) {
+	s := p.scale
+	if image.rect.w <= 0 || image.rect.h <= 0 || image.dest.w <= 0 || image.dest.h <= 0 {
+		return
+	}
+	texture, ok := image_texture(p, image)
+	if !ok {
+		p.counters.skipped += 1
+		return
+	}
+	clip := [4]f32{0, 0, f32(p.width), f32(p.height)}
+	if c, clipped := image.clip.?; clipped {
+		clip = {c.x * s, c.y * s, c.w * s, c.h * s}
+	}
+	append(&p.items, Item{kind = .Image, index = len(p.image_instances), texture = texture})
+	append(&p.image_instances, Image_Instance {
+		box    = {image.rect.x * s, image.rect.y * s, image.rect.w * s, image.rect.h * s},
+		dest   = {image.dest.x * s, image.dest.y * s, image.dest.w * s, image.dest.h * s},
+		clip   = clip,
+		radius = max(image.radius, 0) * s,
+	})
+}
+
+// image_texture is the texture of image's bitmap: the one the painter holds for its id, or a new one made and filled
+// from the bitmap. A new texture first drops the textures the frame has not used, least recently used first, until it
+// fits the budget, and is refused when it still does not.
+@(private)
+image_texture :: proc(p: ^Painter, image: draw.Image) -> (texture: ^MTL.Texture, ok: bool) {
+	if image.width <= 0 || image.height <= 0 || len(image.pixels) != image.width * image.height * 4 {
+		return nil, false
+	}
+	if held, found := &p.image_textures[image.id]; found {
+		held.used = p.frame
+		return held.texture, true
+	}
+	descriptor := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(PIXEL_FORMAT, NS.UInteger(image.width), NS.UInteger(image.height), true)
+	descriptor->setUsage({.ShaderRead})
+	descriptor->setStorageMode(.Shared)
+	texture = p.device->newTextureWithDescriptor(descriptor)
+	if texture == nil {
+		return nil, false
+	}
+	size := int(texture->allocatedSize())
+	if size > IMAGE_TEXTURE_BUDGET {
+		texture->release()
+		return nil, false
+	}
+	for p.image_bytes + size > IMAGE_TEXTURE_BUDGET || len(p.image_textures) >= images.MAX_ENTRIES {
+		if !evict_image_texture(p) {
+			texture->release()
+			return nil, false
+		}
+	}
+	region := MTL.Region {
+		size = {NS.UInteger(image.width), NS.UInteger(image.height), 1},
+	}
+	texture->replaceRegion(region, 0, raw_data(image.pixels), NS.UInteger(image.width * 4))
+	p.image_textures[image.id] = Image_Texture{texture = texture, used = p.frame}
+	p.image_bytes += size
+	p.counters.image_textures += 1
+	append(&p.fresh, texture)
+	return texture, true
+}
+
+// evict_image_texture drops the texture longest unused, and reports false when every texture was used by this frame.
+@(private)
+evict_image_texture :: proc(p: ^Painter) -> bool {
+	oldest: u64
+	found := false
+	for id, entry in p.image_textures {
+		if entry.used != p.frame && (!found || entry.used < p.image_textures[oldest].used) {
+			oldest, found = id, true
+		}
+	}
+	if !found {
+		return false
+	}
+	entry := p.image_textures[oldest]
+	p.image_bytes -= int(entry.texture->allocatedSize())
+	entry.texture->release()
+	delete_key(&p.image_textures, oldest)
+	p.counters.image_evictions += 1
+	return true
 }
 
 // remember keeps command as the one a page texture write must wait for.
@@ -571,6 +752,15 @@ upload :: proc(p: ^Painter, change: atlas.Change) {
 overlaps :: proc(rect: [4]f32, scissor: MTL.ScissorRect) -> bool {
 	return rect[0] < f32(scissor.x + scissor.width) && f32(scissor.x) < rect[0] + rect[2] &&
 		rect[1] < f32(scissor.y + scissor.height) && f32(scissor.y) < rect[1] + rect[3]
+}
+
+// touches_image is whether an image, with its one pixel of edge, can change a pixel of scissor.
+@(private)
+touches_image :: proc(q: Image_Instance, scissor: MTL.ScissorRect) -> bool {
+	x0, y0 := max(max(q.box[0], q.dest[0]) - 1, q.clip[0]), max(max(q.box[1], q.dest[1]) - 1, q.clip[1])
+	x1 := min(min(q.box[0] + q.box[2], q.dest[0] + q.dest[2]) + 1, q.clip[0] + q.clip[2])
+	y1 := min(min(q.box[1] + q.box[3], q.dest[1] + q.dest[3]) + 1, q.clip[1] + q.clip[3])
+	return x0 < f32(scissor.x + scissor.width) && f32(scissor.x) < x1 && y0 < f32(scissor.y + scissor.height) && f32(scissor.y) < y1
 }
 
 // touches is whether a quad, with its one pixel of edge, can change a pixel of scissor.

@@ -28,7 +28,7 @@ import (
 
 // ABIMajor and ABIMinor are the view tree version this package speaks.
 // Minor 1 added the icon button kind and the icon prop.
-// Minor 2 added the time prop of a card, and the table and table row kinds and the columns and header props.
+// Minor 2 added the time prop of a card, the table and table row kinds and the columns and header props, and the image kind with the image, fit, mask, width, and height props.
 const (
 	ABIMajor uint16 = 1
 	ABIMinor uint16 = 2
@@ -81,6 +81,10 @@ const (
 	// The table counts cells from the left; a row with fewer cells than columns leaves the rest empty.
 	// PropHeader set to 1 makes the row a header row.
 	KindTableRow
+	// KindImage is a bitmap the shell decodes from PropImage and draws in a PropWidth by PropHeight box. Its text is
+	// the accessible label and is never drawn. PropImage must hold at least one byte; an image with no bytes is
+	// rejected. Bytes that are present and do not decode as PNG or JPEG draw a placeholder, not an error.
+	KindImage
 )
 
 // PropType is the type of one prop value.
@@ -114,6 +118,24 @@ const (
 	PropColumns
 	// PropHeader is 1 on a table row that is a header row and 0 on one that is not.
 	PropHeader
+	// PropImage is the encoded PNG or JPEG bytes of an image, from one byte to ImageMaxBytes. An image without it is rejected.
+	PropImage
+	// PropFit is the ImageFit of an image. An image without it is FitContain.
+	PropFit
+	// PropMask is the ImageMask of an image. An image without it is MaskNone.
+	PropMask
+	// PropWidth and PropHeight are the size of an image's box in points, each from 1 to ImageMaxSide.
+	// The box shrinks, keeping its proportions, to the width its parent has.
+	PropWidth
+	PropHeight
+)
+
+// The image limits, which the shell and the SDK share.
+const (
+	// ImageMaxBytes is the most encoded bytes one image carries.
+	ImageMaxBytes = 128 << 10
+	// ImageMaxSide is the longest side of an image's box, in points.
+	ImageMaxSide = 256
 )
 
 // StatusState is the state a status node reports.
@@ -219,6 +241,32 @@ func decodeColumn(b []byte) Column {
 	}
 }
 
+// ImageFit is how an image's bitmap fills its box.
+type ImageFit uint32
+
+// The image fits. Zero is never a fit.
+const (
+	// FitContain scales the bitmap, keeping its proportions, to the largest size that fits inside the box and centers it.
+	FitContain ImageFit = iota + 1
+	// FitCover scales the bitmap, keeping its proportions, to the smallest size that covers the box and crops the rest.
+	FitCover
+	// FitFill stretches the bitmap to the box.
+	FitFill
+)
+
+// ImageMask is the shape an image's box is cut to.
+type ImageMask uint32
+
+// The image masks. Zero is never a mask.
+const (
+	// MaskNone leaves the box square.
+	MaskNone ImageMask = iota + 1
+	// MaskRounded rounds the box's corners by the host's image radius.
+	MaskRounded
+	// MaskCircle rounds the box's corners by half its shorter side, so a square box is a circle.
+	MaskCircle
+)
+
 // DecodeErrorKind is why a tree was refused.
 type DecodeErrorKind uint8
 
@@ -256,6 +304,9 @@ const (
 	DecodeInvalidTime
 	// DecodeInvalidTable is a PropColumns that is not a whole number of valid columns, or a PropHeader other than 0 or 1.
 	DecodeInvalidTable
+	// DecodeInvalidImage is an image without a PropWidth and PropHeight inside 1 to ImageMaxSide, with no PropImage
+	// bytes or more than ImageMaxBytes of them, or any PropFit or PropMask value this version does not know.
+	DecodeInvalidImage
 )
 
 // Scalar is a fixed-size field type.
@@ -336,7 +387,12 @@ type Schema struct {
 	Aligns     []Member
 	Overflows  []Member
 	WidthKinds []Member
+	Fits       []Member
+	Masks      []Member
 	Errors     []Member
+	// ImageMaxBytes and ImageMaxSide are the image limits the decoders enforce.
+	ImageMaxBytes uint32
+	ImageMaxSide  uint32
 }
 
 var kindDefs = []KindDef{
@@ -352,6 +408,7 @@ var kindDefs = []KindDef{
 	{Name: "IconButton", Value: KindIconButton, Interactive: true},
 	{Name: "Table", Value: KindTable},
 	{Name: "TableRow", Value: KindTableRow},
+	{Name: "Image", Value: KindImage},
 }
 
 var propDefs = []PropDef{
@@ -364,6 +421,11 @@ var propDefs = []PropDef{
 	{Name: "Time", ID: PropTime, Type: TypeString},
 	{Name: "Columns", ID: PropColumns, Type: TypeBytes},
 	{Name: "Header", ID: PropHeader, Type: TypeU32},
+	{Name: "Image", ID: PropImage, Type: TypeBytes},
+	{Name: "Fit", ID: PropFit, Type: TypeU32},
+	{Name: "Mask", ID: PropMask, Type: TypeU32},
+	{Name: "Width", ID: PropWidth, Type: TypeU32},
+	{Name: "Height", ID: PropHeight, Type: TypeU32},
 }
 
 var errorDefs = []Member{
@@ -382,6 +444,7 @@ var errorDefs = []Member{
 	{Name: "InvalidIcon", Value: uint64(DecodeInvalidIcon)},
 	{Name: "InvalidTime", Value: uint64(DecodeInvalidTime)},
 	{Name: "InvalidTable", Value: uint64(DecodeInvalidTable)},
+	{Name: "InvalidImage", Value: uint64(DecodeInvalidImage)},
 }
 
 // ViewTreeSchema is the view tree encoding the generator and the Go codec share.
@@ -437,6 +500,18 @@ func ViewTreeSchema() Schema {
 			{Name: "Flex", Value: uint64(WidthFlex)},
 			{Name: "Fixed", Value: uint64(WidthFixed)},
 		},
-		Errors: errorDefs,
+		Fits: []Member{
+			{Name: "Contain", Value: uint64(FitContain)},
+			{Name: "Cover", Value: uint64(FitCover)},
+			{Name: "Fill", Value: uint64(FitFill)},
+		},
+		Masks: []Member{
+			{Name: "None", Value: uint64(MaskNone)},
+			{Name: "Rounded", Value: uint64(MaskRounded)},
+			{Name: "Circle", Value: uint64(MaskCircle)},
+		},
+		Errors:        errorDefs,
+		ImageMaxBytes: ImageMaxBytes,
+		ImageMaxSide:  ImageMaxSide,
 	}
 }

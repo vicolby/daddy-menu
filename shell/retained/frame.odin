@@ -3,6 +3,7 @@ package retained
 import "core:math"
 import abi "../abi"
 import "../draw"
+import "../images"
 import "../kit"
 import "../layout"
 import "../tokens"
@@ -29,6 +30,10 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		return false
 	}
 	assert(scale > 0 && scale < max(f32))
+	if s.pictures != nil {
+		// What the last frame's painter read may be evicted now, and what this frame reads stays until the next.
+		images.begin_frame(s.pictures)
+	}
 	prepare(s)
 	for r in s.damage {
 		x0 := math.floor(r.x * scale) / scale
@@ -44,7 +49,7 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		}
 		column, bounded := column_rect(s, s.top_next_h)
 		for e in s.order {
-			emit_entry(e, list.damage[:], list, column if bounded else nil)
+			emit_entry(e, list.damage[:], list, column if bounded else nil, s.pictures)
 		}
 		s.counters.frames += 1
 		s.counters.ops += len(list.ops)
@@ -225,6 +230,9 @@ can_splice :: proc(d: ^Diff, old, new: abi.Tree, root: int) -> bool {
 	}
 	o, found := d.old[new.nodes[root].key]
 	if !found || o != root || subtree_end(old, o) != subtree_end(new, root) {
+		return false
+	}
+	if old.nodes[o].kind == .Image || new.nodes[root].kind == .Image {
 		return false
 	}
 	for p := new.nodes[root].parent; p != abi.ROOT_PARENT; p = new.nodes[p].parent {
@@ -491,7 +499,7 @@ commit :: proc(s: ^Store) {
 
 // emit_entry appends the ops of every node of e that touches damage, cut to column when the column is bounded.
 @(private)
-emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, column: Maybe(layout.Rect)) {
+emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, column: Maybe(layout.Rect), pictures: ^images.Cache) {
 	view := current(e).view
 	tree := layout_of(e)
 	for node, i in view.nodes {
@@ -507,14 +515,17 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 			}
 		}
 		first := len(list.ops)
-		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i))
+		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i), pictures)
 		clip := rect
 		if c, bounded := column.?; bounded {
 			clip = intersect(rect, c)
-			// The kit draws a node only with quads and glyph runs, and the runs below get the clip as they are added.
+			// The kit draws a node only with quads, images, and glyph runs, and the runs below get the clip as they are added.
 			for &op in list.ops[first:] {
-				if q, is_quad := &op.(draw.Quad); is_quad {
-					q.clip = intersect(q.clip.? or_else c, c)
+				#partial switch &o in op {
+				case draw.Quad:
+					o.clip = intersect(o.clip.? or_else c, c)
+				case draw.Image:
+					o.clip = intersect(o.clip.? or_else c, c)
 				}
 			}
 		}

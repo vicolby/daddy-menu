@@ -20,6 +20,12 @@ Spec :: struct {
 	// columns describes the columns of a table, and header marks a table row as the header.
 	columns: []abi.Column,
 	header:  bool,
+	// image, fit, mask, width, and height are an image node's picture bytes, fit and mask values, and box in points.
+	image:   []byte,
+	fit:     u32,
+	mask:    u32,
+	width:   u32,
+	height:  u32,
 }
 
 // encode makes view tree bytes in pre-order with Merkle hashes, as the SDK does.
@@ -49,6 +55,10 @@ encode :: proc(specs: []Spec) -> []byte {
 		for col in s.columns {
 			h = mix(h, u64(col.align) | u64(col.overflow) << 8 | u64(col.width_kind) << 16 | u64(transmute(u32)col.width) << 24)
 		}
+		for b in s.image {
+			h = mix(h, u64(b))
+		}
+		h = mix(h, u64(s.fit) | u64(s.mask) << 8 | u64(s.width) << 16 | u64(s.height) << 32)
 		for j in i + 1 ..< len(specs) {
 			if specs[j].parent == i {
 				h = mix(h, hashes[j])
@@ -117,6 +127,19 @@ encode :: proc(specs: []Spec) -> []byte {
 			prop(&props, .State, .U32)
 			put_u32(&props, s.state)
 			count += 1
+		case .Image:
+			prop(&props, .Image, .Bytes)
+			put_u32(&props, u32(len(s.image)))
+			append(&props, ..s.image)
+			prop(&props, .Fit, .U32)
+			put_u32(&props, s.fit)
+			prop(&props, .Mask, .U32)
+			put_u32(&props, s.mask)
+			prop(&props, .Width, .U32)
+			put_u32(&props, s.width)
+			prop(&props, .Height, .U32)
+			put_u32(&props, s.height)
+			count += 5
 		}
 		put_u64(&out, s.key)
 		append(&out, u8(s.kind))

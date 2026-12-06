@@ -7,6 +7,7 @@ import "core:os"
 import "core:testing"
 import abi "../../shell/abi"
 import "../../shell/atlas"
+import "../../shell/images"
 import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/metal"
@@ -22,6 +23,9 @@ import "../treegen"
 
 // ERROR_CARD_FRAME is that widget_tree, written by the core's build-failure path.
 ERROR_CARD_FRAME :: #load("testdata/kit-host-error.frame")
+
+// KIT_PICTURE is the picture of the image scene: a blue ground, a yellow disc, and a red left edge, 64 by 48.
+KIT_PICTURE :: #load("../images/testdata/kit-source.png")
 
 // KIT_WIDTH and KIT_HEIGHT are the canvas of a scene, wide enough that a card's text is not cut off.
 KIT_WIDTH :: f32(240)
@@ -80,6 +84,16 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 				{key = 12, kind = .Text, parent = 10, text = "Solo"},
 				{key = 13, kind = .Text, parent = 10, text = "1"},
 				{key = 14, kind = .Status, parent = 10, state = u32(abi.Status_State.Stale), text = "Stale"},
+			}
+		case .Image:
+			// One picture in each fit and mask, and one whose bytes are no picture, which draws its placeholder.
+			specs = {
+				{key = 1, kind = .Column, parent = -1},
+				{key = 2, kind = .Row, parent = 0},
+				{key = 3, kind = .Image, parent = 1, text = "Contained", image = KIT_PICTURE, fit = u32(abi.Image_Fit.Contain), mask = u32(abi.Image_Mask.None), width = 48, height = 48},
+				{key = 4, kind = .Image, parent = 1, text = "Avatar", image = KIT_PICTURE, fit = u32(abi.Image_Fit.Cover), mask = u32(abi.Image_Mask.Circle), width = 48, height = 48},
+				{key = 5, kind = .Image, parent = 1, text = "Stretched", image = KIT_PICTURE, fit = u32(abi.Image_Fit.Fill), mask = u32(abi.Image_Mask.Rounded), width = 48, height = 48},
+				{key = 6, kind = .Image, parent = 1, text = "Broken", image = transmute([]byte)string("not a picture"), fit = u32(abi.Image_Fit.Cover), mask = u32(abi.Image_Mask.Rounded), width = 48, height = 48},
 			}
 		case .Box, .Row, .Column, .Text, .Table_Row:
 			unreachable()
@@ -199,6 +213,10 @@ expect_kit_reference :: proc(t: ^testing.T, text: ^atlas.Text, scene: Scene, sca
 	store: retained.Store
 	retained.init(&store, layout.core_text_measurer(&text.shaper.styles), KIT_WIDTH)
 	defer retained.destroy(&store)
+	pictures: images.Cache
+	images.init(&pictures, images.imageio_decoder())
+	defer images.destroy(&pictures)
+	retained.set_images(&store, &pictures)
 	retained.set_visible(&store, true)
 	result, err := retained.put(&store, scene.name, scene.tree)
 	if !testing.expectf(t, result == .Stored, "%s: tree rejected: %v", scene.name, err) {

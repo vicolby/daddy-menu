@@ -257,3 +257,54 @@ leaf_roots_show_both_marks_without_losing_the_original_node :: proc(t: ^testing.
 		}
 	}
 }
+
+@(test)
+image_roots_show_marks_before_and_after_their_tree_arrives :: proc(t: ^testing.T) {
+	source := encode({{
+		key = 42, kind = .Image, parent = -1, text = "Acme logo", image = LOGO,
+		width = 48, height = 24, fit = u32(abi.Image_Fit.Contain), mask = u32(abi.Image_Mask.None),
+	}})
+	defer delete(source)
+	for label in ([?]string{kit.NOT_KEPT_NEW, kit.NOT_KEPT_EDITED}) {
+		for mark_first in ([?]bool{false, true}) {
+			f: Fixture
+			wide_setup(&f)
+			defer teardown(&f)
+			mark := retained.Mark{"clock", label}
+			if mark_first {
+				testing.expect(t, retained.set_marks(&f.store, {mark}))
+			}
+			put(t, &f, "clock", slice.clone(source))
+			if !mark_first {
+				testing.expect(t, paint(&f))
+			}
+			testing.expect_value(t, retained.set_marks(&f.store, {mark}), !mark_first)
+			testing.expect(t, paint(&f))
+			texts := drawn_texts(&f)
+			testing.expect_value(t, len(texts), 1)
+			testing.expect(t, slice.contains(texts[:], label))
+			delete(texts)
+			image, found := image_op(t, &f)
+			testing.expect(t, found)
+			testing.expect_value(t, image.rect.w, f32(48))
+			testing.expect_value(t, image.rect.h, f32(24))
+			testing.expect_value(t, image.width, 24)
+			testing.expect_value(t, image.height, 12)
+			badge := rect_of(t, &f, "clock", kit.MARK_KEY + 1)
+			testing.expect(t, badge.w > 0 && badge.h > 0)
+			testing.expect(t, image.rect.y >= badge.y + badge.h)
+			got, _ := retained.get(&f.store, "clock")
+			testing.expect_value(t, string(got), string(source))
+			testing.expect(t, retained.set_marks(&f.store, {}))
+			testing.expect(t, paint(&f))
+			texts = drawn_texts(&f)
+			testing.expect_value(t, len(texts), 0)
+			delete(texts)
+			image, found = image_op(t, &f)
+			testing.expect(t, found)
+			testing.expect_value(t, image.rect.y, f32(0))
+			testing.expect_value(t, image.rect.w, f32(48))
+			testing.expect_value(t, image.rect.h, f32(24))
+		}
+	}
+}

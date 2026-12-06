@@ -75,10 +75,20 @@ func (l *logSink) text() string {
 	return strings.Join(l.lines, "")
 }
 
-// newHost returns a host over a fresh state directory, with deadlines wide enough for a loaded CI machine
-// unless the test shrinks them.
+// newHost returns a host over a fresh state directory. Instantiation of a real
+// module is not what these tests measure, and the architecture's 50ms limit is
+// only there to cut off a hung init. A caller that leaves instantiate unset gets
+// two seconds, which still fails a hang and survives a loaded CI runner. A
+// deadline the test sets, including a tighter instantiate limit, is left as given.
+// Every other unset deadline stays at the architecture default.
 func newHost(t *testing.T, cfg exthost.Config) (*exthost.Host, string) {
 	t.Helper()
+	if cfg.Deadlines == nil {
+		cfg.Deadlines = map[string]exthost.Deadline{}
+	}
+	if _, set := cfg.Deadlines[exthost.Instantiate]; !set {
+		cfg.Deadlines[exthost.Instantiate] = exthost.Deadline{Hard: 2 * time.Second}
+	}
 	stateDir := t.TempDir()
 	return hostIn(t, stateDir, cfg), stateDir
 }

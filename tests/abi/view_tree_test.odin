@@ -16,6 +16,7 @@ Valid_Fixture :: struct {
 valid_fixtures := [?]Valid_Fixture {
 	{"card_time", #load("testdata/valid/card_time.bin"), #load("testdata/valid/card_time.dump", string)},
 	{"icon_button", #load("testdata/valid/icon_button.bin"), #load("testdata/valid/icon_button.dump", string)},
+	{"image", #load("testdata/valid/image.bin"), #load("testdata/valid/image.dump", string)},
 	{"root_only", #load("testdata/valid/root_only.bin"), #load("testdata/valid/root_only.dump", string)},
 	{"table", #load("testdata/valid/table.bin"), #load("testdata/valid/table.dump", string)},
 	{"unknown_minor", #load("testdata/valid/unknown_minor.bin"), #load("testdata/valid/unknown_minor.dump", string)},
@@ -85,6 +86,7 @@ schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, u8(abi.Node_Kind.Icon_Button) == 10)
 	testing.expect(t, u8(abi.Node_Kind.Table) == 11)
 	testing.expect(t, u8(abi.Node_Kind.Table_Row) == 12)
+	testing.expect(t, u8(abi.Node_Kind.Image) == 13)
 	testing.expect(t, u16(abi.Prop_Id.Columns) == 8)
 	testing.expect(t, u16(abi.Prop_Id.Header) == 9)
 	testing.expect(t, abi.COLUMN_SIZE == 7)
@@ -92,8 +94,16 @@ schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, u8(abi.Column_Overflow.Wrap) == 1 && u8(abi.Column_Overflow.Truncate) == 2)
 	testing.expect(t, u8(abi.Column_Width.Flex) == 1 && u8(abi.Column_Width.Fixed) == 2)
 	testing.expect(t, u16(abi.Prop_Id.Icon) == 6)
-	testing.expect(t, u32(abi.Icon.Refresh) == 1)
 	testing.expect(t, u16(abi.Prop_Id.Time) == 7)
+	testing.expect(t, u16(abi.Prop_Id.Image) == 10)
+	testing.expect(t, u16(abi.Prop_Id.Fit) == 11)
+	testing.expect(t, u16(abi.Prop_Id.Mask) == 12)
+	testing.expect(t, u16(abi.Prop_Id.Width) == 13)
+	testing.expect(t, u16(abi.Prop_Id.Height) == 14)
+	testing.expect(t, u32(abi.Image_Fit.Contain) == 1 && u32(abi.Image_Fit.Cover) == 2 && u32(abi.Image_Fit.Fill) == 3)
+	testing.expect(t, u32(abi.Image_Mask.None) == 1 && u32(abi.Image_Mask.Rounded) == 2 && u32(abi.Image_Mask.Circle) == 3)
+	testing.expect(t, abi.IMAGE_MAX_BYTES == 128 * 1024 && abi.IMAGE_MAX_SIDE == 256)
+	testing.expect(t, u32(abi.Icon.Refresh) == 1)
 	testing.expect(t, u16(abi.Prop_Id.Handler) == 4)
 	testing.expect(t, u32(abi.Status_State.Stale) == 4)
 }
@@ -121,6 +131,28 @@ golden_malformed :: proc(t: ^testing.T) {
 		got := error_name(err.kind)
 		defer delete(got)
 		testing.expectf(t, got == want, "%s: got %s", fixture.name, got)
+	}
+}
+
+// An image carries at most IMAGE_MAX_BYTES, and the generated decoder counts the bytes, not the node.
+@(test)
+image_bytes_over_the_cap_are_refused :: proc(t: ^testing.T) {
+	for extra in 0 ..= 1 {
+		data := make([dynamic]byte)
+		defer delete(data)
+		append(&data, 1, 0, 2, 0, 1, 0, 0, 0)
+		append(&data, 1, 0, 0, 0, 0, 0, 0, 0, u8(abi.Node_Kind.Image), 255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0)
+		append(&data, u8(abi.Prop_Id.Image), 0, u8(abi.Prop_Type.Bytes))
+		n := abi.IMAGE_MAX_BYTES + extra
+		append(&data, u8(n), u8(n >> 8), u8(n >> 16), 0)
+		resize(&data, len(data) + n)
+		for id in ([?]abi.Prop_Id{.Width, .Height}) {
+			append(&data, u8(id), 0, u8(abi.Prop_Type.U32), 8, 0, 0, 0)
+		}
+		// The prop count above says 3: the bytes, the width, and the height.
+		tree, err := abi.decode(data[:])
+		defer abi.destroy(tree)
+		testing.expectf(t, err.kind == (abi.Decode_Error_Kind.None if extra == 0 else .Invalid_Image), "%d extra: %v", extra, err)
 	}
 }
 

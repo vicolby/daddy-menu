@@ -260,9 +260,9 @@ a_failed_turn_shows_the_sanitized_reason_and_keeps_the_text_for_a_retry :: proc(
 	type(&r, "add a clock")
 	_ = composer.submit(&r.c)
 	accepted(&r)
-	composer.apply(&r.c, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = "the agent failed: Claude Code is not signed in"})
+	composer.apply(&r.c, wire.Turn_Result{outcome = wire.OUTCOME_FAILED, detail = "Claude Code is not signed in"})
 	testing.expect_value(t, composer.state(&r.c), composer.State.Idle)
-	status_is(t, &r, "Failed: the agent failed: Claude Code is not signed in", .Failed)
+	status_is(t, &r, "Failed: Claude Code is not signed in", .Failed)
 	testing.expect_value(t, textfield.display(&r.c.field), "add a clock")
 	testing.expect(t, composer.can_submit(&r.c))
 }

@@ -11,5 +11,3 @@ Rules that always hold:
 - A refresh action is the card's refresh icon button, never a text button labeled Refresh. `AGENTS.md` says how.
 - Add only the widget the request asks for.
 - Say plainly what you changed, and say so when you could not verify something.
-
-The request follows.

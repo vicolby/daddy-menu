@@ -15,6 +15,8 @@ type waitingTitles struct {
 	release chan struct{}
 }
 
+func (b *waitingTitles) Known() map[string]string { return nil }
+
 func (b *waitingTitles) Titles(ctx context.Context, _ []string) map[string]string {
 	b.entered <- ctx
 	select {
@@ -140,5 +142,26 @@ func TestATitleIsOneCleanLineOfBoundedLength(t *testing.T) {
 	got = newRigTitled(t, book).turn("write weather/view/main.go package main")
 	if title := got.Changes[0].Title; title != "" {
 		t.Fatalf("a blank title became %q", title)
+	}
+}
+
+func TestAChangedExtensionCarriesTheTitleItHadWhenTheTurnBegan(t *testing.T) {
+	book := &titleBook{
+		known: map[string]string{"clock": "Clock", "uptime": "Uptime", "weather": "Weather from a removed widget"},
+		// The turn renamed the clock, and a removed extension is still known by the title it showed.
+		titles: map[string]string{"clock": "Big clock", "uptime": "Uptime", "weather": "Weather"},
+	}
+	r := newRigTitled(t, book)
+	writeFile(t, r.path("uptime/view/main.go"), "package main\n")
+	got := r.turn("write clock/view/main.go package main // big", "remove uptime", "write weather/view/main.go package main")
+
+	want := []wire.ChangeEntry{
+		{Surface: wire.SurfaceExtension, Name: "clock", Title: "Big clock", Before: "Clock", Kind: wire.ChangeUpdated},
+		{Surface: wire.SurfaceExtension, Name: "uptime", Title: "Uptime", Before: "Uptime", Kind: wire.ChangeRemoved},
+		// A created extension had no widget when the turn began, whatever an earlier one of that name showed.
+		{Surface: wire.SurfaceExtension, Name: "weather", Title: "Weather", Kind: wire.ChangeCreated},
+	}
+	if !reflect.DeepEqual(got.Changes, want) {
+		t.Fatalf("changes %+v want %+v", got.Changes, want)
 	}
 }

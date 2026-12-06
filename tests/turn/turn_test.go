@@ -97,11 +97,19 @@ type rig struct {
 
 func newRig(t *testing.T) *rig { return newRigTitled(t, nil) }
 
-// titleBook is a turn.Titles that answers from a fixed table and records what it was asked.
+// titleBook is a turn.Titles that answers from a fixed table and records what it was asked. known is what it knows
+// before any lookup, as the titles the widgets showed when a turn begins.
 type titleBook struct {
 	mu     sync.Mutex
 	titles map[string]string
+	known  map[string]string
 	asked  [][]string
+}
+
+func (b *titleBook) Known() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.known
 }
 
 func (b *titleBook) Titles(_ context.Context, ids []string) map[string]string {
@@ -723,7 +731,8 @@ func TestFailureTextIsSanitized(t *testing.T) {
 		t.Skip("no home directory")
 	}
 	got := r.turn("fail cannot open " + r.workspace + "/weather/main.go or " + home + "/.ssh/id_rsa\x07")
-	want := "the agent failed: cannot open weather/main.go or ~/.ssh/id_rsa"
+	// The composer already says the turn failed, so the reason is the whole detail.
+	want := "cannot open weather/main.go or ~/.ssh/id_rsa"
 	if got.Detail != want {
 		t.Fatalf("detail %q want %q", got.Detail, want)
 	}

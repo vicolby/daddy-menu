@@ -403,14 +403,14 @@ var specTurnSubmit = []byte{
 }
 
 // specTurnResult is a changed outcome with one created extension "a" titled "A", both actions available, and no detail:
-// length 25, kind 5, outcome 1, one change (surface 1, name length 1 and "a", title length 1 and "A", kind 1), can keep 1,
-// can undo 1, detail length 0.
+// length 29, kind 5, outcome 1, one change (surface 1, name length 1 and "a", title length 1 and "A", kind 1, before
+// length 0), can keep 1, can undo 1, detail length 0.
 var specTurnResult = []byte{
-	25, 0, 0, 0,
+	29, 0, 0, 0,
 	5, 0,
 	1,
 	1, 0, 0, 0,
-	1, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'A', 1,
+	1, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'A', 1, 0, 0, 0, 0,
 	1, 1,
 	0, 0, 0, 0,
 }
@@ -622,7 +622,7 @@ func TestListCountIsBoundedBeforeAllocation(t *testing.T) {
 }
 
 func TestSessionChangesWireContract(t *testing.T) {
-	want := []byte{17, 0, 0, 0, 15, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 1}
+	want := []byte{21, 0, 0, 0, 15, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 1, 0, 0, 0, 0}
 	msg := wire.SessionChanges{Changes: []wire.ChangeEntry{{Surface: wire.SurfaceExtension, Name: "a", Kind: wire.ChangeCreated}}}
 	var out bytes.Buffer
 	if err := wire.Write(&out, msg); err != nil {

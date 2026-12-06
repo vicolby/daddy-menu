@@ -28,6 +28,9 @@ type Titles interface {
 	// Titles returns the display title of each of the extensions ids names that has one. An extension the source does
 	// not know, or whose widget has no title, is left out.
 	Titles(ctx context.Context, ids []string) map[string]string
+	// Known returns the display title of each extension whose widget the source has seen with one, without waiting
+	// for a build. A turn takes it before the agent starts, as the titles the widgets showed when it began.
+	Known() map[string]string
 }
 
 // Config is what a Runner needs.
@@ -67,6 +70,8 @@ type Runner struct {
 	pending   changesession.Session
 	active    changesession.Session
 	sessionID string
+	// undone records an Undo whose reminder has not been acknowledged by a returned session ID.
+	undone bool
 }
 
 // New returns a Runner with no turn running.
@@ -142,6 +147,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		err = r.cfg.Widgets.BeginTurn(agentCtx)
 	}
 	var end agent.End
+	var before map[string]string
 	if err != nil {
 		end = agent.End{Reason: agent.StopFailed, Error: err.Error()}
 	} else {
@@ -149,8 +155,13 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.active = session
 		r.send(wire.TurnStatus{State: wire.TurnAccepted})
 		sessionID := r.sessionID
+		before = r.known()
+		prompt := guidance.Prompt()
+		if r.undone {
+			prompt = guidance.AfterUndo()
+		}
 		r.mu.Unlock()
-		end = r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: guidance.Prompt()}, func(u agent.Update) {
+		end = r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: prompt}, func(u agent.Update) {
 			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
 		})
 	}
@@ -165,7 +176,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	for _, c := range changes {
 		result.Changes = append(result.Changes, entry(c))
 	}
-	r.title(ctx, result.Changes)
+	r.title(ctx, result.Changes, before)
 	switch {
 	case changesErr != nil:
 		// The session cannot say what changed, so the turn says nothing about it and leaves the user the choice.
@@ -187,7 +198,9 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.pending = session
 	}
 	if end.SessionID != "" {
+		// A returned session ID acknowledges the prompt, so the Undo reminder no longer needs retrying.
 		r.sessionID = end.SessionID
+		r.undone = false
 	}
 	if r.stopped {
 		result.Outcome = wire.OutcomeStopped
@@ -204,9 +217,18 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	r.mu.Unlock()
 }
 
+// known is the display title of each extension's widget as the turn begins, or nil without a title source.
+func (r *Runner) known() map[string]string {
+	if r.cfg.Titles == nil {
+		return nil
+	}
+	return r.cfg.Titles.Known()
+}
+
 // title waits for each changed extension's rendered display title. An extension without a known title uses its id.
-// The core's lifetime bounds the lookup: Stop cancels the agent, not the builds that name its partial changes.
-func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
+// An extension the turn updated or removed is also named by the title in before, the one its widget showed when the
+// turn began. The core's lifetime bounds the lookup: Stop cancels the agent, not the builds that name its partial changes.
+func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry, before map[string]string) {
 	if r.cfg.Titles == nil {
 		return
 	}
@@ -223,6 +245,9 @@ func (r *Runner) title(ctx context.Context, changes []wire.ChangeEntry) {
 	for i, c := range changes {
 		if c.Surface == wire.SurfaceExtension {
 			changes[i].Title = cleanTitle(titles[c.Name])
+			if c.Kind != wire.ChangeCreated {
+				changes[i].Before = cleanTitle(before[c.Name])
+			}
 		}
 	}
 }
@@ -250,15 +275,19 @@ func (r *Runner) stop() {
 	}
 }
 
+// failureDetail is why a turn did not finish. The shell already labels it as failed, so a failure's own reason stands
+// alone, and only a refusal, or a failure with no reason, says so in words.
 func (r *Runner) failureDetail(end agent.End) string {
-	detail := "the agent failed"
-	if end.Reason == agent.StopRefused {
-		detail = "the agent refused the request"
+	text := r.clean.clean(end.Error)
+	switch {
+	case end.Reason == agent.StopRefused && text != "":
+		return "the agent refused the request: " + text
+	case end.Reason == agent.StopRefused:
+		return "the agent refused the request"
+	case text != "":
+		return text
 	}
-	if text := r.clean.clean(end.Error); text != "" {
-		detail += ": " + text
-	}
-	return detail
+	return "the agent failed"
 }
 
 func (r *Runner) change(action uint8) {
@@ -287,6 +316,8 @@ func (r *Runner) change(action uint8) {
 		if !result.Open {
 			r.mu.Lock()
 			r.pending = nil
+			// A successful Undo requires a reminder; Keep must preserve one still awaiting acknowledgment.
+			r.undone = r.undone || (action == wire.ActionUndo && err == nil)
 			r.mu.Unlock()
 		}
 	}

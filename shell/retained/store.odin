@@ -8,6 +8,7 @@
 // the last widget list, the built-in column rule; a widget the list does not name follows the listed ones, ordered by id.
 // A widget the list names before its first tree arrives holds the loading tree from the kit, so the column never has a
 // blank where a widget is. set_host_state shows a host state until that widget's next tree.
+// A column taller than the window scrolls with scroll_by, under the region above it, which stays in place.
 // set_core_state shows a banner above the column while the core is restarting or down, and every widget keeps its last tree
 // under it. The store outlives the wire, so a restarted core's launch render replaces trees in place: its widget list
 // drops what the new core no longer has, and the banner clears once every listed widget has a launch result.
@@ -96,6 +97,13 @@ Store :: struct {
 	m:          layout.Measurer,
 	core:       Core_State,
 	width:      f32,
+	// height is the window's, which the column scrolls in, and zero for a window as tall as the column.
+	height:     f32,
+	// scroll is how far the column is moved up under the region above it, at most scroll_max, which the last prepared
+	// frame measured. scroll_painted is the scroll last painted.
+	scroll:         f32,
+	scroll_max:     f32,
+	scroll_painted: f32,
 	visible:    bool,
 	pointer_x, pointer_y: f32,
 	counters:   Counters,
@@ -107,6 +115,9 @@ Store :: struct {
 	// marks is the label of the badge each widget carries because its change is not decided yet. A mark outlives the
 	// widget's tree, so a widget whose tree has not come yet is marked when it does.
 	marks:      map[string]string,
+	// reveal is the widget every prepared frame keeps in view, because it gained a mark, until the user scrolls or
+	// another widget gains one, and empty for none.
+	reveal:     string,
 	// vacated is where removed widgets were painted, which the next frame clears.
 	vacated:    [dynamic]layout.Rect,
 	// force_full repaints everything in the next frame, as when a window comes back.
@@ -128,7 +139,7 @@ Store :: struct {
 init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
 	s^ = Store {
 		m     = m,
-		width = sane_width(width),
+		width = sane_length(width),
 	}
 }
 
@@ -153,6 +164,7 @@ destroy :: proc(s: ^Store) {
 		delete(label)
 	}
 	delete(s.marks)
+	delete(s.reveal)
 	delete(s.vacated)
 	delete(s.damage)
 	s^ = {}
@@ -377,7 +389,9 @@ core_state :: proc(s: ^Store) -> Core_State {
 remove :: proc(s: ^Store, widget: string) -> bool {
 	e := s.entries[widget] or_return
 	if e.has_base {
-		append(&s.vacated, layout.Rect{0, e.y, s.width, e.base_layout.nodes[0].rect.h})
+		vacated := e.base_layout.nodes[0].rect
+		vacated.y += e.y
+		append(&s.vacated, vacated)
 	}
 	delete_key(&s.entries, widget)
 	for other, i in s.order {
@@ -461,6 +475,10 @@ Mark :: struct {
 // and reports whether any widget's badge changed. marks replaces the previous ones whole, and its strings are copied.
 // A widget's tree is drawn with its mark added, whether the tree is the core's or a host state's, and it is the core's tree
 // that get returns. A mark for a widget that has no tree yet waits for its first one.
+// The topmost widget that gains a mark is scrolled into view in the next frame the window shows, so the change the user
+// is asked to keep or undo is in sight, and it stays in view as trees arrive and change until the user scrolls or another
+// widget gains a mark. Losing its mark does not let it go, since Undo restores the widget the user was looking at. A
+// mark that stays leaves the column where the user scrolled it.
 set_marks :: proc(s: ^Store, marks: []Mark) -> (changed: bool) {
 	next := make(map[string]string, context.temp_allocator)
 	for m in marks {
@@ -480,6 +498,27 @@ set_marks :: proc(s: ^Store, marks: []Mark) -> (changed: bool) {
 	}
 	if len(touched) == 0 {
 		return false
+	}
+	reveal, reveal_at := "", max(int)
+	for widget, label in next {
+		if before, had := s.marks[widget]; had && before == label {
+			continue
+		}
+		// A widget without a tree yet counts as below every widget that has one.
+		at := len(s.order)
+		for e, i in s.order {
+			if e.id == widget {
+				at = i
+				break
+			}
+		}
+		if at < reveal_at || (at == reveal_at && widget < reveal) {
+			reveal, reveal_at = widget, at
+		}
+	}
+	if reveal != "" {
+		delete(s.reveal)
+		s.reveal = strings.clone(reveal)
 	}
 	for widget, label in s.marks {
 		delete(widget)
@@ -559,7 +598,7 @@ set_visible :: proc(s: ^Store, visible: bool) {
 
 // set_width sets the width every widget is laid out in. A new width lays every widget out again in the next frame.
 set_width :: proc(s: ^Store, width: f32) {
-	next := sane_width(width)
+	next := sane_length(width)
 	if s.width == next {
 		return
 	}
@@ -569,6 +608,40 @@ set_width :: proc(s: ^Store, width: f32) {
 	}
 	s.force_full = true
 	invalidate(s)
+}
+
+// set_height sets the height of the window the column of widgets scrolls in. Zero is a window as tall as the column,
+// which then never scrolls.
+set_height :: proc(s: ^Store, height: f32) {
+	next := sane_length(height)
+	if s.height == next {
+		return
+	}
+	s.height = next
+	s.force_full = true
+	invalidate(s)
+}
+
+// scroll_by moves the column of widgets delta points further along, so a positive delta shows what is below. It moves
+// only while a window is visible and only as far as the column reaches past the window's bottom edge, keeping an inset
+// under the last widget. It reports whether the column moved, and a frame is due when it did.
+scroll_by :: proc(s: ^Store, delta: f32) -> bool {
+	if !s.visible || delta != delta {
+		return false
+	}
+	// The user moves the column from what the window shows, so a marked widget no longer holds it.
+	delete(s.reveal)
+	s.reveal = ""
+	prepare(s)
+	next := clamp(s.scroll + delta, 0, s.scroll_max)
+	if next == s.scroll {
+		return false
+	}
+	s.scroll = next
+	// Moving the column changes where widgets are, not their layouts, so only the placement is prepared again.
+	clear(&s.damage)
+	s.prepared = false
+	return true
 }
 
 // set_top puts region above the column of widgets, in place of the one there. A zero Top has none. The next frame lays
@@ -610,7 +683,7 @@ has_pending :: proc(s: ^Store) -> bool {
 	if s.force_full {
 		return len(s.order) > 0 || s.top.emit != nil
 	}
-	if s.top_dirty || top_height(s) != s.top_painted_h {
+	if s.top_dirty || top_height(s) != s.top_painted_h || s.scroll != s.scroll_painted {
 		return true
 	}
 	for e in s.order {
@@ -621,8 +694,8 @@ has_pending :: proc(s: ^Store) -> bool {
 	return false
 }
 
-// sane_width is width, or zero when it is negative or not finite, as layout treats it.
+// sane_length is length, or zero when it is negative or not finite, as layout treats a width.
 @(private)
-sane_width :: proc(width: f32) -> f32 {
-	return width if width > 0 && width < max(f32) else 0
+sane_length :: proc(length: f32) -> f32 {
+	return length if length > 0 && length < max(f32) else 0
 }

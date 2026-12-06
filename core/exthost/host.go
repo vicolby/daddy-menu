@@ -45,9 +45,9 @@ import (
 type Kind int
 
 const (
-	// KindView is a view module: log, clock, and invoke, nothing privileged.
+	// KindView is a view module: log, clock, invoke, and zone, nothing privileged.
 	KindView Kind = iota + 1
-	// KindServer is a server module: the privileged dm_server table: log, clock, HTTP, process exec, and filesystem read and write.
+	// KindServer is a server module with the privileged import table defined in sdk/abi/host.go.
 	KindServer
 )
 
@@ -273,7 +273,7 @@ func (h *Host) Load(ctx context.Context, wasm []byte, kind Kind, opts ...LoadOpt
 	}
 
 	life, cancelLife := context.WithCancel(h.life)
-	in := &Instance{host: h, compiled: compiled, log: lc.log, life: life, cancel: cancelLife}
+	in := &Instance{host: h, compiled: compiled, log: lc.log, life: life, cancel: cancelLife, zone: localZone()}
 	dl := h.deadlines[Instantiate]
 	callCtx, cancel := context.WithTimeout(context.WithValue(ctx, instanceKey{}, in), dl.Hard)
 	stop := context.AfterFunc(in.life, cancel)
@@ -437,12 +437,13 @@ func hostLog(ctx context.Context, m api.Module, ptr, n uint32) {
 
 func hostClock(context.Context) uint64 { return uint64(time.Now().UnixNano()) }
 
-// instantiateViewImports is the view kind's import table: log, clock, and invoke, and nothing privileged.
+// instantiateViewImports is the view kind's import table: log, clock, invoke, and zone, and nothing privileged.
 func instantiateViewImports(ctx context.Context, rt wazero.Runtime) error {
 	_, err := rt.NewHostModuleBuilder(abi.ModuleView).
 		NewFunctionBuilder().WithFunc(hostLog).Export("log").
 		NewFunctionBuilder().WithFunc(hostClock).Export("clock").
 		NewFunctionBuilder().WithFunc(hostInvoke).Export("invoke").
+		NewFunctionBuilder().WithFunc(hostZone).Export("zone").
 		Instantiate(ctx)
 	if err != nil {
 		return fmt.Errorf("instantiate %s: %w", abi.ModuleView, err)
@@ -455,7 +456,8 @@ func (h *Host) instantiateServerImports(ctx context.Context, rt wazero.Runtime) 
 	b := rt.NewHostModuleBuilder(abi.ModuleServer).
 		NewFunctionBuilder().WithFunc(hostLog).Export("log").
 		NewFunctionBuilder().WithFunc(hostClock).Export("clock").
-		NewFunctionBuilder().WithFunc(hostHTTP).Export("http")
+		NewFunctionBuilder().WithFunc(hostHTTP).Export("http").
+		NewFunctionBuilder().WithFunc(hostZone).Export("zone")
 	_, err := h.serverImports(b).Instantiate(ctx)
 	if err != nil {
 		return fmt.Errorf("instantiate %s: %w", abi.ModuleServer, err)

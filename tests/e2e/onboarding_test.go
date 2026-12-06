@@ -5,8 +5,12 @@ import "testing"
 func TestFreshOnboardingDescribesTheAlreadyOpenComposer(t *testing.T) {
 	d := startComposer(t)
 	waitForStarter(t, d)
-	requireDrawn(t, d, "Ask for a widget", "Describe the widget you want in plain English.")
-	if frame := fullFrame(t, d); drawListContains(frame, "Open the composer") {
+	requireDrawn(t, d, "Ask for a widget")
+	frame := fullFrame(t, d)
+	if want := "Describe the widget you want in plain English."; !drawListContains(frame, want) {
+		t.Fatalf("%q is not drawn:\n%s", want, frame)
+	}
+	if drawListContains(frame, "Open the composer") {
 		t.Fatalf("onboarding tells the user to open the already open composer:\n%s", frame)
 	}
 	if reply := d.do("type a clock widget"); reply != "ok" {

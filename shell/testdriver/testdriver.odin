@@ -28,6 +28,7 @@
 //	paste <quoted text>           paste escaped multiline text through the composer paste path
 //	selector <name>               run the AppKit text command selector
 //	scroll-composer <points>      scroll the field without moving the caret
+//	scroll <x> <y> <points>       wheel movement at a point of the popover: "ok moved" when the column of widgets moved, else "ok"
 //	click-composer <x> <y>        place the caret at a point in the visible field
 //	compose <text>                set the composer's marked text, an input method's composition in progress
 //	commit-compose, cancel-compose  commit or drop the composition
@@ -164,8 +165,9 @@ window :: proc(d: ^Driver) -> popover.Window {
 		data = d,
 		show = proc(data: rawptr) {
 			d := (^Driver)(data)
-			width, _, _ := d.popover.window.size(d)
+			width, height, _ := d.popover.window.size(d)
 			retained.set_width(&d.store, f32(width))
+			retained.set_height(&d.store, f32(height))
 			retained.set_visible(&d.store, true)
 			composer.set_focused(&d.composer, true)
 			popover.visibility_changed(d.popover, true)
@@ -263,7 +265,7 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		want_frame(d)
 	}
 	name, rest := split_word(command)
-	if (name == "paste" || name == "selector" || name == "scroll-composer") && !popover.is_visible(d.popover) {
+	if (name == "paste" || name == "selector" || name == "scroll-composer" || name == "scroll") && !popover.is_visible(d.popover) {
 		return {err = "the popover is not visible"}
 	}
 	switch name {
@@ -324,6 +326,20 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		}
 		composer.scroll_text(&d.composer, delta)
 		return {head = "ok"}
+	case "scroll":
+		point_x, after_x := split_word(rest)
+		point_y, points := split_word(after_x)
+		x, x_ok := strconv.parse_f32(point_x)
+		y, y_ok := strconv.parse_f32(point_y)
+		delta, delta_ok := strconv.parse_f32(points)
+		if !x_ok || !y_ok || !delta_ok {
+			return {err = "usage: scroll <x> <y> <points>"}
+		}
+		if !header.scroll(&d.header, &d.store, x, y, delta) {
+			return {head = "ok"}
+		}
+		want_frame(d)
+		return {head = "ok moved"}
 	case "click-composer":
 		point_x, point_y := split_word(rest)
 		x, x_ok := strconv.parse_f32(point_x)

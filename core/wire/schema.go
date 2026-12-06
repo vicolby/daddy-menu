@@ -145,19 +145,24 @@ type TurnStatus struct {
 // Kind reports the turn status frame kind.
 func (TurnStatus) Kind() uint16 { return KindTurnStatus }
 
-// MaxTitleRunes bounds a ChangeEntry's Title, which the core cuts to that many characters.
+// MaxTitleRunes bounds a ChangeEntry's Title and Before, which the core cuts to that many characters.
 const MaxTitleRunes = 60
 
 // ChangeEntry is one workspace surface a turn changed.
 // Name is the extension id for SurfaceExtension and the top-level entry name for every other surface.
 // In turn results, Title is the display title of the extension's widget as the core last rendered it, one clean line of at most
-// MaxTitleRunes characters. It is empty for every other surface and for an extension the core has no title for, and
-// the shell then names the change by Name.
+// MaxTitleRunes characters. It is empty for every other surface and for an extension the core has no title for.
+// The shell uses Title for pending and kept changes and for undone creations, falling back to Name.
+// Before is the display title the extension's widget showed when the turn began, cleaned the same way, for an extension
+// the turn updated or removed. The shell names undone updates and removals by Before, falling back to Name even when
+// Title is nonempty. Before is empty for a created extension, for every other surface, and when the core knew no title
+// for the widget then.
 type ChangeEntry struct {
 	Surface uint8
 	Name    string
 	Title   string
 	Kind    uint8
+	Before  string
 }
 
 // TurnResult is the core reporting what an accepted turn changed, derived from the change session's diff on disk.

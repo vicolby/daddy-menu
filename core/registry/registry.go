@@ -457,6 +457,20 @@ func cardTitle(tree []byte) string {
 	return ""
 }
 
+// Known snapshots the card titles last rendered by extension views, omitting empty titles and waiting for no build.
+// Removed extensions retain cached titles, so the result is not a list of current widgets.
+func (r *Registry) Known() map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]string, len(r.titles))
+	for id, title := range r.titles {
+		if title != "" {
+			out[id] = title
+		}
+	}
+	return out
+}
+
 // Titles returns the card title each of ids last rendered, leaving out an extension with none. It first makes the
 // registry match the workspace, so an extension the agent wrote a moment ago, before the watcher's batch arrived, is
 // built and titled, and one it removed is still known by the title it showed. A successful titleless render clears the

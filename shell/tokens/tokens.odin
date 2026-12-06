@@ -42,9 +42,12 @@ STATUS_RADIUS :: STATUS_DOT / 2
 // Card border width.
 CARD_BORDER :: f32(1)
 
-// The composer's field: its inset from the popover edge, the padding inside it, its corner radius, its border, the gap
-// between it and the status row under it, the width of the caret, and the thickness of the line under marked text.
-FIELD_INSET :: f32(8)
+// POPOVER_INSET is the inset of the popover's regions from the window edge, and the gap under each of them: the
+// composer's field, the Keep/Undo bar, and the column of widgets share one left and right edge.
+POPOVER_INSET :: f32(8)
+
+// The composer's field: the padding inside it, its corner radius, its border, the gap between it and the status row
+// under it, the width of the caret, and the thickness of the line under marked text.
 FIELD_PADDING_X :: f32(10)
 FIELD_PADDING_Y :: f32(6)
 FIELD_RADIUS :: f32(8)

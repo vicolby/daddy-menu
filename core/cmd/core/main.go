@@ -426,6 +426,19 @@ func (t *titleSource) set(reg *registry.Registry) {
 	})
 }
 
+// Known is the registry's titles without waiting for it, and none before the launch render has made it.
+func (t *titleSource) Known() map[string]string {
+	select {
+	case <-t.ready:
+	default:
+		return nil
+	}
+	if t.reg == nil {
+		return nil
+	}
+	return t.reg.Known()
+}
+
 func (t *titleSource) Titles(ctx context.Context, ids []string) map[string]string {
 	select {
 	case <-t.ready:

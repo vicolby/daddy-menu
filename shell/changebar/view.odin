@@ -31,7 +31,7 @@ geometry :: proc(b: ^Bar, top, width: f32) -> (g: Geometry) {
 	g.row_height = label.ascent + label.descent + label.leading
 	g.ascent = label.ascent
 
-	inset := tokens.FIELD_INSET
+	inset := tokens.POPOVER_INSET
 	g.card = layout.Rect{inset, top, max(width - 2 * inset, 0), 0}
 	g.text_x = g.card.x + tokens.FIELD_PADDING_X
 	g.inner_width = max(g.card.w - 2 * tokens.FIELD_PADDING_X, 0)
@@ -55,7 +55,7 @@ geometry :: proc(b: ^Bar, top, width: f32) -> (g: Geometry) {
 		y += height
 	}
 	g.card.h = y + tokens.FIELD_PADDING_Y - top
-	g.height = g.card.h + tokens.FIELD_INSET
+	g.height = g.card.h + tokens.POPOVER_INSET
 	return
 }
 

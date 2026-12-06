@@ -10,6 +10,7 @@ import "../../shell/kit"
 import "../../shell/layout"
 import "../../shell/retained"
 import "../../shell/session"
+import "../../shell/tokens"
 import "../../shell/wire"
 import "../treegen"
 
@@ -18,6 +19,10 @@ ERROR_CARD_FRAME :: #load("../metal/testdata/kit-host-error.frame")
 
 // Every code point is 10 wide and every line 10 tall.
 WIDTH :: f32(200)
+
+// Widgets are laid out in a column inset from both window edges.
+INSET :: tokens.POPOVER_INSET
+COLUMN :: WIDTH - 2 * INSET
 
 fixed := layout.Fixed_Measurer {
 	advance = 10,
@@ -187,10 +192,10 @@ the_first_frame_paints_every_widget_in_column_order :: proc(t: ^testing.T) {
 	// Each widget is a column of two 10-tall texts and a button 18 tall, with 8 between; widgets are 8 apart.
 	height := f32(10 + 8 + 10 + 8 + 18)
 	testing.expect_value(t, len(list.damage), 2)
-	testing.expect_value(t, list.damage[0], layout.Rect{0, 0, WIDTH, height})
-	testing.expect_value(t, list.damage[1], layout.Rect{0, height + 8, WIDTH, height})
-	testing.expect_value(t, rect_of(t, &f, "a", 1), layout.Rect{0, 0, WIDTH, height})
-	testing.expect_value(t, rect_of(t, &f, "b", 1), layout.Rect{0, height + 8, WIDTH, height})
+	testing.expect_value(t, list.damage[0], layout.Rect{INSET, 0, COLUMN, height})
+	testing.expect_value(t, list.damage[1], layout.Rect{INSET, height + 8, COLUMN, height})
+	testing.expect_value(t, rect_of(t, &f, "a", 1), layout.Rect{INSET, 0, COLUMN, height})
+	testing.expect_value(t, rect_of(t, &f, "b", 1), layout.Rect{INSET, height + 8, COLUMN, height})
 	texts := glyph_texts(list)
 	defer delete(texts)
 	testing.expect_value(t, texts[0], "ay")
@@ -257,15 +262,15 @@ spliced_status_dots_center_on_the_first_text_line :: proc(t: ^testing.T) {
 			}
 
 			bounds := rect_of(t, &f, "a", 4)
-			testing.expect_value(t, bounds, layout.Rect{0, 18, WIDTH, 20})
+			testing.expect_value(t, bounds, layout.Rect{INSET, 18, COLUMN, 20})
 			dots, lines := 0, 0
 			for op in f.rec.last.list.ops {
 				if quad, ok := op.(draw.Quad); ok && quad.fill == .Status_Stale {
 					dots += 1
-					testing.expect_value(t, quad.rect, layout.Rect{0, 19, 8, 8})
+					testing.expect_value(t, quad.rect, layout.Rect{INSET, 19, 8, 8})
 				}
 				if run, ok := op.(draw.Glyph_Run); ok && run.clip == bounds {
-					testing.expect_value(t, run.x, f32(14) if kind == .Status else f32(0))
+					testing.expect_value(t, run.x, INSET + (14 if kind == .Status else 0))
 					testing.expect_value(t, run.baseline, f32(26 + lines * 10))
 					testing.expect_value(t, run.text, text[lines * 2:][:1])
 					testing.expect(t, !run.ellipsis)
@@ -324,13 +329,13 @@ a_subtree_layout_matches_laying_the_whole_tree_out :: proc(t: ^testing.T) {
 @(test)
 fractional_damage_selects_every_neighbor_in_the_rounded_region :: proc(t: ^testing.T) {
 	box_starts := [3]f32{0, 21, 43}
-	row_starts := [3]f32{0, 37, 75}
+	row_starts := [3]f32{INSET, INSET + 37, INSET + 75}
 	for kind in ([?]abi.Node_Kind{.Box, .Row}) {
 		for scale in ([?]f32{1, 2}) {
 			for changed in 0 ..< 3 {
 				f: Fixture
 				measurer := layout.Fixed_Measurer{advance = 10, metrics = {ascent = 10.5, descent = 3}}
-				width: f32 = 73.5 if kind == .Box else 104.5
+				width: f32 = (73.5 if kind == .Box else 104.5) + 2 * INSET
 				retained.init(&f.store, layout.fixed_measurer(&measurer), width)
 				retained.set_visible(&f.store, true)
 				defer teardown(&f)
@@ -428,7 +433,7 @@ completed_subtree_work_is_counted_before_a_later_fallback :: proc(t: ^testing.T)
 		f: Fixture
 		setup(&f)
 		if kind == .Card {
-			retained.set_width(&f.store, 24)
+			retained.set_width(&f.store, 24 + 2 * INSET)
 		}
 		put(t, &f, "a", tree(kind, "one", "two"))
 		testing.expect(t, paint(&f))
@@ -555,6 +560,32 @@ reopening_repaints_everything_from_the_retained_layout :: proc(t: ^testing.T) {
 }
 
 @(test)
+widgets_sit_in_the_same_inset_column_as_the_composer_and_the_bar :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+
+	put(t, &f, "a", encode({
+		{key = 1, kind = .Card, parent = -1, text = "Title"},
+		{key = 2, kind = .Text, parent = 0, text = "body"},
+	}))
+	testing.expect(t, paint(&f))
+	card := rect_of(t, &f, "a", 1)
+	testing.expect_value(t, card.x, tokens.POPOVER_INSET)
+	testing.expect_value(t, card.w, WIDTH - 2 * tokens.POPOVER_INSET)
+	body := rect_of(t, &f, "a", 2)
+	testing.expect(t, body.x > card.x && body.x + body.w < card.x + card.w)
+	// The margin beside the column is not part of any widget.
+	_, hit := retained.hit_test(&f.store, tokens.POPOVER_INSET / 2, card.y + card.h / 2)
+	testing.expect(t, !hit)
+	for op in f.rec.last.list.ops {
+		if run, ok := op.(draw.Glyph_Run); ok {
+			testing.expect(t, run.x >= card.x && run.x + run.width <= card.x + card.w)
+		}
+	}
+}
+
+@(test)
 a_new_width_lays_every_widget_out_again :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(&f)
@@ -564,8 +595,8 @@ a_new_width_lays_every_widget_out_again :: proc(t: ^testing.T) {
 	testing.expect(t, paint(&f))
 	retained.set_width(&f.store, 100)
 	testing.expect(t, paint(&f))
-	testing.expect_value(t, rect_of(t, &f, "a", 1).w, 100)
-	testing.expect_value(t, f.rec.last.list.damage[0].w, WIDTH)
+	testing.expect_value(t, rect_of(t, &f, "a", 1).w, 100 - 2 * INSET)
+	testing.expect_value(t, f.rec.last.list.damage[0].w, COLUMN)
 	retained.set_width(&f.store, 100)
 	testing.expect(t, !paint(&f))
 }
@@ -639,8 +670,8 @@ resizing_damages_old_and_new_widget_bounds :: proc(t: ^testing.T) {
 				testing.expect(t, paint(&f))
 				new_a := rect_of(t, &f, "a", 1)
 				new_b := rect_of(t, &f, "b", 1)
-				testing.expect_value(t, new_a.w, widths[1])
-				testing.expect_value(t, new_b.w, widths[1])
+				testing.expect_value(t, new_a.w, max(widths[1] - 2 * INSET, 0))
+				testing.expect_value(t, new_b.w, max(widths[1] - 2 * INSET, 0))
 				for rect in ([?]layout.Rect{old_a, old_b, new_a, new_b}) {
 					testing.expect(t, covers(f.rec.last.list.damage, rect), "resize omitted painted bounds")
 				}
@@ -899,7 +930,9 @@ the_core_error_card_draws_through_the_kit :: proc(t: ^testing.T) {
 	texts := glyph_texts(f.rec.last.list)
 	defer delete(texts)
 	testing.expect(t, slice.contains(texts[:], "Widget"))
-	testing.expect(t, slice.contains(texts[:], "Build failed: x"))
+	// The failure wraps in the widget column, which is narrower than the window by the inset.
+	testing.expect(t, slice.contains(texts[:], "Build failed:"))
+	testing.expect(t, slice.contains(texts[:], "x"))
 	card, unavailable := false, false
 	for op in f.rec.last.list.ops {
 		if quad, is_quad := op.(draw.Quad); is_quad {

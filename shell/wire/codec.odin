@@ -59,6 +59,7 @@ Change_Entry :: struct {
 	name: string,
 	title: string,
 	kind: u8,
+	before: string,
 }
 Widget_Entry :: struct {
 	extension_id: string,
@@ -296,6 +297,7 @@ write :: proc(w: io.Writer, msg: Message) -> (err: Error) {
 destroy_change_entry :: proc(r: Change_Entry) {
 	delete(r.name)
 	delete(r.title)
+	delete(r.before)
 }
 
 @(private)
@@ -465,7 +467,7 @@ decode_turn_result :: proc(payload: []byte) -> (msg: Message, err: Error) {
 	}
 	count_changes: int
 	count_changes, ok = read_count(payload, &off)
-	if !ok || count_changes > (len(payload) - off) / 10 {
+	if !ok || count_changes > (len(payload) - off) / 14 {
 		err.kind = .Protocol
 		return
 	}
@@ -487,6 +489,11 @@ decode_turn_result :: proc(payload: []byte) -> (msg: Message, err: Error) {
 			return
 		}
 		m.changes[i_changes].kind, ok = read_u8(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
+		m.changes[i_changes].before, ok = read_string(payload, &off)
 		if !ok {
 			err.kind = .Protocol
 			return
@@ -526,6 +533,7 @@ write_turn_result :: proc(w: io.Writer, m: Turn_Result) -> (err: Error) {
 		append_string(&payload, rec.name)
 		append_string(&payload, rec.title)
 		append_u8(&payload, rec.kind)
+		append_string(&payload, rec.before)
 	}
 	append_bool(&payload, m.can_keep)
 	append_bool(&payload, m.can_undo)
@@ -865,7 +873,7 @@ decode_session_changes :: proc(payload: []byte) -> (msg: Message, err: Error) {
 	}
 	count_changes: int
 	count_changes, ok = read_count(payload, &off)
-	if !ok || count_changes > (len(payload) - off) / 10 {
+	if !ok || count_changes > (len(payload) - off) / 14 {
 		err.kind = .Protocol
 		return
 	}
@@ -891,6 +899,11 @@ decode_session_changes :: proc(payload: []byte) -> (msg: Message, err: Error) {
 			err.kind = .Protocol
 			return
 		}
+		m.changes[i_changes].before, ok = read_string(payload, &off)
+		if !ok {
+			err.kind = .Protocol
+			return
+		}
 	}
 	if off != len(payload) {
 		err.kind = .Protocol
@@ -910,6 +923,7 @@ write_session_changes :: proc(w: io.Writer, m: Session_Changes) -> (err: Error) 
 		append_string(&payload, rec.name)
 		append_string(&payload, rec.title)
 		append_u8(&payload, rec.kind)
+		append_string(&payload, rec.before)
 	}
 	return write_frame(w, KIND_SESSION_CHANGES, payload[:])
 }

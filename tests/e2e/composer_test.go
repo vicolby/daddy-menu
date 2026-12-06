@@ -180,18 +180,22 @@ func TestTheComposerShowsASanitizedReasonWhenATurnFails(t *testing.T) {
 		t.Fatalf("submit: %q", reply)
 	}
 	line := waitComposer(t, d, `tone=failed`)
-	if !strings.Contains(line, `status="Failed: the agent failed: cannot read ~/secrets/token"`) {
+	if !strings.Contains(line, `status="Failed: cannot read ~/secrets/token"`) {
 		t.Fatalf("the turn failed but the composer says %q", line)
 	}
-	// The request is the person's own text and stays in the field, so only the status label is checked. Its drawn text may
-	// be cut to the width, so it is the label's start that must be the sanitized reason.
-	label := ""
+	// The request is the person's own text and stays in the field, so only the status label is checked. A finished turn's
+	// status wraps onto as many rows as it needs, so the rows are read together as the sanitized reason.
+	var rows []string
 	for _, op := range strings.Split(drawn(d), "\n") {
-		if strings.Contains(op, " Label ") {
-			label = op
+		if start := strings.IndexByte(op, '"'); start >= 0 && strings.Contains(op, " Label ") {
+			if quoted, err := strconv.QuotedPrefix(op[start:]); err == nil {
+				row, _ := strconv.Unquote(quoted)
+				rows = append(rows, row)
+			}
 		}
 	}
-	if !strings.Contains(label, `"Failed: the agent failed: cannot read ~/`) || strings.Contains(label, home) {
+	label := strings.Join(rows, " ")
+	if label != "Failed: cannot read ~/secrets/token" || strings.Contains(label, home) {
 		t.Fatalf("the failure is not drawn as the sanitized reason, the status label is %q", label)
 	}
 }

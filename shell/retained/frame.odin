@@ -42,8 +42,9 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		if s.top.emit != nil && touches(layout.Rect{0, 0, s.width, s.top_next_h}, list.damage[:]) {
 			s.top.emit(s.top.data, s.width, list)
 		}
+		column, bounded := column_rect(s, s.top_next_h)
 		for e in s.order {
-			emit_entry(e, list.damage[:], list)
+			emit_entry(e, list.damage[:], list, column if bounded else nil)
 		}
 		s.counters.frames += 1
 		s.counters.ops += len(list.ops)
@@ -71,23 +72,58 @@ prepare :: proc(s: ^Store) {
 	}
 	s.prepared = true
 	clear(&s.damage)
-	append(&s.damage, ..s.vacated[:])
-	y := top_height(s)
-	s.top_next_h = y
+	top := top_height(s)
+	s.top_next_h = top
+	column, bounded := column_rect(s, top)
+	// The column's damage is cut to the window under the region above it, so a widget scrolled out of view paints nothing.
+	add_damage :: proc(s: ^Store, r, column: layout.Rect, bounded: bool) {
+		append(&s.damage, intersect(r, column) if bounded else r)
+	}
+	for r in s.vacated {
+		add_damage(s, r, column, bounded)
+	}
 	if s.top.emit != nil || s.top_drawn {
-		if s.force_full || s.top_dirty || y != s.top_painted_h {
-			append(&s.damage, layout.Rect{0, 0, s.width, max(y, s.top_painted_h)})
+		if s.force_full || s.top_dirty || top != s.top_painted_h {
+			append(&s.damage, layout.Rect{0, 0, s.width, max(top, s.top_painted_h)})
 		}
 	}
+	// How far the column can scroll depends on its height, so every widget is laid out before any is placed.
+	extent: f32
+	reveal_y, reveal_h: f32
+	revealing := false
 	for e, i in s.order {
 		prepare_entry(s, e)
+		if s.reveal != "" && e.id == s.reveal {
+			reveal_y, reveal_h, revealing = extent, layout_of(e).nodes[0].rect.h, true
+		}
+		extent += layout_of(e).nodes[0].rect.h
+		if i < len(s.order) - 1 {
+			extent += tokens.GAP
+		}
+	}
+	s.scroll_max = max(top + extent + tokens.POPOVER_INSET - s.height, 0) if s.height > 0 && len(s.order) > 0 else 0
+	// A widget that gained a mark comes into view with the least movement, its top first when it is taller than the
+	// window, and keeps the inset the column ends with under it. It stays in view as trees change until the user scrolls.
+	if revealing {
+		shown := s.height - top - tokens.POPOVER_INSET
+		if reveal_y < s.scroll {
+			s.scroll = reveal_y
+		} else if reveal_y + reveal_h > s.scroll + shown {
+			s.scroll = min(reveal_y, reveal_y + reveal_h - shown)
+		}
+	}
+	s.scroll = clamp(s.scroll, 0, s.scroll_max)
+	y := top - s.scroll
+	for e, i in s.order {
 		h := layout_of(e).nodes[0].rect.h
 		e.next_y = y
 		pressed_changed := false
 		if key, armed := e.armed.?; armed {
 			pressed: Maybe(u64)
-			if at, hit := node_at(layout_of(e), e.next_y, s.pointer_x, s.pointer_y); hit && current(e).view.nodes[at].key == key {
-				pressed = key
+			if in_column(s, top, s.pointer_y) {
+				if at, hit := node_at(layout_of(e), e.next_y, s.pointer_x, s.pointer_y); hit && current(e).view.nodes[at].key == key {
+					pressed = key
+				}
 			}
 			pressed_changed = e.pressed != pressed
 			e.pressed = pressed
@@ -97,12 +133,14 @@ prepare :: proc(s: ^Store) {
 			if e.has_base {
 				old_rect := e.base_layout.nodes[0].rect
 				old_rect.y += e.y
-				append(&s.damage, old_rect)
+				add_damage(s, old_rect, column, bounded)
 			}
-			append(&s.damage, layout.Rect{0, e.next_y, s.width, h})
+			next_rect := layout_of(e).nodes[0].rect
+			next_rect.y += e.next_y
+			add_damage(s, next_rect, column, bounded)
 		} else {
 			for r in e.damage {
-				append(&s.damage, layout.Rect{r.x, r.y + e.next_y, r.w, r.h})
+				add_damage(s, layout.Rect{r.x, r.y + e.next_y, r.w, r.h}, column, bounded)
 			}
 		}
 		y += h
@@ -111,6 +149,22 @@ prepare :: proc(s: ^Store) {
 		}
 	}
 	merge_damage(&s.damage)
+}
+
+// column_rect is the part of the window the column of widgets shows in, under a top region top points tall. It is
+// unbounded, and false, while the store has no window height.
+@(private)
+column_rect :: proc(s: ^Store, top: f32) -> (rect: layout.Rect, bounded: bool) {
+	if s.height <= 0 {
+		return
+	}
+	return layout.Rect{0, top, s.width, max(s.height - top, 0)}, true
+}
+
+// in_column is whether a window y is where the column shows, under a top region top points tall.
+@(private)
+in_column :: proc(s: ^Store, top, y: f32) -> bool {
+	return y >= top && (s.height <= 0 || y < s.height)
 }
 
 @(private)
@@ -128,7 +182,7 @@ prepare_entry :: proc(s: ^Store, e: ^Entry) {
 	view := current(e).view
 	if !(e.painted && e.pending) {
 		full_layout(s, e, view)
-		append(&e.damage, layout.Rect{0, 0, s.width, e.next_layout.nodes[0].rect.h})
+		append(&e.damage, e.next_layout.nodes[0].rect)
 		return
 	}
 	d := diff_trees(e.base.view, view)
@@ -141,11 +195,19 @@ prepare_entry :: proc(s: ^Store, e: ^Entry) {
 	damage_of(e, &d)
 }
 
+// full_layout lays the whole tree out in the widget column, which is inset from the window edge like the composer and
+// the Keep/Undo bar. A splice keeps that inset because it places subtrees by the rects of this layout.
 @(private)
 full_layout :: proc(s: ^Store, e: ^Entry, view: abi.Tree) {
-	next, err := layout.layout(view, s.width, s.m)
+	next, err := layout.layout(view, max(s.width - 2 * tokens.POPOVER_INSET, 0), s.m)
 	if err != nil {
 		panic("retained: out of memory laying out a tree")
+	}
+	for &node in next.nodes {
+		node.rect.x += tokens.POPOVER_INSET
+	}
+	for &run in next.runs {
+		run.x += tokens.POPOVER_INSET
 	}
 	e.next_layout, e.next_ready = next, true
 	s.counters.full_layouts += 1
@@ -334,6 +396,14 @@ union_rect :: proc(a, b: layout.Rect) -> layout.Rect {
 	return {x0, y0, x1 - x0, y1 - y0}
 }
 
+// intersect is the part of a inside b, empty when they do not overlap.
+@(private)
+intersect :: proc(a, b: layout.Rect) -> layout.Rect {
+	x0, y0 := max(a.x, b.x), max(a.y, b.y)
+	x1, y1 := min(a.x + a.w, b.x + b.w), min(a.y + a.h, b.y + b.h)
+	return {x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)}
+}
+
 @(private)
 contains_rect :: proc(outer, inner: layout.Rect) -> bool {
 	return outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h
@@ -401,6 +471,7 @@ commit :: proc(s: ^Store) {
 		clear(&e.damage)
 	}
 	s.top_painted_h = s.top_next_h
+	s.scroll_painted = s.scroll
 	s.top_drawn = s.top.emit != nil
 	s.top_dirty = false
 	s.force_full = false
@@ -409,9 +480,9 @@ commit :: proc(s: ^Store) {
 	clear(&s.vacated)
 }
 
-// emit_entry appends the ops of every node of e that touches damage.
+// emit_entry appends the ops of every node of e that touches damage, cut to column when the column is bounded.
 @(private)
-emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
+emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, column: Maybe(layout.Rect)) {
 	view := current(e).view
 	tree := layout_of(e)
 	for node, i in view.nodes {
@@ -426,7 +497,18 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 				button = .Pressed
 			}
 		}
+		first := len(list.ops)
 		kit.emit(view, node, rect, placed.lead, list, button)
+		clip := rect
+		if c, bounded := column.?; bounded {
+			clip = intersect(rect, c)
+			// The kit draws a node only with quads and glyph runs, and the runs below get the clip as they are added.
+			for &op in list.ops[first:] {
+				if q, is_quad := &op.(draw.Quad); is_quad {
+					q.clip = intersect(q.clip.? or_else c, c)
+				}
+			}
+		}
 		for run in tree.runs[placed.first_run:][:placed.run_count] {
 			append(&list.ops, draw.Glyph_Run {
 				text     = run.text,
@@ -436,7 +518,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List) {
 				baseline = run.baseline + e.next_y,
 				width    = run.width,
 				fill     = kit.fill_of(node.kind, button),
-				clip     = rect,
+				clip     = clip,
 			})
 		}
 	}
@@ -478,8 +560,11 @@ find :: proc(s: ^Store, widget: string, key: u64) -> (hit: Hit, ok: bool) {
 }
 
 // hit_test returns the topmost painted node at a point of the window, where a later node in tree order is above an
-// earlier one. A node that takes no space is never hit.
+// earlier one. A node that takes no space, or the part of one scrolled out of the column, is never hit.
 hit_test :: proc(s: ^Store, x, y: f32) -> (hit: Hit, ok: bool) {
+	if !in_column(s, s.top_painted_h, y) {
+		return
+	}
 	for e in s.order {
 		if !e.painted {
 			continue

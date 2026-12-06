@@ -25,6 +25,7 @@ The user can undo your whole turn, so make the change complete and keep it to wh
 - Start the view from `starter/view/main.go`: keep its `render` export exactly, and change what `Render` returns.
 - Shared code goes in a package inside `<id>/` that both modules import. Keep modules small: each has 16 MiB of memory.
 - Import the SDK as `github.com/vicolby/daddy-menu/sdk/view`, `github.com/vicolby/daddy-menu/sdk/widget`, and `github.com/vicolby/daddy-menu/sdk/server`.
+- `time.Local` is the user's time zone in both modules, so `time.Unix(t, 0).Format("15:04")` shows the user's clock time. Never convert to UTC for display.
 - Type-check your work with `go vet ./...` inside `<id>/`. The host rebuilds a module whenever its files change and shows a build failure in the widget's place, so a widget that does not appear has a source error to fix.
 
 ## The view module

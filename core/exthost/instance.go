@@ -64,6 +64,8 @@ type Instance struct {
 	http httpCall
 	// calls are the privileged host calls the running call has made.
 	calls serverCalls
+	// zone is the host's local time zone as TZif data when the instance started, nil for UTC.
+	zone []byte
 
 	mu      sync.Mutex
 	busy    bool

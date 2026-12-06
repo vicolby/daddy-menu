@@ -251,7 +251,7 @@ nil_message :: proc(t: ^testing.T) {
 spec_turn_submit := []byte{8, 0, 0, 0, 3, 0, 2, 0, 0, 0, 'h', 'i'}
 
 // spec_turn_result is a changed outcome with one created extension "a" titled "A", both actions available, and no detail.
-spec_turn_result := []byte{25, 0, 0, 0, 5, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'A', 1, 1, 1, 0, 0, 0, 0}
+spec_turn_result := []byte{29, 0, 0, 0, 5, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'A', 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0}
 
 @(test)
 golden_turn_submit :: proc(t: ^testing.T) {
@@ -473,7 +473,7 @@ malformed_widget_payloads :: proc(t: ^testing.T) {
 
 @(test)
 session_changes_wire_contract :: proc(t: ^testing.T) {
-	want := []byte{17, 0, 0, 0, 15, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 1}
+	want := []byte{21, 0, 0, 0, 15, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 'a', 0, 0, 0, 0, 1, 0, 0, 0, 0}
 	got, err := write_bytes(wire.Session_Changes{changes = {{surface = wire.SURFACE_EXTENSION, name = "a", kind = wire.CHANGE_CREATED}}})
 	defer delete(got)
 	testing.expect_value(t, err.kind, wire.Error_Kind.None)

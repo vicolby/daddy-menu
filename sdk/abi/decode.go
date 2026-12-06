@@ -119,11 +119,22 @@ func Decode(data []byte) (Tree, error) {
 		return tree, fail(DecodeTrailingBytes)
 	}
 	keys := make(map[uint64]struct{}, len(nodes))
+	hasIcon := make([]bool, len(nodes))
 	for i := range nodes {
 		if _, dup := keys[nodes[i].Key]; dup {
 			return tree, fail(DecodeDuplicateKey)
 		}
 		keys[nodes[i].Key] = struct{}{}
+		if nodes[i].Kind == KindIconButton {
+			hasIcon[nodes[i].Parent] = true
+		}
+	}
+	for i, n := range nodes {
+		for _, p := range n.Props {
+			if p.ID == PropTime && !hasIcon[i] {
+				return tree, fail(DecodeInvalidTime)
+			}
+		}
 	}
 	tree.Major, tree.Minor, tree.Nodes = major, minor, nodes
 	return tree, nil

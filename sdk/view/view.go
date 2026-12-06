@@ -13,8 +13,8 @@ import (
 // ErrDuplicateKey reports two nodes in one tree with the same key.
 var ErrDuplicateKey = errors.New("view: duplicate key")
 
-// ErrInvalidTime reports a time set on a node that is not a Card.
-var ErrInvalidTime = errors.New("view: only a Card takes a time")
+// ErrInvalidTime reports a time set on a node that is not a Card with a direct icon button child.
+var ErrInvalidTime = errors.New("view: a time requires a Card with a direct icon button child")
 
 // ErrInvalidNode reports a zero Node, one no constructor made.
 var ErrInvalidNode = errors.New("view: node has no kind")
@@ -41,7 +41,7 @@ func (n Node) Key(key string) Node {
 // Time sets a Card's update time, a short text such as "10:16", which the host draws in the secondary color at the
 // card's top right, immediately left of the refresh icon, and never over the title. Write the time alone, with no
 // "Updated" label: beside the refresh icon it needs none. An empty text sets nothing.
-// Finish returns ErrInvalidTime when the node is not a Card.
+// Finish returns ErrInvalidTime when the node is not a Card with a direct icon button child.
 func (n Node) Time(text string) Node {
 	n.time = text
 	return n
@@ -154,7 +154,14 @@ func (b *builder) emit(n Node, parent uint32, nodeKey uint64) (uint64, error) {
 		return 0, ErrInvalidNode
 	}
 	if n.time != "" {
-		if n.kind != abi.KindCard {
+		hasIcon := false
+		for _, child := range n.children {
+			if child.kind == abi.KindIconButton {
+				hasIcon = true
+				break
+			}
+		}
+		if n.kind != abi.KindCard || !hasIcon {
 			return 0, ErrInvalidTime
 		}
 		n.props = appendBlob(append([]byte(nil), n.props...), abi.PropTime, abi.TypeString, []byte(n.time))

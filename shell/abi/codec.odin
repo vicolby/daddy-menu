@@ -245,6 +245,25 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 	if err.kind != .None {
 		return
 	}
+	has_icon, icon_err := make([]bool, len(nodes), allocator)
+	if icon_err != nil {
+		err.kind = .Out_Of_Memory
+		return
+	}
+	defer delete(has_icon, allocator)
+	for node in nodes {
+		if node.kind == .Icon_Button {
+			has_icon[node.parent] = true
+		}
+	}
+	for node, i in nodes {
+		for prop in props[node.first_prop:][:node.prop_count] {
+			if prop.id == .Time && !has_icon[i] {
+				err.kind = .Invalid_Time
+				return
+			}
+		}
+	}
 	// The slice in tree loses the capacity, so destroy can only free an exact fit.
 	if _, shrink_err := shrink(&props); shrink_err != nil {
 		err.kind = .Out_Of_Memory

@@ -141,9 +141,18 @@ failed_decode_is_empty :: proc(t: ^testing.T) {
 
 @(test)
 props_are_per_node :: proc(t: ^testing.T) {
-	tree, err := abi.decode(valid_fixtures[3].data)
+	data: []byte
+	for fixture in valid_fixtures {
+		if fixture.name == "widget" {
+			data = fixture.data
+			break
+		}
+	}
+	tree, err := abi.decode(data)
 	defer abi.destroy(tree)
-	testing.expect(t, err.kind == .None)
+	if !testing.expect(t, err.kind == .None) {
+		return
+	}
 	root := tree.nodes[0]
 	testing.expect(t, root.kind == .Card)
 	testing.expect(t, root.parent == abi.ROOT_PARENT)

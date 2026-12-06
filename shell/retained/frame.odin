@@ -270,7 +270,7 @@ splice_layout :: proc(s: ^Store, e: ^Entry, d: ^Diff) -> (out: layout.Tree, ok: 
 		s.counters.subtree_layouts += 1
 		s.counters.nodes_laid_out += len(sub.nodes)
 		subs[k] = sub
-		if sub.nodes[0].rect.h != base.nodes[root].rect.h {
+		if sub.nodes[0].rect.w != base.nodes[root].rect.w || sub.nodes[0].rect.h != base.nodes[root].rect.h {
 			return
 		}
 		for i in root ..< end {

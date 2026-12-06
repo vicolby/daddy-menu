@@ -20,6 +20,9 @@ import "../tokens"
 @(private)
 FIT_WINDOW :: 256
 
+@(private)
+TIME_RIGHT_INSET :: tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.CARD_TIME_GAP
+
 Rect :: struct {
 	x, y, w, h: f32,
 }
@@ -67,7 +70,7 @@ Node :: struct {
 	lead:      f32,
 }
 
-// Tree is a laid-out view tree. nodes[i] is the view tree's nodes[i], and nodes[0], the root, spans the width.
+// Tree is a laid-out view tree. nodes[i] is the view tree's nodes[i], and the root spans at least the available width.
 // Runs are in pre-order. Tree is valid while the view tree's input is.
 Tree :: struct {
 	nodes: []Node,
@@ -92,6 +95,7 @@ Context :: struct {
 	next_sibling: []int,
 	shown:        []bool,
 	min:          []f32,
+	required:     []f32,
 	pref:         []f32,
 	head:         []f32,
 }
@@ -130,6 +134,8 @@ layout :: proc(tree: abi.Tree, available_width: f32, m: Measurer, allocator := c
 	defer delete(c.shown, allocator)
 	c.min = make([]f32, n, allocator) or_return
 	defer delete(c.min, allocator)
+	c.required = make([]f32, n, allocator) or_return
+	defer delete(c.required, allocator)
 	c.pref = make([]f32, n, allocator) or_return
 	defer delete(c.pref, allocator)
 	c.head = make([]f32, n, allocator) or_return
@@ -141,7 +147,7 @@ layout :: proc(tree: abi.Tree, available_width: f32, m: Measurer, allocator := c
 			intrinsic(&c, i)
 		}
 	}
-	c.nodes[0].rect.w = sane(available_width)
+	c.nodes[0].rect.w = max(sane(available_width), c.required[0])
 	for i in 0 ..< n {
 		if c.shown[i] {
 			assign_widths(&c, i)
@@ -234,23 +240,26 @@ intrinsic :: proc(c: ^Context, i: int) {
 			}
 			lo = max(lo, c.min[child])
 			hi = max(hi, c.pref[child])
+			c.required[i] = max(c.required[i], c.required[child])
 		}
 		if kind == .Card {
 			title := label_width(c, text, .Title)
 			time_w := time_width(c, i)
 			lo += 2 * tokens.CARD_PADDING
 			hi = max(hi, title) + 2 * tokens.CARD_PADDING
-			if anchored || time_w > 0 {
+			if c.required[i] > 0 {
+				c.required[i] += 2 * tokens.CARD_PADDING
+			}
+			if anchored {
 				// The title stops short of the corner header, which keeps its inset from the right edge.
 				// The time is never cut, so the card is at least as wide as the time, its gap to the button, and the padding.
-				if anchored {
-					lo = max(lo, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
-				}
+				c.required[i] = max(c.required[i], 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
 				if time_w > 0 {
-					lo = max(lo, tokens.CARD_PADDING + time_w + time_right_inset(anchored))
+					c.required[i] = max(c.required[i], tokens.CARD_PADDING + time_w + TIME_RIGHT_INSET)
 				}
+				lo = max(lo, c.required[i])
 				if title > 0 {
-					hi = max(hi, tokens.CARD_PADDING + title + header_reserve(anchored, time_w))
+					hi = max(hi, tokens.CARD_PADDING + title + header_reserve(time_w))
 				}
 				hi = max(hi, lo)
 			}
@@ -263,11 +272,15 @@ intrinsic :: proc(c: ^Context, i: int) {
 		for child := c.first_child[i]; child >= 0; child = c.next_sibling[child] {
 			lo += c.min[child]
 			hi += c.pref[child]
+			c.required[i] += c.required[child]
 			count += 1
 		}
 		if count > 1 {
 			lo += tokens.GAP * f32(count - 1)
 			hi += tokens.GAP * f32(count - 1)
+			if c.required[i] > 0 {
+				c.required[i] += tokens.GAP * f32(count - 1)
+			}
 		}
 		c.min[i] = lo
 		c.pref[i] = hi
@@ -297,11 +310,12 @@ assign_widths :: proc(c: ^Context, i: int) {
 @(private)
 distribute :: proc(c: ^Context, row: int, w: f32) {
 	count, growing := 0, 0
-	sum_min, sum_pref: f32
+	sum_min, sum_pref, sum_required: f32
 	for child := c.first_child[row]; child >= 0; child = c.next_sibling[child] {
 		count += 1
 		sum_min += c.min[child]
 		sum_pref += c.pref[child]
+		sum_required += c.required[child]
 		if grows(c.view.nodes[child].kind) {
 			growing += 1
 		}
@@ -322,7 +336,8 @@ distribute :: proc(c: ^Context, row: int, w: f32) {
 		case sum_min <= avail:
 			width = lo + (hi - lo) * (avail - sum_min) / (sum_pref - sum_min)
 		case:
-			width = lo * avail / sum_min
+			floor := c.required[child]
+			width = floor + (lo - floor) * max(0, avail - sum_required) / (sum_min - sum_required)
 		}
 		c.nodes[child].rect.w = width
 	}
@@ -373,15 +388,15 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 	case .Card:
 		anchored := has_anchored(c, i)
 		time_w := time_width(c, i)
-		if anchored || time_w > 0 {
+		if anchored {
 			// The header band reaches below the anchored button and the time, so flow content never runs through it.
 			c.head[i] = max(0, tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE - tokens.CARD_PADDING - tokens.CARD_TITLE_GAP)
 		}
 		if text != "" {
 			c.head[i] = max(c.head[i], c.line_height[.Title])
 			room := w - 2 * tokens.CARD_PADDING
-			if anchored || time_w > 0 {
-				room = w - tokens.CARD_PADDING - header_reserve(anchored, time_w)
+			if anchored {
+				room = w - tokens.CARD_PADDING - header_reserve(time_w)
 			}
 			label(c, i, text, .Title, tokens.CARD_PADDING, tokens.CARD_PADDING, room) or_return
 		}
@@ -389,7 +404,7 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 			// The time is centered on the icon button's box, immediately left of it, and is never cut.
 			lh := c.line_height[.Label]
 			y := tokens.ICON_BUTTON_INSET + (tokens.ICON_BUTTON_SIZE - lh) / 2
-			x := w - time_right_inset(anchored) - time_w
+			x := w - TIME_RIGHT_INSET - time_w
 			label(c, i, time_prop(c.view, i), .Label, x, y, time_w) or_return
 		}
 	}
@@ -422,7 +437,7 @@ container_height :: proc(c: ^Context, i: int) {
 			h += tokens.CARD_TITLE_GAP
 		}
 		h += c.head[i] + 2 * tokens.CARD_PADDING
-		if has_anchored(c, i) || time_width(c, i) > 0 {
+		if has_anchored(c, i) {
 			h = max(h, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
 		}
 	}
@@ -722,22 +737,12 @@ has_anchored :: proc(c: ^Context, card: int) -> bool {
 	return false
 }
 
-// time_right_inset is the distance from a card's right edge to the right edge of its update time: just left of the
-// anchored button when there is one, and the card padding otherwise.
-@(private)
-time_right_inset :: proc(anchored: bool) -> f32 {
-	if anchored {
-		return tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.CARD_TIME_GAP
-	}
-	return tokens.CARD_PADDING
-}
-
 // header_reserve is the width the corner header takes from the right edge of its card, with the gap before it: the
-// anchored button, the time, or both. The title is cut short of it.
+// anchored button and its optional time. The title is cut short of it.
 @(private)
-header_reserve :: proc(anchored: bool, time_w: f32) -> f32 {
+header_reserve :: proc(time_w: f32) -> f32 {
 	if time_w > 0 {
-		return time_right_inset(anchored) + time_w + tokens.GAP
+		return TIME_RIGHT_INSET + time_w + tokens.GAP
 	}
 	return tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.GAP
 }

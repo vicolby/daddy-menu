@@ -93,7 +93,7 @@ const (
 	// PropIcon is the Icon an icon button draws.
 	PropIcon
 	// PropTime is a card's update time, a short text such as "10:16" that the host draws in the card's top right header band.
-	// Only a KindCard takes it; any other node with it is rejected.
+	// It requires a KindCard with a direct KindIconButton child; any other node with it is rejected.
 	PropTime
 )
 
@@ -148,7 +148,7 @@ const (
 	DecodeDuplicateKey
 	// DecodeInvalidIcon is a missing icon on an icon button or any PropIcon value other than IconRefresh.
 	DecodeInvalidIcon
-	// DecodeInvalidTime is a PropTime on a node that is not a KindCard.
+	// DecodeInvalidTime is a PropTime on a node that is not a KindCard with a direct KindIconButton child.
 	DecodeInvalidTime
 )
 

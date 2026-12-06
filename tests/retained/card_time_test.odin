@@ -8,13 +8,7 @@ import "../../shell/retained"
 import "../../shell/tokens"
 
 // timed_card is a titled card with a body text and a refresh icon button as its last child, key 3, and an update time.
-timed_card :: proc(title, time: string, icon := true) -> []byte {
-	if !icon {
-		return encode({
-			{key = 1, kind = .Card, parent = -1, text = title, time = time},
-			{key = 2, kind = .Text, parent = 0, text = "body"},
-		})
-	}
+timed_card :: proc(title, time: string) -> []byte {
 	return encode({
 		{key = 1, kind = .Card, parent = -1, text = title, time = time},
 		{key = 2, kind = .Text, parent = 0, text = "body"},
@@ -104,20 +98,6 @@ a_long_title_is_cut_short_before_the_time :: proc(t: ^testing.T) {
 }
 
 @(test)
-card_time_without_an_icon_button_aligns_to_the_card_padding :: proc(t: ^testing.T) {
-	f: Fixture
-	setup(&f)
-	defer teardown(&f)
-	put(t, &f, "usage", timed_card("Claude usage", "10:16", icon = false))
-	testing.expect(t, paint(&f))
-	card := rect_of(t, &f, "usage", 1)
-	run := time_run(t, &f, "10:16")
-	testing.expect_value(t, run.x + run.width, card.x + card.w - tokens.CARD_PADDING)
-	testing.expect_value(t, run.fill, draw.Fill.Text_Secondary)
-	testing.expect_value(t, (run.baseline - 8) + 5, card.y + tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE / 2)
-}
-
-@(test)
 a_new_time_repaints_beside_the_icon_and_leaves_the_icon_in_place :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(&f)
@@ -168,11 +148,84 @@ card_time_layout_widens_a_narrow_card_to_keep_the_time_whole :: proc(t: ^testing
 	tree, lerr := layout.layout(view, 60, layout.fixed_measurer(&m))
 	defer layout.destroy(tree)
 	testing.expect(t, lerr == nil)
-	// A card cut to 60 wide still never draws the time over the icon: every time run ends before the icon box.
+	card := tree.nodes[0].rect
 	icon := tree.nodes[2].rect
+	found := false
 	for run in tree.runs {
 		if run.style == .Label {
-			testing.expect(t, run.x + run.width <= icon.x, "the time overlaps the icon in a narrow card")
+			found = true
+			testing.expect_value(t, run.text, "10:16")
+			testing.expect(t, !run.ellipsis)
+			testing.expect(t, run.x >= card.x + tokens.CARD_PADDING, "the time starts outside the card")
+			testing.expect(t, run.x + run.width <= card.x + card.w, "the time ends outside the card")
+			testing.expect_value(t, run.x + run.width, icon.x - tokens.CARD_TIME_GAP)
 		}
+	}
+	testing.expect(t, found, "the complete time must be drawn")
+}
+
+@(test)
+card_time_stays_inside_every_narrow_container :: proc(t: ^testing.T) {
+	for kind in ([?]abi.Node_Kind{.Box, .Column, .Card, .Row}) {
+		data := encode({
+			{key = 1, kind = kind, parent = -1},
+			{key = 2, kind = .Card, parent = 0, text = "T", time = "10:16"},
+			{key = 3, kind = .Badge, parent = 1, text = "a long body label that may shrink"},
+			{key = 4, kind = .Icon_Button, parent = 1, icon = u32(abi.Icon.Refresh), handler = 5},
+			{key = 5, kind = .Card, parent = 0, time = "10:17"},
+			{key = 6, kind = .Icon_Button, parent = 4, icon = u32(abi.Icon.Refresh), handler = 6},
+		})
+		defer delete(data)
+		view, err := abi.decode(data)
+		defer abi.destroy(view)
+		if !testing.expect_value(t, err.kind, abi.Decode_Error_Kind.None) {
+			continue
+		}
+		for width in ([?]f32{0, 60, 400}) {
+			tree, lerr := layout.layout(view, width, layout.fixed_measurer(&fixed))
+			defer layout.destroy(tree)
+			testing.expect(t, lerr == nil)
+			parent := tree.nodes[0].rect
+			for card_index in ([?]int{1, 4}) {
+				card := tree.nodes[card_index].rect
+				icon := tree.nodes[3 if card_index == 1 else 5].rect
+				testing.expect(t, card.x >= parent.x && card.x + card.w <= parent.x + parent.w, "the card leaves its parent")
+				found := false
+				for run in tree.runs {
+					if run.node == card_index && run.style == .Label {
+						found = true
+						testing.expect_value(t, run.width, f32(50))
+						testing.expect(t, !run.ellipsis)
+						testing.expect(t, run.x >= card.x + tokens.CARD_PADDING && run.x + run.width <= card.x + card.w, "the time leaves the card")
+						testing.expect_value(t, run.x + run.width, icon.x - tokens.CARD_TIME_GAP)
+					}
+				}
+				testing.expect(t, found)
+			}
+			if kind == .Row {
+				testing.expect(t, tree.nodes[1].rect.x + tree.nodes[1].rect.w <= tree.nodes[4].rect.x, "row siblings overlap")
+			}
+		}
+	}
+}
+
+@(test)
+a_longer_time_relayouts_the_cards_ancestors :: proc(t: ^testing.T) {
+	f: Fixture
+	retained.init(&f.store, layout.fixed_measurer(&fixed), 100 + 2 * INSET)
+	retained.set_visible(&f.store, true)
+	defer teardown(&f)
+	for time in ([?]string{"10:16", "10:16:01 UTC"}) {
+		put(t, &f, "usage", encode({
+			{key = 1, kind = .Column, parent = -1},
+			{key = 2, kind = .Card, parent = 0, time = time},
+			{key = 3, kind = .Icon_Button, parent = 1, icon = u32(abi.Icon.Refresh), handler = 5},
+		}))
+		testing.expect(t, paint(&f))
+		parent := rect_of(t, &f, "usage", 1)
+		card := rect_of(t, &f, "usage", 2)
+		testing.expect(t, card.x >= parent.x && card.x + card.w <= parent.x + parent.w, "the time widened its card without its parent")
+		run := time_run(t, &f, time)
+		testing.expect(t, !run.ellipsis && run.x >= card.x + tokens.CARD_PADDING)
 	}
 }

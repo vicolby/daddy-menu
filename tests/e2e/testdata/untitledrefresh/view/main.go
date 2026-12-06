@@ -24,7 +24,7 @@ func render(ptr, n uint32) uint64 {
 	tree, err := view.Finish(view.Column(
 		view.Card("",
 			view.Progress(0.7),
-			view.Text(fmt.Sprintf("Updated presses=%d", presses)),
+			view.Text(fmt.Sprintf("presses=%d", presses)),
 			view.IconButton(abi.IconRefresh, "Refresh", 1, []byte("r")),
 		),
 		view.Row(

@@ -9,5 +9,6 @@ Rules that always hold:
 - Inspect the real source before you write a parser: run the command, request the URL, or read the file, and look at what it returns. Then verify the finished widget against that same source before you report done. Reasoning about a response shape is not verification.
 - Privileged work runs in a server action that the view invokes when it is shown. A view never reaches the network, a process, or a file itself.
 - A refresh action is the card's refresh icon button, never a text button labeled Refresh. `AGENTS.md` says how.
+- A card's update time is its `Time` (for example `10:16`), beside the refresh icon, never a body line and never the word "Updated". `AGENTS.md` says how.
 - Add only the widget the request asks for.
 - Say plainly what you changed, and say so when you could not verify something.

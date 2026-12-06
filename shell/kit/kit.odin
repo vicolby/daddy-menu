@@ -94,9 +94,12 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list:
 	}
 }
 
-// fill_of is the color role of the text a node of kind draws. An icon button's glyph is secondary, and primary while pressed.
-fill_of :: proc(kind: abi.Node_Kind, button: Button_State = .Normal) -> draw.Fill {
+// fill_of is the color role of the text a node of kind draws, in a run of style. An icon button's glyph is secondary, and primary while pressed.
+fill_of :: proc(kind: abi.Node_Kind, button: Button_State = .Normal, style: tokens.Text_Style = .Body) -> draw.Fill {
 	#partial switch kind {
+	case .Card:
+		// A card's title is primary. Its update time, the only label-style run of a card, is secondary.
+		return .Text_Secondary if style == .Label else .Text
 	case .Badge:
 		return .Text_Secondary
 	case .Button:

@@ -11,7 +11,7 @@ import "core:unicode/utf8"
 BYTE_ORDER :: endian.Byte_Order.Little
 
 ABI_MAJOR :: u16(1)
-ABI_MINOR :: u16(1)
+ABI_MINOR :: u16(2)
 
 // ROOT_PARENT is the parent index of the root node.
 ROOT_PARENT :: u32(4294967295)
@@ -47,6 +47,7 @@ Prop_Id :: enum u16 {
 	Handler = 4,
 	Payload = 5,
 	Icon = 6,
+	Time = 7,
 }
 
 Status_State :: enum u32 {
@@ -110,6 +111,7 @@ Decode_Error_Kind :: enum {
 	Trailing_Bytes = 11,
 	Duplicate_Key = 12,
 	Invalid_Icon = 13,
+	Invalid_Time = 14,
 	Out_Of_Memory,
 }
 
@@ -217,6 +219,10 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 			err.kind = .Invalid_Icon
 			return
 		}
+		if kind != u8(Node_Kind.Card) && seen & prop_bit(.Time) != 0 {
+			err.kind = .Invalid_Time
+			return
+		}
 		if interactive && (seen & prop_bit(.Handler) == 0 || seen & prop_bit(.Payload) == 0) {
 			err.kind = .Missing_Interactive_Prop
 			return
@@ -238,6 +244,25 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 	err.kind = check_unique_keys(nodes, allocator)
 	if err.kind != .None {
 		return
+	}
+	has_icon, icon_err := make([]bool, len(nodes), allocator)
+	if icon_err != nil {
+		err.kind = .Out_Of_Memory
+		return
+	}
+	defer delete(has_icon, allocator)
+	for node in nodes {
+		if node.kind == .Icon_Button {
+			has_icon[node.parent] = true
+		}
+	}
+	for node, i in nodes {
+		for prop in props[node.first_prop:][:node.prop_count] {
+			if prop.id == .Time && !has_icon[i] {
+				err.kind = .Invalid_Time
+				return
+			}
+		}
 	}
 	// The slice in tree loses the capacity, so destroy can only free an exact fit.
 	if _, shrink_err := shrink(&props); shrink_err != nil {
@@ -416,6 +441,8 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 		return .Bytes, true
 	case u16(Prop_Id.Icon):
 		return .U32, true
+	case u16(Prop_Id.Time):
+		return .String, true
 	}
 	return
 }

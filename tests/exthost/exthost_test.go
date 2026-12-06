@@ -186,12 +186,12 @@ func TestModuleWithoutABIVersionIsRefused(t *testing.T) {
 }
 
 func TestMarkerNameMatchesTheSDKVersion(t *testing.T) {
-	if got := abi.MarkerName(abi.ABIMajor, abi.ABIMinor); got != "dm_abi_1_1" {
+	if got := abi.MarkerName(abi.ABIMajor, abi.ABIMinor); got != "dm_abi_1_2" {
 		// marker_wasip1.go spells the export as a literal; the view fixture loading below proves it matches the SDK.
-		t.Fatalf("MarkerName = %q, want dm_abi_1_1, the literal in sdk/abi/marker_wasip1.go", got)
+		t.Fatalf("MarkerName = %q, want dm_abi_1_2, the literal in sdk/abi/marker_wasip1.go", got)
 	}
-	major, minor, ok := abi.ParseMarker("dm_abi_1_1")
-	if !ok || major != 1 || minor != 1 {
+	major, minor, ok := abi.ParseMarker("dm_abi_1_2")
+	if !ok || major != 1 || minor != 2 {
 		t.Fatalf("ParseMarker = %d.%d, %v", major, minor, ok)
 	}
 	for _, bad := range []string{"dm_abi_", "dm_abi_1", "dm_abi_a_0", "dm_abi_01_0", "dm_abi_1_0_0", "dm_abi_70000_0", "render"} {

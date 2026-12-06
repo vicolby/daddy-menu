@@ -22,10 +22,10 @@ package abi
 // their lengths cannot be determined.
 
 // ABIMajor and ABIMinor are the view tree version this package speaks.
-// Minor 1 added the icon button kind and the icon prop.
+// Minor 1 added the icon button kind and the icon prop. Minor 2 added the time prop of a card.
 const (
 	ABIMajor uint16 = 1
-	ABIMinor uint16 = 1
+	ABIMinor uint16 = 2
 )
 
 // RootParent is the parent index of the root node.
@@ -92,6 +92,9 @@ const (
 	PropPayload
 	// PropIcon is the Icon an icon button draws.
 	PropIcon
+	// PropTime is a card's update time, a short text such as "10:16" that the host draws in the card's top right header band.
+	// It requires a KindCard with a direct KindIconButton child; any other node with it is rejected.
+	PropTime
 )
 
 // StatusState is the state a status node reports.
@@ -145,6 +148,8 @@ const (
 	DecodeDuplicateKey
 	// DecodeInvalidIcon is a missing icon on an icon button or any PropIcon value other than IconRefresh.
 	DecodeInvalidIcon
+	// DecodeInvalidTime is a PropTime on a node that is not a KindCard with a direct KindIconButton child.
+	DecodeInvalidTime
 )
 
 // Scalar is a fixed-size field type.
@@ -243,6 +248,7 @@ var propDefs = []PropDef{
 	{Name: "Handler", ID: PropHandler, Type: TypeU32},
 	{Name: "Payload", ID: PropPayload, Type: TypeBytes},
 	{Name: "Icon", ID: PropIcon, Type: TypeU32},
+	{Name: "Time", ID: PropTime, Type: TypeString},
 }
 
 var errorDefs = []Member{
@@ -259,6 +265,7 @@ var errorDefs = []Member{
 	{Name: "TrailingBytes", Value: uint64(DecodeTrailingBytes)},
 	{Name: "DuplicateKey", Value: uint64(DecodeDuplicateKey)},
 	{Name: "InvalidIcon", Value: uint64(DecodeInvalidIcon)},
+	{Name: "InvalidTime", Value: uint64(DecodeInvalidTime)},
 }
 
 // ViewTreeSchema is the view tree encoding the generator and the Go codec share.

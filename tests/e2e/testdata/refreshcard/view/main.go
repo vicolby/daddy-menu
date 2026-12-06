@@ -1,5 +1,6 @@
-// Command view is the live-run fixture for the icon button: a usage card in the shape of a real widget, with a status
-// line, a progress bar, and a refresh icon button. Refresh (handler 1) counts its presses.
+// Command view is the live-run fixture for the icon button and the card time: a usage card in the shape of a real widget,
+// with a status line, progress bars, an update time, and a refresh icon button. Refresh (handler 1) counts its presses,
+// and the time moves one minute on every second press, so a press can be seen to change the body alone or the time too.
 package main
 
 import (
@@ -26,11 +27,11 @@ func pack(b []byte) uint64 {
 //go:wasmexport render
 func render(ptr, n uint32) uint64 {
 	tree, err := view.Finish(view.Card("Claude usage",
-		view.Status(abi.StateOK, fmt.Sprintf("Updated 10:16 presses=%d", presses)),
+		view.Status(abi.StateOK, fmt.Sprintf("presses=%d", presses)),
 		view.Progress(0.4),
 		view.Progress(0.7),
 		view.IconButton(abi.IconRefresh, "Refresh", 1, []byte("r")),
-	))
+	).Time(fmt.Sprintf("10:%02d", 16+presses/2)))
 	if err != nil {
 		panic(err)
 	}

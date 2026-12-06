@@ -15,6 +15,8 @@ Spec :: struct {
 	value:   f32,
 	state:   u32,
 	icon:    u32,
+	// time is a card's update time. Only a card takes it.
+	time:    string,
 }
 
 // encode makes view tree bytes in pre-order with Merkle hashes, as the SDK does.
@@ -36,6 +38,10 @@ encode :: proc(specs: []Spec) -> []byte {
 		h = mix(h, u64(transmute(u32)s.value))
 		h = mix(h, u64(s.state))
 		h = mix(h, u64(s.icon))
+		h = mix(h, u64(len(s.time)))
+		for b in transmute([]byte)s.time {
+			h = mix(h, u64(b))
+		}
 		for j in i + 1 ..< len(specs) {
 			if specs[j].parent == i {
 				h = mix(h, hashes[j])
@@ -55,6 +61,12 @@ encode :: proc(specs: []Spec) -> []byte {
 			prop(&props, .Text, .String)
 			put_u32(&props, u32(len(s.text)))
 			append(&props, ..transmute([]byte)s.text)
+			count += 1
+		}
+		if s.time != "" {
+			prop(&props, .Time, .String)
+			put_u32(&props, u32(len(s.time)))
+			append(&props, ..transmute([]byte)s.time)
 			count += 1
 		}
 		#partial switch s.kind {

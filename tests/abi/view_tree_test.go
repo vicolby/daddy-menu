@@ -40,6 +40,7 @@ const (
 	propHandler = 4
 	propPayload = 5
 	propIcon    = 6
+	propTime    = 7
 
 	propUnknown = 999
 	noParent    = 0xFFFFFFFF
@@ -128,6 +129,7 @@ func validFixtures(t *testing.T) map[string][]byte {
 			view.IconButton(abi.IconRefresh, "Refresh", 7, []byte{1, 2}),
 			view.Progress(0.5),
 		)),
+		"card_time": finish(t, view.Card("Usage", view.Progress(0.5), view.IconButton(abi.IconRefresh, "Refresh", 7, nil)).Time("10:16")),
 		"unknown_minor": rawTree(1, 99,
 			root(
 				rawProp{id: propUnknown, typ: typeU32, val: u32Value(7)},
@@ -156,11 +158,25 @@ func malformedFixtures() map[string][]byte {
 		return rawTree(1, 1, card, rawNode{key: 2, kind: kindIconButton, parent: 0, hash: 3, props: props})
 	}
 	zero, unknown := uint32(0), uint32(999)
+	timedCard := card
+	timedCard.props = []rawProp{strProp(propTime, "10:16")}
+	emptyTimeCard := card
+	emptyTimeCard.props = []rawProp{strProp(propTime, "")}
+	nestedCard := child(2, 0)
+	nestedCard.kind = 5
+	icon := rawNode{key: 3, kind: kindIconButton, parent: 1, props: []rawProp{handler, payload, {id: propIcon, typ: typeU32, val: u32Value(1)}}}
+	siblingTimedCard := timedCard
+	siblingTimedCard.key, siblingTimedCard.parent = 4, 0
 	fixtures := map[string][]byte{
 		"invalid_icon-zero":                withIcon(&zero),
 		"invalid_icon-high":                withIcon(&unknown),
 		"invalid_icon-missing":             withIcon(nil),
 		"invalid_icon-other_node":          tree(root(rawProp{id: propIcon, typ: typeU32, val: u32Value(999)})),
+		"invalid_time-other_node":          tree(root(strProp(propTime, "10:16"))),
+		"invalid_time-no_icon":             tree(timedCard),
+		"invalid_time-empty_without_icon":  tree(emptyTimeCard),
+		"invalid_time-nested_icon":         tree(timedCard, nestedCard, icon),
+		"invalid_time-sibling_icon":        tree(root(), nestedCard, icon, siblingTimedCard),
 		"truncated-empty":                  {},
 		"truncated-short_header":           rawHeader(1, 0, 1)[:5],
 		"truncated-node_header":            tree(root())[:12],
@@ -273,7 +289,7 @@ func outcome(data []byte) string {
 
 func TestSchemaPins(t *testing.T) {
 	s := abi.ViewTreeSchema()
-	if s.Major != 1 || s.Minor != 1 || s.RootParent != noParent {
+	if s.Major != 1 || s.Minor != 2 || s.RootParent != noParent {
 		t.Fatalf("version or sentinel: %+v", s)
 	}
 	if s.Tree.Size != 8 || s.Node.Size != 23 || s.Prop.Size != 3 {

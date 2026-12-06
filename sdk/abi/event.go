@@ -7,7 +7,7 @@ import "encoding/binary"
 //	event = kind:u8 handler:u32 payload_len:u32 payload:[payload_len]u8 value:value?
 //	value = value_len:u32 value:[value_len]u8
 //
-// All integers are little-endian. Handler and payload are those of the node the user pressed, as the view declared
+// All integers are little-endian. Handler and payload are those of the node the event is for, as the view declared
 // them, and are zero and empty for an event that has no node. A kind this version does not know is refused, so a later
 // minor can add kinds only to widgets that ask for them.
 // An input or change event ends with the value the user entered or chose, and no other kind has one. The bytes are UTF-8

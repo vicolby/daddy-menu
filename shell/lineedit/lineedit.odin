@@ -36,7 +36,7 @@ Edit :: struct {
 	sent:   [dynamic]string,
 }
 
-// init makes an edit of text, with the caret at its end. A line break in text is a space.
+// init makes an edit of text, with the caret at its end. A line break or tab in text is a space.
 init :: proc(e: ^Edit, host: Host, text: string) {
 	e^ = Edit {
 		host   = host,

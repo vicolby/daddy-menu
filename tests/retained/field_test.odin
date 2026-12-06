@@ -300,8 +300,8 @@ a_blurred_field_draws_from_the_start_and_refocus_keeps_the_caret :: proc(t: ^tes
 		if run, ok := op.(draw.Glyph_Run); ok && len(run.text) == 60 {
 			long_x = run.x
 			drew = true
-		} else if run, ok := op.(draw.Glyph_Run); ok && run.text == "City" {
-			city_x = run.x
+		} else if label, is_label := op.(draw.Glyph_Run); is_label && label.text == "City" {
+			city_x = label.x
 			city_drew = true
 		}
 	}

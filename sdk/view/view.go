@@ -141,9 +141,9 @@ func Field(value, placeholder string, handler uint32, payload []byte) Node {
 	return n
 }
 
-// Select is a kit choice among options, with value the current one. Choosing an option sends an EventChange event whose
-// Value is that option to on_event; the widget decides whether to adopt it by returning it as value next time.
-// handler and payload are those of the event.
+// Select is a kit choice among options, with value the current one. Choosing a different option sends an EventChange
+// event whose Value is that option to on_event; the option already shown sends nothing. The widget adopts a choice by
+// returning it as value next time. handler and payload are those of the event.
 func Select(value string, options []string, handler uint32, payload []byte) Node {
 	n := labeled(abi.KindSelect, value)
 	n.props = appendBlob(n.props, abi.PropOptions, abi.TypeBytes, abi.EncodeOptions(options))

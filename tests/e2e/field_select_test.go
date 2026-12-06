@@ -331,6 +331,66 @@ func TestPendingFieldEditsSurviveBlurAndReopen(t *testing.T) {
 	waitForm(t, d, "name=Ada!? city=Manila theme=Light events=3")
 }
 
+// A field value that still contains a line break or a tab is drawn as one line of spaces before anyone focuses it,
+// and so is a placeholder. The shell contract is the same conversion an edit applies.
+func TestAnUnfocusedFieldDrawsBreaksAndTabsAsSpaces(t *testing.T) {
+	d, _ := startForm(t)
+	tree, err := view.Finish(view.Card("Form",
+		view.Field("Ada\nLovelace", "Name", 1, []byte("n")),
+		view.Field("", "City\tname", 2, []byte("c")),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.do(fmt.Sprintf("put-tree form %x", tree)); got != "ok stored" && got != "ok unchanged" {
+		t.Fatal(got)
+	}
+	lines := drawLines(t, d)
+	if _, ok := glyphRun(t, lines, "Ada Lovelace"); !ok {
+		t.Fatalf("the unfocused field did not draw the line break as a space:\n%s", strings.Join(lines, "\n"))
+	}
+	if _, ok := glyphRun(t, lines, "Ada\nLovelace"); ok {
+		t.Fatal("the unfocused field drew a raw line break")
+	}
+	if _, ok := glyphRun(t, lines, "City name"); !ok {
+		t.Fatalf("the placeholder did not draw the tab as a space:\n%s", strings.Join(lines, "\n"))
+	}
+	if _, ok := glyphRun(t, lines, "City\tname"); ok {
+		t.Fatal("the placeholder drew a raw tab")
+	}
+}
+
+// After a long value scrolls to keep the caret visible, blurring the field shows the start of that value again.
+func TestABlurredFieldDrawsALongValueFromTheStart(t *testing.T) {
+	d, _ := startForm(t)
+	name := formNode(t, d, abi.KindField, 0)
+	city := formNode(t, d, abi.KindField, 1)
+	long := strings.Repeat("w", 60)
+	d.do("click form " + name)
+	d.do("key select-all")
+	d.do("type " + long)
+	waitForm(t, d, "name="+long+" ")
+	focused := drawLines(t, d)
+	typed, ok := glyphRun(t, focused, long)
+	placeholder, placeholderOK := glyphRun(t, focused, "City")
+	if !ok || !placeholderOK {
+		t.Fatalf("focused draw is missing the value or the placeholder:\n%s", strings.Join(focused, "\n"))
+	}
+	if typed.x >= placeholder.x {
+		t.Fatalf("the focused value did not scroll: value x=%v placeholder x=%v", typed.x, placeholder.x)
+	}
+	d.do("click form " + city)
+	blurred := drawLines(t, d)
+	typed, ok = glyphRun(t, blurred, long)
+	placeholder, placeholderOK = glyphRun(t, blurred, "City")
+	if !ok || !placeholderOK {
+		t.Fatalf("blurred draw is missing the value or the focused placeholder:\n%s", strings.Join(blurred, "\n"))
+	}
+	if typed.x != placeholder.x {
+		t.Fatalf("the blurred value stays scrolled: value x=%v placeholder x=%v", typed.x, placeholder.x)
+	}
+}
+
 func TestMovingASelectClosesItsPaintedMenu(t *testing.T) {
 	home := shortTemp(t)
 	installFixture(t, home, "form")

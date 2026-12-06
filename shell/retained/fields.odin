@@ -123,6 +123,7 @@ drop_focus :: proc(s: ^Store) {
 	}
 	s.focus = nil
 	f.dragging = false
+	f.edit.scroll = 0
 	if s.sender.focus_changed != nil {
 		s.sender.focus_changed(s.sender.data, false)
 	}
@@ -554,8 +555,8 @@ emit_field :: proc(s: ^Store, e: ^Entry, view: abi.Tree, node: abi.Node, rect: l
 				paint.marked = [2]int{marked.start, marked.end}
 			}
 			f.edit.scroll = kit.field_scroll(s.m, rect, paint.text, paint.caret, f.edit.scroll)
+			paint.scroll = f.edit.scroll
 		}
-		paint.scroll = f.edit.scroll
 	} else {
 		paint.text = lineedit.one_line(prop_string(view, node, .Text), context.temp_allocator)
 	}

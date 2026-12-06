@@ -270,6 +270,61 @@ a_field_caret_follows_the_text_and_a_long_value_scrolls :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_blurred_field_draws_from_the_start_and_refocus_keeps_the_caret :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	put(t, &f, "form", form("", "", "Light"))
+	testing.expect(t, paint(&f))
+	click(t, &f, 2)
+	type(&f, strings.repeat("w", 60, context.temp_allocator))
+	testing.expect(t, paint(&f))
+	rect := rect_of(t, &f, "form", 2)
+	start := rect.x + tokens.FIELD_PADDING_X
+	scrolled := false
+	for op in f.rec.last.list.ops {
+		if run, ok := op.(draw.Glyph_Run); ok && len(run.text) == 60 {
+			testing.expect(t, run.x < start, "the caret scroll moves the text left while the field is focused")
+			scrolled = true
+		}
+	}
+	testing.expect(t, scrolled, "the focused field draws its long value")
+
+	click(t, &f, 3)
+	testing.expect(t, paint(&f))
+	rect = rect_of(t, &f, "form", 2)
+	city := rect_of(t, &f, "form", 3)
+	long_x, city_x: f32
+	drew, city_drew := false, false
+	for op in f.rec.last.list.ops {
+		if run, ok := op.(draw.Glyph_Run); ok && len(run.text) == 60 {
+			long_x = run.x
+			drew = true
+		} else if run, ok := op.(draw.Glyph_Run); ok && run.text == "City" {
+			city_x = run.x
+			city_drew = true
+		}
+	}
+	testing.expect(t, drew, "the blurred field draws its value")
+	testing.expect(t, city_drew, "the other field draws its text")
+	testing.expect_value(t, long_x, rect.x + tokens.FIELD_PADDING_X)
+	testing.expect_value(t, long_x - rect.x, city_x - city.x)
+
+	testing.expect(t, retained.focus_field(&f.store, "form", 2))
+	testing.expect(t, paint(&f))
+	inner := kit.field_inner(rect_of(t, &f, "form", 2))
+	caret := false
+	for op in f.rec.last.list.ops {
+		if q, ok := op.(draw.Quad); ok && q.fill == .Text && q.rect.w == tokens.CARET_WIDTH && q.rect.y == inner.y {
+			testing.expect(t, q.rect.x >= inner.x && q.rect.x + q.rect.w <= inner.x + inner.w, "the caret stays inside the field")
+			testing.expect(t, q.rect.x > inner.x + inner.w / 2, "the caret stays at the end of the text")
+			caret = true
+		}
+	}
+	testing.expect(t, caret, "refocus draws the caret")
+}
+
+@(test)
 a_select_opens_on_release_and_a_choice_is_sent :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(&f)

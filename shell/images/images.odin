@@ -3,11 +3,11 @@
 // the rules around them, so it knows neither Metal nor ImageIO: a Decoder makes the bitmaps, and the cache sniffs,
 // counts, bounds, and evicts them.
 //
-// Only a PNG or a JPEG is decoded. The decoder reads a bitmap's size before it decodes it, so a source larger than
-// MAX_SOURCE_SIDE on a side is refused without being decoded, and a larger one that is allowed is scaled down so its
-// longest side is MAX_SIDE pixels, the 256 points of the biggest box at the largest backing scale.
+// Only a PNG or a JPEG is decoded. The decoder reads a bitmap's size before it decodes it. A source over
+// MAX_SOURCE_SIDE on a side is refused without being decoded. An accepted source longer than MAX_SIDE on a side is
+// scaled down so its longest side is MAX_SIDE pixels, the 256 points of the biggest box at the largest backing scale.
 //
-// Memory is bounded by MAX_BYTES, the one place the bound is stated: the decoded bitmaps held at once. The eviction
+// Memory is bounded by MAX_BYTES, the decoded bitmaps held at once. The eviction
 // policy is least recently used by get. A bitmap got in the current frame is never evicted, so a Picture stays valid
 // until the next begin_frame, which is as long as a painter reads it. When a bitmap does not fit even after every bitmap
 // of earlier frames is dropped, get fails with Over_Budget and the kit draws the placeholder, never a blank.

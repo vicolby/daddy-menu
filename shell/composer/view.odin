@@ -303,7 +303,7 @@ emit_status :: proc(c: ^Composer, g: Geometry, list: ^draw.Draw_List) {
 		fill     = .Text_Secondary,
 		clip     = g.status,
 	})
-	append(&list.ops, draw.Quad{rect = button, fill = .Badge, radius = tokens.BUTTON_RADIUS})
+	append(&list.ops, draw.Quad{rect = button, fill = .Badge, radius = tokens.BADGE_RADIUS})
 	append(&list.ops, draw.Glyph_Run {
 		text     = "Stop",
 		style    = .Label,
@@ -432,7 +432,8 @@ stop_rect :: proc(c: ^Composer) -> layout.Rect {
 @(private)
 stop_rect_in :: proc(c: ^Composer, g: Geometry) -> layout.Rect {
 	width := c.m.width(c.m.data, "Stop", .Label) + 2 * tokens.BUTTON_PADDING_X
-	return {g.text_x + g.inner_width - width, g.status.y - tokens.BUTTON_PADDING_Y, width, g.status.h + 2 * tokens.BUTTON_PADDING_Y}
+	// A compact pill: only the badge inset taller than the status line it sits beside, so it stays centered on that line.
+	return {g.text_x + g.inner_width - width, g.status.y - tokens.BADGE_PADDING_Y, width, g.status_line + 2 * tokens.BADGE_PADDING_Y}
 }
 
 // press_stop is shared by native input and the test driver.

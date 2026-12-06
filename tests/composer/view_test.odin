@@ -817,6 +817,39 @@ maximum_multiline_paste_stays_usable_and_can_be_stopped :: proc(t: ^testing.T) {
 }
 
 @(test)
+stop_is_a_compact_pill_centered_on_the_status_line :: proc(t: ^testing.T) {
+	for state in ([?]composer.State{.Running, .Stopping}) {
+		v: View_Rig
+		view_setup(&v)
+		defer view_teardown(&v)
+		type(&v.rig, "request")
+		_ = composer.submit(&v.c)
+		composer.apply(&v.c, wire.Turn_Status{state = wire.TURN_ACCEPTED})
+		if state == .Stopping { _ = composer.stop(&v.c) }
+		paint(&v)
+		g := composer.geometry(&v.c, WIDTH)
+		button := composer.stop_rect(&v.c)
+		// Only a hair taller than the status line, centered on it, and clear of the field above.
+		testing.expect_value(t, button.h, g.status_line + 2 * tokens.BADGE_PADDING_Y)
+		testing.expect_value(t, button.y + button.h / 2, g.status.y + g.status_line / 2)
+		testing.expect(t, button.y >= g.field.y + g.field.h)
+		testing.expect_value(t, button.x + button.w, g.text_x + g.inner_width)
+		fills := quads(&v, .Badge)
+		if testing.expect_value(t, len(fills), 1) {
+			testing.expect_value(t, fills[0].rect, button)
+			testing.expect_value(t, fills[0].radius, tokens.BADGE_RADIUS)
+		}
+		// The label sits on the status text's baseline, so the two read as one row.
+		for run in runs(&v) {
+			if run.text == "Stop" {
+				testing.expect_value(t, run.baseline, g.status.y + g.status_ascent)
+				testing.expect_value(t, run.x, button.x + tokens.BUTTON_PADDING_X)
+			}
+		}
+	}
+}
+
+@(test)
 quit_warning_fits_beside_stop_in_every_busy_state :: proc(t: ^testing.T) {
 	// Quit must explain the refusal in full at the standard popover width, even with Stop beside it.
 	for state in ([?]composer.State{.Sending, .Running, .Stopping}) {

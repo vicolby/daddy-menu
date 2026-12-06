@@ -30,8 +30,8 @@ const requestFollows = "The request follows."
 // hold even when the agent does not read them.
 func Prompt() string { return strings.TrimSpace(prompt) + "\n\n" + requestFollows }
 
-// AfterUndo is the agent prompt of the first turn after the user undid a turn. The agent session still remembers the
-// undone turn, so the prompt also says its changes are no longer on disk.
+// AfterUndo adds an earlier-Undo reminder to Prompt, asking the agent to inspect current files instead of relying on
+// its session memory. The turn runner owns when the reminder is sent and retried.
 func AfterUndo() string {
 	return strings.TrimSpace(prompt) + "\n\n" + strings.TrimSpace(undone) + "\n\n" + requestFollows
 }

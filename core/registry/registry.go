@@ -457,8 +457,8 @@ func cardTitle(tree []byte) string {
 	return ""
 }
 
-// Known returns the card title each extension's view last rendered, leaving out an extension with none. It waits for no
-// build, so it is the titles the widgets show now.
+// Known snapshots the card titles last rendered by extension views, omitting empty titles and waiting for no build.
+// Removed extensions retain cached titles, so the result is not a list of current widgets.
 func (r *Registry) Known() map[string]string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

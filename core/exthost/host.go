@@ -47,7 +47,7 @@ type Kind int
 const (
 	// KindView is a view module: log, clock, invoke, and zone, nothing privileged.
 	KindView Kind = iota + 1
-	// KindServer is a server module: the privileged dm_server table: log, clock, HTTP, process exec, and filesystem read and write.
+	// KindServer is a server module with the privileged import table defined in sdk/abi/host.go.
 	KindServer
 )
 

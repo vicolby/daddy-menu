@@ -70,7 +70,7 @@ type Runner struct {
 	pending   changesession.Session
 	active    changesession.Session
 	sessionID string
-	// undone is a turn the user undid that the agent session has not been told about yet.
+	// undone records an Undo whose reminder has not been acknowledged by a returned session ID.
 	undone bool
 }
 
@@ -198,7 +198,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.pending = session
 	}
 	if end.SessionID != "" {
-		// An agent that names its session took part in it, so it has read that its undone turn is gone.
+		// A returned session ID acknowledges the prompt, so the Undo reminder no longer needs retrying.
 		r.sessionID = end.SessionID
 		r.undone = false
 	}
@@ -316,7 +316,7 @@ func (r *Runner) change(action uint8) {
 		if !result.Open {
 			r.mu.Lock()
 			r.pending = nil
-			// The agent session still remembers the turn, so the next turn says its changes are gone.
+			// A successful Undo requires a reminder; Keep must preserve one still awaiting acknowledgment.
 			r.undone = r.undone || (action == wire.ActionUndo && err == nil)
 			r.mu.Unlock()
 		}

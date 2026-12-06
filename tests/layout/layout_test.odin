@@ -802,3 +802,310 @@ untitled_card_with_an_icon_button_is_never_narrower_than_the_button :: proc(t: ^
 	min_width := 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE
 	testing.expectf(t, out.nodes[card].rect.w >= min_width, "card is %v wide, the icon needs %v", out.nodes[card].rect.w, min_width)
 }
+
+// add_table appends a table under parent, or the root when parent is -1, with one column per entry of columns.
+add_table :: proc(b: ^Builder, parent: int, columns: []abi.Column = nil) -> int {
+	first := len(b.props)
+	if len(columns) > 0 {
+		bytes := make([]byte, len(columns) * abi.COLUMN_SIZE)
+		for col, i in columns {
+			at := bytes[i * abi.COLUMN_SIZE:]
+			at[0], at[1], at[2] = u8(col.align), u8(col.overflow), u8(col.width_kind)
+			bits := transmute(u32)col.width
+			at[3], at[4], at[5], at[6] = u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24)
+		}
+		append(&b.props, abi.Prop{id = .Columns, value = bytes})
+	}
+	append(&b.nodes, abi.Node {
+		key        = u64(len(b.nodes) + 1),
+		kind       = .Table,
+		parent     = abi.ROOT_PARENT if parent < 0 else u32(parent),
+		first_prop = first,
+		prop_count = len(b.props) - first,
+	})
+	return len(b.nodes) - 1
+}
+
+add_row :: proc(b: ^Builder, table: int, header := false) -> int {
+	first := len(b.props)
+	if header {
+		append(&b.props, abi.Prop{id = .Header, value = u32(1)})
+	}
+	append(&b.nodes, abi.Node {
+		key        = u64(len(b.nodes) + 1),
+		kind       = .Table_Row,
+		parent     = u32(table),
+		first_prop = first,
+		prop_count = len(b.props) - first,
+	})
+	return len(b.nodes) - 1
+}
+
+free_columns :: proc(b: ^Builder) {
+	for prop in b.props {
+		if bytes, ok := prop.value.([]byte); ok && prop.id == .Columns {
+			delete(bytes)
+		}
+	}
+}
+
+ROW :: LINE + 2 * tokens.TABLE_ROW_PADDING_Y
+
+@(test)
+table_flex_columns_share_the_width_and_rows_stack :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	r0 := add_row(&b, table)
+	a0 := add(&b, .Text, r0, "a")
+	b0 := add(&b, .Text, r0, "b")
+	c0 := add(&b, .Text, r0, "c")
+	r1 := add_row(&b, table)
+	a1 := add(&b, .Text, r1, "d")
+	out := lay(t, &b, 316)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	expect_rect(t, out.nodes[table].rect, {0, 0, 316, 2 * ROW})
+	expect_rect(t, out.nodes[r0].rect, {0, 0, 316, ROW})
+	expect_rect(t, out.nodes[r1].rect, {0, ROW, 316, ROW})
+	expect_rect(t, out.nodes[a0].rect, {0, pad, 100, LINE})
+	expect_rect(t, out.nodes[b0].rect, {100 + tokens.TABLE_COLUMN_GAP, pad, 100, LINE})
+	expect_rect(t, out.nodes[c0].rect, {2 * (100 + tokens.TABLE_COLUMN_GAP), pad, 100, LINE})
+	expect_rect(t, out.nodes[a1].rect, {0, ROW + pad, 100, LINE})
+	expect_run(t, runs_of(out, b0)[0], "b", 100 + tokens.TABLE_COLUMN_GAP, pad)
+	expect_sane(t, out)
+}
+
+@(test)
+table_fixed_columns_keep_their_width_and_flex_columns_share_the_rest :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {
+		{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 50},
+		{align = .Start, overflow = .Wrap, width_kind = .Flex, width = 1},
+		{align = .Start, overflow = .Wrap, width_kind = .Flex, width = 3},
+	})
+	row := add_row(&b, table)
+	first := add(&b, .Text, row, "a")
+	second := add(&b, .Text, row, "b")
+	third := add(&b, .Text, row, "c")
+	out := lay(t, &b, 266)
+	defer layout.destroy(out)
+
+	gap := tokens.TABLE_COLUMN_GAP
+	expect_rect(t, out.nodes[first].rect, {0, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
+	expect_rect(t, out.nodes[second].rect, {50 + gap, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
+	expect_rect(t, out.nodes[third].rect, {100 + 2 * gap, tokens.TABLE_ROW_PADDING_Y, 150, LINE})
+}
+
+@(test)
+table_fixed_columns_shrink_together_when_they_overflow :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	fixed100 := abi.Column{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 100}
+	table := add_table(&b, -1, {fixed100, fixed100})
+	row := add_row(&b, table)
+	first := add(&b, .Text, row, "a")
+	second := add(&b, .Text, row, "b")
+	out := lay(t, &b, 108)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[first].rect, {0, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
+	expect_rect(t, out.nodes[second].rect, {58, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
+	expect_sane(t, out)
+}
+
+@(test)
+table_text_aligns_to_its_column :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {
+		{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 100},
+		{align = .Center, overflow = .Wrap, width_kind = .Fixed, width = 100},
+		{align = .End, overflow = .Wrap, width_kind = .Fixed, width = 100},
+	})
+	row := add_row(&b, table)
+	start := add(&b, .Text, row, "ab")
+	center := add(&b, .Text, row, "ab")
+	end := add(&b, .Text, row, "ab")
+	out := lay(t, &b, 316)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	gap := tokens.TABLE_COLUMN_GAP
+	expect_run(t, runs_of(out, start)[0], "ab", 0, pad)
+	expect_run(t, runs_of(out, center)[0], "ab", 100 + gap + 40, pad)
+	expect_run(t, runs_of(out, end)[0], "ab", 2 * (100 + gap) + 80, pad)
+	expect_sane(t, out)
+}
+
+@(test)
+table_wrapping_cell_grows_its_row :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	row := add_row(&b, table)
+	long := add(&b, .Text, row, "abcdef ghijkl")
+	short := add(&b, .Text, row, "x")
+	next := add_row(&b, table)
+	add(&b, .Text, next, "y")
+	out := lay(t, &b, 208)
+	defer layout.destroy(out)
+
+	// Two columns of 100.
+	tall := 2 * LINE + 2 * tokens.TABLE_ROW_PADDING_Y
+	expect_rect(t, out.nodes[row].rect, {0, 0, 208, tall})
+	expect_rect(t, out.nodes[long].rect, {0, tokens.TABLE_ROW_PADDING_Y, 100, 2 * LINE})
+	expect_rect(t, out.nodes[short].rect, {108, tokens.TABLE_ROW_PADDING_Y, 100, LINE})
+	expect_rect(t, out.nodes[next].rect, {0, tall, 208, ROW})
+	runs := runs_of(out, long)
+	testing.expect_value(t, len(runs), 2)
+	expect_run(t, runs[0], "abcdef", 0, tokens.TABLE_ROW_PADDING_Y)
+	expect_run(t, runs[1], "ghijkl", 0, tokens.TABLE_ROW_PADDING_Y + LINE)
+}
+
+@(test)
+table_truncating_cell_stays_on_one_line_with_an_ellipsis :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {{align = .End, overflow = .Truncate, width_kind = .Fixed, width = 100}})
+	row := add_row(&b, table)
+	cell := add(&b, .Text, row, "abcdefghijkl")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[row].rect, {0, 0, 100, ROW})
+	expect_rect(t, out.nodes[cell].rect, {0, tokens.TABLE_ROW_PADDING_Y, 100, LINE})
+	runs := runs_of(out, cell)
+	testing.expect_value(t, len(runs), 1)
+	expect_run(t, runs[0], "abcdefghi", 0, tokens.TABLE_ROW_PADDING_Y, ellipsis = true)
+	expect_sane(t, out)
+}
+
+@(test)
+table_header_cells_use_the_title_style :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	head := add_row(&b, table, header = true)
+	title := add(&b, .Text, head, "Plan")
+	body := add_row(&b, table)
+	plain := add(&b, .Text, body, "Team")
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	testing.expect_value(t, runs_of(out, title)[0].style, tokens.Text_Style.Title)
+	testing.expect_value(t, runs_of(out, plain)[0].style, tokens.Text_Style.Body)
+}
+
+@(test)
+table_badge_and_status_keep_their_width_and_align :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {
+		{align = .End, overflow = .Wrap, width_kind = .Fixed, width = 100},
+		{align = .Center, overflow = .Wrap, width_kind = .Fixed, width = 100},
+	})
+	row := add_row(&b, table)
+	badge := add(&b, .Badge, row, "ab")
+	status := add(&b, .Status, row, "ok")
+	out := lay(t, &b, 208)
+	defer layout.destroy(out)
+
+	badge_w := 2 * ADVANCE + 2 * tokens.BADGE_PADDING_X
+	status_w := tokens.STATUS_DOT + tokens.STATUS_GAP + 2 * ADVANCE
+	pad := tokens.TABLE_ROW_PADDING_Y
+	testing.expect_value(t, out.nodes[badge].rect.w, badge_w)
+	testing.expect_value(t, out.nodes[badge].rect.x, 100 - badge_w)
+	testing.expect_value(t, out.nodes[badge].rect.y, pad)
+	testing.expect_value(t, out.nodes[status].rect.w, status_w)
+	testing.expect_value(t, out.nodes[status].rect.x, 108 + (100 - status_w) / 2)
+	expect_sane(t, out)
+}
+
+@(test)
+table_cell_container_takes_the_column_width :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	row := add_row(&b, table)
+	box := add(&b, .Box, row)
+	inner := add(&b, .Text, box, "ab")
+	progress := add(&b, .Progress, row)
+	out := lay(t, &b, 208)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	expect_rect(t, out.nodes[box].rect, {0, pad, 100, LINE})
+	expect_rect(t, out.nodes[inner].rect, {0, pad, 100, LINE})
+	expect_rect(t, out.nodes[progress].rect, {108, pad, 100, tokens.PROGRESS_HEIGHT})
+	expect_rect(t, out.nodes[row].rect, {0, 0, 208, LINE + 2 * pad})
+}
+
+@(test)
+table_inside_a_card_fills_its_content_width :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1, "T")
+	table := add_table(&b, card)
+	row := add_row(&b, table)
+	cell := add(&b, .Text, row, "a")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	inner := 200 - 2 * tokens.CARD_PADDING
+	head := LINE + tokens.CARD_TITLE_GAP
+	expect_rect(t, out.nodes[table].rect, {tokens.CARD_PADDING, tokens.CARD_PADDING + head, inner, ROW})
+	expect_rect(t, out.nodes[cell].rect, {tokens.CARD_PADDING, tokens.CARD_PADDING + head + tokens.TABLE_ROW_PADDING_Y, inner, LINE})
+	expect_rect(t, out.nodes[card].rect, {0, 0, 200, 2 * tokens.CARD_PADDING + head + ROW})
+}
+
+@(test)
+table_without_rows_or_cells_is_empty :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	empty := add_row(&b, table)
+	out := lay(t, &b, 100)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[empty].rect, {0, 0, 100, 2 * tokens.TABLE_ROW_PADDING_Y})
+	expect_sane(t, out)
+}
+
+@(test)
+table_has_more_cells_than_columns_use_the_default_column :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {{align = .End, overflow = .Wrap, width_kind = .Fixed, width = 50}})
+	row := add_row(&b, table)
+	add(&b, .Text, row, "a")
+	extra := add(&b, .Text, row, "b")
+	out := lay(t, &b, 108)
+	defer layout.destroy(out)
+
+	expect_rect(t, out.nodes[extra].rect, {58, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
+}
+
+@(test)
+table_in_a_row_takes_a_share_of_the_spare_width :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	row := add(&b, .Row, -1)
+	add(&b, .Text, row, "ab")
+	table := add_table(&b, row)
+	tr := add_row(&b, table)
+	add(&b, .Text, tr, "x")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	// The label keeps 20 and the gap 8; the table, which grows, takes the rest.
+	expect_rect(t, out.nodes[table].rect, {28, 0, 172, ROW})
+}

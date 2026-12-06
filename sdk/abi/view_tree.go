@@ -1,5 +1,10 @@
 package abi
 
+import (
+	"encoding/binary"
+	"math"
+)
+
 // This file is the only statement of the view tree encoding.
 //
 //	tree = abi_major:u16 abi_minor:u16 node_count:u32 nodes:[node_count]node
@@ -22,7 +27,8 @@ package abi
 // their lengths cannot be determined.
 
 // ABIMajor and ABIMinor are the view tree version this package speaks.
-// Minor 1 added the icon button kind and the icon prop. Minor 2 added the time prop of a card.
+// Minor 1 added the icon button kind and the icon prop.
+// Minor 2 added the time prop of a card, and the table and table row kinds and the columns and header props.
 const (
 	ABIMajor uint16 = 1
 	ABIMinor uint16 = 2
@@ -67,6 +73,13 @@ const (
 	// KindIconButton is a button drawn as an icon. Its text is the accessible label and is never drawn.
 	// It requires a KindCard parent and PropIcon set to IconRefresh; other parents or icons are rejected.
 	KindIconButton
+	// KindTable is a table: its children are KindTableRow nodes, and the first prop it reads is PropColumns.
+	// A table needs no column prop; every column then wraps its text, starts it at the left, and shares spare width equally.
+	KindTable
+	// KindTableRow is one row of a table. It requires a KindTable parent. Each child is one cell, and a cell is
+	// a text, badge, status, progress, box, row, or column node. The table counts a row's cells from the left, so a row
+	// with fewer cells than the table has columns leaves the rest empty. PropHeader set to 1 makes the row a header row.
+	KindTableRow
 )
 
 // PropType is the type of one prop value.
@@ -95,6 +108,11 @@ const (
 	// PropTime is a card's update time, a short text such as "10:16" that the host draws in the card's top right header band.
 	// It requires a KindCard with a direct KindIconButton child; any other node with it is rejected.
 	PropTime
+	// PropColumns is a table's column list: ColumnSize bytes per column, from the left, in the form AppendColumn writes.
+	// A table with more cells in a row than columns here gives the extra columns the default Column.
+	PropColumns
+	// PropHeader is 1 on a table row that is a header row and 0 on one that is not.
+	PropHeader
 )
 
 // StatusState is the state a status node reports.
@@ -117,6 +135,93 @@ const (
 	IconRefresh Icon = iota + 1
 )
 
+// ColumnAlign is where a table column places the content of its cells.
+type ColumnAlign uint8
+
+// The column alignments. Zero is never an alignment.
+// Alignment applies to text, badge, and status cells. Other cells fill their column.
+const (
+	AlignStart ColumnAlign = iota + 1
+	AlignCenter
+	AlignEnd
+)
+
+// ColumnOverflow is what a table column does with a cell that is wider than the column.
+type ColumnOverflow uint8
+
+// The column overflow rules. Zero is never a rule.
+const (
+	// OverflowWrap breaks text and status labels over several lines.
+	OverflowWrap ColumnOverflow = iota + 1
+	// OverflowTruncate keeps the first line of text and status labels and ends it in an ellipsis.
+	OverflowTruncate
+)
+
+// ColumnWidthKind is how a table column takes its width.
+type ColumnWidthKind uint8
+
+// The column width kinds. Zero is never a kind.
+const (
+	// WidthFlex is the column's content width, and a share of the spare width weighted by Column.Width.
+	// A table too narrow for its content narrows its flexible columns in proportion to their content.
+	WidthFlex ColumnWidthKind = iota + 1
+	// WidthFixed is Column.Width points, narrowed only when the table is narrower than its fixed columns together.
+	WidthFixed
+)
+
+// ColumnSize is the number of bytes one column takes in PropColumns:
+//
+//	column = align:u8 overflow:u8 width_kind:u8 width:f32
+const ColumnSize = 7
+
+// Column is one decoded column of a table.
+// Width is a weight above zero for WidthFlex and a width in points above zero for WidthFixed, and it is finite.
+type Column struct {
+	Align     ColumnAlign
+	Overflow  ColumnOverflow
+	WidthKind ColumnWidthKind
+	Width     float32
+}
+
+// DefaultColumn is the column a table gives every column its PropColumns does not describe.
+var DefaultColumn = Column{Align: AlignStart, Overflow: OverflowWrap, WidthKind: WidthFlex, Width: 1}
+
+// Valid reports whether c uses only known values and a finite width above zero.
+func (c Column) Valid() bool {
+	return c.Align >= AlignStart && c.Align <= AlignEnd &&
+		c.Overflow >= OverflowWrap && c.Overflow <= OverflowTruncate &&
+		c.WidthKind >= WidthFlex && c.WidthKind <= WidthFixed &&
+		c.Width > 0 && c.Width <= math.MaxFloat32
+}
+
+// AppendColumn appends c in the form PropColumns holds.
+func AppendColumn(dst []byte, c Column) []byte {
+	dst = append(dst, byte(c.Align), byte(c.Overflow), byte(c.WidthKind))
+	return binary.LittleEndian.AppendUint32(dst, math.Float32bits(c.Width))
+}
+
+// ValidColumns reports whether b is a whole number of valid columns.
+func ValidColumns(b []byte) bool {
+	if len(b)%ColumnSize != 0 {
+		return false
+	}
+	for ; len(b) > 0; b = b[ColumnSize:] {
+		if !decodeColumn(b).Valid() {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeColumn(b []byte) Column {
+	return Column{
+		Align:     ColumnAlign(b[0]),
+		Overflow:  ColumnOverflow(b[1]),
+		WidthKind: ColumnWidthKind(b[2]),
+		Width:     math.Float32frombits(binary.LittleEndian.Uint32(b[3:])),
+	}
+}
+
 // DecodeErrorKind is why a tree was refused.
 type DecodeErrorKind uint8
 
@@ -128,7 +233,9 @@ const (
 	DecodeUnknownMajor
 	// DecodeEmptyTree is a tree with no root node.
 	DecodeEmptyTree
-	// DecodeBadParent is an invalid pre-order parent or an icon button without a KindCard parent.
+	// DecodeBadParent is an invalid pre-order parent, an icon button without a KindCard parent, a table row
+	// without a KindTable parent, a child of a table that is not a table row, or a table cell that is not a text, badge,
+	// status, progress, box, row, or column.
 	DecodeBadParent
 	// DecodeUnknownKind is a node kind this version does not know.
 	DecodeUnknownKind
@@ -150,6 +257,8 @@ const (
 	DecodeInvalidIcon
 	// DecodeInvalidTime is a PropTime on a node that is not a KindCard with a direct KindIconButton child.
 	DecodeInvalidTime
+	// DecodeInvalidTable is a PropColumns that is not a whole number of valid columns, or a PropHeader other than 0 or 1.
+	DecodeInvalidTable
 )
 
 // Scalar is a fixed-size field type.
@@ -225,6 +334,11 @@ type Schema struct {
 	Props      []PropDef
 	States     []Member
 	Icons      []Member
+	// ColumnSize is the byte size of one column in PropColumns.
+	ColumnSize int
+	Aligns     []Member
+	Overflows  []Member
+	WidthKinds []Member
 	Errors     []Member
 }
 
@@ -239,6 +353,8 @@ var kindDefs = []KindDef{
 	{Name: "Progress", Value: KindProgress},
 	{Name: "Status", Value: KindStatus},
 	{Name: "IconButton", Value: KindIconButton, Interactive: true},
+	{Name: "Table", Value: KindTable},
+	{Name: "TableRow", Value: KindTableRow},
 }
 
 var propDefs = []PropDef{
@@ -249,6 +365,8 @@ var propDefs = []PropDef{
 	{Name: "Payload", ID: PropPayload, Type: TypeBytes},
 	{Name: "Icon", ID: PropIcon, Type: TypeU32},
 	{Name: "Time", ID: PropTime, Type: TypeString},
+	{Name: "Columns", ID: PropColumns, Type: TypeBytes},
+	{Name: "Header", ID: PropHeader, Type: TypeU32},
 }
 
 var errorDefs = []Member{
@@ -266,6 +384,7 @@ var errorDefs = []Member{
 	{Name: "DuplicateKey", Value: uint64(DecodeDuplicateKey)},
 	{Name: "InvalidIcon", Value: uint64(DecodeInvalidIcon)},
 	{Name: "InvalidTime", Value: uint64(DecodeInvalidTime)},
+	{Name: "InvalidTable", Value: uint64(DecodeInvalidTable)},
 }
 
 // ViewTreeSchema is the view tree encoding the generator and the Go codec share.
@@ -306,6 +425,20 @@ func ViewTreeSchema() Schema {
 		},
 		Icons: []Member{
 			{Name: "Refresh", Value: uint64(IconRefresh)},
+		},
+		ColumnSize: ColumnSize,
+		Aligns: []Member{
+			{Name: "Start", Value: uint64(AlignStart)},
+			{Name: "Center", Value: uint64(AlignCenter)},
+			{Name: "End", Value: uint64(AlignEnd)},
+		},
+		Overflows: []Member{
+			{Name: "Wrap", Value: uint64(OverflowWrap)},
+			{Name: "Truncate", Value: uint64(OverflowTruncate)},
+		},
+		WidthKinds: []Member{
+			{Name: "Flex", Value: uint64(WidthFlex)},
+			{Name: "Fixed", Value: uint64(WidthFixed)},
 		},
 		Errors: errorDefs,
 	}

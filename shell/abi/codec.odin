@@ -31,6 +31,8 @@ Node_Kind :: enum u8 {
 	Progress = 8,
 	Status = 9,
 	Icon_Button = 10,
+	Table = 11,
+	Table_Row = 12,
 }
 
 Prop_Type :: enum u8 {
@@ -48,6 +50,8 @@ Prop_Id :: enum u16 {
 	Payload = 5,
 	Icon = 6,
 	Time = 7,
+	Columns = 8,
+	Header = 9,
 }
 
 Status_State :: enum u32 {
@@ -59,6 +63,53 @@ Status_State :: enum u32 {
 
 Icon :: enum u32 {
 	Refresh = 1,
+}
+
+Column_Align :: enum u8 {
+	Start = 1,
+	Center = 2,
+	End = 3,
+}
+
+Column_Overflow :: enum u8 {
+	Wrap = 1,
+	Truncate = 2,
+}
+
+Column_Width :: enum u8 {
+	Flex = 1,
+	Fixed = 2,
+}
+
+// COLUMN_SIZE is the byte size of one column in a Columns prop.
+COLUMN_SIZE :: 7
+
+// Column is one column of a table, as column_at reads it.
+// width is a weight above zero for .Flex and a width in points above zero for .Fixed.
+Column :: struct {
+	align:      Column_Align,
+	overflow:   Column_Overflow,
+	width_kind: Column_Width,
+	width:      f32,
+}
+
+// DEFAULT_COLUMN is the column a table gives every column its Columns prop does not describe.
+DEFAULT_COLUMN :: Column {
+	align      = .Start,
+	overflow   = .Wrap,
+	width_kind = .Flex,
+	width      = 1,
+}
+
+// column_at is column index of a Columns prop's bytes, or DEFAULT_COLUMN beyond them.
+// The bytes are a decoded prop's, so each column is valid.
+column_at :: proc(columns: []byte, index: int) -> Column {
+	if index < 0 || (index + 1) * COLUMN_SIZE > len(columns) {
+		return DEFAULT_COLUMN
+	}
+	b := columns[index * COLUMN_SIZE:][:COLUMN_SIZE]
+	bits, _ := endian.get_u32(b[3:7], BYTE_ORDER)
+	return Column{align = Column_Align(b[0]), overflow = Column_Overflow(b[1]), width_kind = Column_Width(b[2]), width = transmute(f32)bits}
 }
 
 // Prop_Value is one decoded value. Strings and bytes alias the decoded input.
@@ -112,6 +163,7 @@ Decode_Error_Kind :: enum {
 	Duplicate_Key = 12,
 	Invalid_Icon = 13,
 	Invalid_Time = 14,
+	Invalid_Table = 15,
 	Out_Of_Memory,
 }
 
@@ -194,7 +246,7 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 			err.kind = .Unknown_Kind
 			return
 		}
-		if !valid_parent(nodes[:i], parent) || (kind == u8(Node_Kind.Icon_Button) && (i == 0 || nodes[parent].kind != .Card)) {
+		if !valid_parent(nodes[:i], parent) || (kind == u8(Node_Kind.Icon_Button) && (i == 0 || nodes[parent].kind != .Card)) || !valid_table_placement(nodes[:i], Node_Kind(kind), parent) {
 			err.kind = .Bad_Parent
 			return
 		}
@@ -343,6 +395,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 			err = .Invalid_Icon
 			return
 		}
+		if id == u16(Prop_Id.Header) && v > 1 {
+			err = .Invalid_Table
+			return
+		}
 		prop.value = v
 	case .F32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)
@@ -355,6 +411,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 		}
 		prop.value = text
 	case .Bytes:
+		if id == u16(Prop_Id.Columns) && !valid_columns(value) {
+			err = .Invalid_Table
+			return
+		}
 		prop.value = value
 	}
 	prop.id = Prop_Id(id)
@@ -378,6 +438,47 @@ valid_parent :: proc(prior: []Node, parent: u32) -> bool {
 		cursor = prior[cursor].parent
 	}
 	return cursor == parent
+}
+
+// valid_table_placement reports whether a node of kind after prior may sit where it does: a table row only directly in
+// a table, only table rows directly in a table, and only display kinds as the cells of a row.
+// parent is already known to be the previous node or one of its ancestors.
+@(private)
+valid_table_placement :: proc(prior: []Node, kind: Node_Kind, parent: u32) -> bool {
+	parent_kind: Node_Kind
+	if len(prior) > 0 {
+		parent_kind = prior[parent].kind
+	}
+	if (kind == .Table_Row) != (parent_kind == .Table) {
+		return false
+	}
+	if parent_kind == .Table_Row {
+		#partial switch kind {
+		case .Text, .Badge, .Status, .Progress, .Box, .Row, .Column:
+		case:
+			return false
+		}
+	}
+	return true
+}
+
+// valid_columns reports whether columns is a whole number of valid columns.
+@(private)
+valid_columns :: proc(columns: []byte) -> bool {
+	if len(columns) % COLUMN_SIZE != 0 {
+		return false
+	}
+	for i in 0 ..< len(columns) / COLUMN_SIZE {
+		c := column_at(columns, i)
+		// A width above zero and finite also refuses NaN, which fails every comparison.
+		if !(c.width > 0 && c.width <= max(f32)) {
+			return false
+		}
+		if c.align < .Start || c.align > .End || c.overflow < .Wrap || c.overflow > .Truncate || c.width_kind < .Flex || c.width_kind > .Fixed {
+			return false
+		}
+	}
+	return true
 }
 
 @(private)
@@ -422,6 +523,10 @@ kind_info :: proc(kind: u8) -> (known: bool, interactive: bool) {
 		return true, false
 	case u8(Node_Kind.Icon_Button):
 		return true, true
+	case u8(Node_Kind.Table):
+		return true, false
+	case u8(Node_Kind.Table_Row):
+		return true, false
 	}
 	return false, false
 }
@@ -443,6 +548,10 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 		return .U32, true
 	case u16(Prop_Id.Time):
 		return .String, true
+	case u16(Prop_Id.Columns):
+		return .Bytes, true
+	case u16(Prop_Id.Header):
+		return .U32, true
 	}
 	return
 }

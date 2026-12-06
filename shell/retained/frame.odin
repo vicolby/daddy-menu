@@ -506,7 +506,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 			}
 		}
 		first := len(list.ops)
-		kit.emit(view, node, rect, placed.lead, list, button)
+		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i))
 		clip := rect
 		if c, bounded := column.?; bounded {
 			clip = intersect(rect, c)

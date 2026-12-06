@@ -30,6 +30,10 @@ func EmitViewTree(s abi.Schema) ([]byte, error) {
 		PropTypes:  viewMembers(s.PropTypes),
 		States:     viewMembers(s.States),
 		Icons:      viewMembers(s.Icons),
+		ColumnSize: s.ColumnSize,
+		Aligns:     viewMembers(s.Aligns),
+		Overflows:  viewMembers(s.Overflows),
+		WidthKinds: viewMembers(s.WidthKinds),
 		Errors:     viewMembers(s.Errors),
 	}
 	for _, k := range s.Kinds {
@@ -81,6 +85,10 @@ type viewTreeModel struct {
 	Props      []viewProp
 	States     []viewMember
 	Icons      []viewMember
+	ColumnSize int
+	Aligns     []viewMember
+	Overflows  []viewMember
+	WidthKinds []viewMember
 	Errors     []viewMember
 }
 

@@ -480,7 +480,7 @@ func TestInstantiationRunsUnderItsDeadline(t *testing.T) {
 func TestOnlyDeclaredEntryPointsCanBeCalled(t *testing.T) {
 	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
 	in := load(t, h, "view")
-	for _, export := range []string{"malloc", "_initialize", "dm_abi_1_1", "nope", exthost.Instantiate, exthost.Render + "x"} {
+	for _, export := range []string{"malloc", "_initialize", "dm_abi_1_2", "nope", exthost.Instantiate, exthost.Render + "x"} {
 		var ne *exthost.NoExportError
 		if _, err := in.Call(context.Background(), export, nil); !errors.As(err, &ne) {
 			t.Errorf("Call(%q) = %v, want *NoExportError", export, err)

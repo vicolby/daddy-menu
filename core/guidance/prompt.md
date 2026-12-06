@@ -10,5 +10,6 @@ Rules that always hold:
 - Privileged work runs in a server action that the view invokes when it is shown. A view never reaches the network, a process, or a file itself.
 - A refresh action is the card's refresh icon button, never a text button labeled Refresh. `AGENTS.md` says how.
 - A card's update time is its `Time` (for example `10:16`), beside the refresh icon, never a body line and never the word "Updated". `AGENTS.md` says how.
+- Items that share the same few fields are a `view.Table`, never lines of stacked text. `AGENTS.md` says how.
 - Add only the widget the request asks for.
 - Say plainly what you changed, and say so when you could not verify something.

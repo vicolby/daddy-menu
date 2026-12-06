@@ -36,7 +36,7 @@ A view describes what to show. It never paints, and it cannot reach the network,
 - Build the tree with nested constructors from `view`:
   - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
   - Text: `view.Text`.
-  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.IconButton`, `view.Progress` (a fraction from 0 to 1), and `view.Status`.
+  - Kit nodes: `view.Card` (a titled container), `view.Badge`, `view.Button`, `view.IconButton`, `view.Progress` (a fraction from 0 to 1), `view.Status`, and `view.Table`.
   - `view.Node.Key` gives a node a key that stays with it when siblings move. Put one on every list item. Keys must be unique among siblings, or `view.Finish` returns `view.ErrDuplicateKey`. A zero node returns `view.ErrInvalidNode`.
   - Text must be valid UTF-8.
 - `view.Status` takes one of `abi.StateOK`, `abi.StateUnavailable`, `abi.StateSignInRequired`, or `abi.StateStale`, from `github.com/vicolby/daddy-menu/sdk/abi`, and a label.
@@ -50,6 +50,13 @@ A view describes what to show. It never paints, and it cannot reach the network,
   - Pass the time alone, short, in the form the widget's data suggests (`10:16`), and refresh it when the data refreshes. Do not write an empty one; a card that has not updated yet sets none.
   - The host paints it in the secondary color at the card's top right, immediately left of the refresh icon and vertically centered with it, and gives it no room in the card's flow. It is never cut: the title is cut short before it, as it is before the icon.
   - It requires a `view.Card` with a direct refresh icon button child; `view.Finish` returns `view.ErrInvalidTime` otherwise, and the host rejects the same invalid tree.
+
+- `view.Table` shows rows and columns, so use it instead of stacked text lines whenever a widget lists items with the same few fields. It takes the columns, then the rows. It is display only: it takes no input.
+  - `view.Table([]view.TableColumn{view.Flex(2), view.Fixed(48).AlignEnd()}, view.TableHeader(view.Text("Name"), view.Text("Seats")), view.TableRow(view.Text("Team"), view.Text("12")))`.
+  - A column is `view.Flex(weight)`, which shares the width the fixed columns leave over in proportion to its weight, or `view.Fixed(points)`. Refine it with the methods `view.TableColumn.AlignStart` (the default), `view.TableColumn.AlignCenter`, or `view.TableColumn.AlignEnd` (for numbers), and with `view.TableColumn.Wrap` (the default) or `view.TableColumn.Truncate` (one line, ending in an ellipsis, for names and other long labels). A column you leave out is `view.Flex(1)`, so a table with no columns shares its width evenly.
+  - Each `view.TableRow` holds one cell per column, from the left. A cell is `view.Text`, `view.Badge`, `view.Status`, `view.Progress`, or a `view.Box`, `view.Row`, or `view.Column` of those. A table takes only table rows, and a table row only goes in a table; the host rejects any other placement.
+  - `view.TableHeader` is a row for the column titles: put it first, and the host sets its text in the emphasized style. A table has no header unless you add one.
+  - The host paints the thin separators between rows and the spacing, so add no divider, spacer, or border. Put a table in a `view.Card` to give it a surface, and give each row a `Key` when the rows can move.
 
 ### Events and server data
 

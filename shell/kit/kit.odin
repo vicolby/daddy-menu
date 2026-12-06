@@ -27,22 +27,34 @@ SURFACE := [?]Entry {
 	{.Progress, "progress"},
 	{.Status, "status"},
 	{.Icon_Button, "icon-button"},
+	{.Table, "table"},
 }
 
-// STRUCTURAL is every node kind that only places or flows others and draws nothing of its own.
+// STRUCTURAL is every node kind that only places or flows others, or is drawn as part of another kit node: a table
+// row draws only the separator that sets it off, which belongs to the table.
 @(rodata)
-STRUCTURAL := [?]abi.Node_Kind{.Box, .Row, .Column, .Text}
+STRUCTURAL := [?]abi.Node_Kind{.Box, .Row, .Column, .Text, .Table_Row}
 
 Button_State :: enum {
 	Normal,
 	Pressed,
 }
 
+// separated reports a table row that has a row above it, so a separator sets it off. i is the node's index in view.
+separated :: proc(view: abi.Tree, i: int) -> bool {
+	return i > 0 && view.nodes[i].kind == .Table_Row && view.nodes[i - 1].kind != .Table
+}
+
 // emit appends the quads of one node, whose layout rect is rect, to list. Its text is drawn from its runs, and fill_of
 // names their color. lead is the layout node's first line band, which a status dot centers in.
-emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list: ^draw.Draw_List, button: Button_State = .Normal) {
+// separated is for a table row: it draws the hairline on the row's top edge.
+emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list: ^draw.Draw_List, button: Button_State = .Normal, separated := false) {
 	switch node.kind {
-	case .Box, .Row, .Column, .Text:
+	case .Box, .Row, .Column, .Text, .Table:
+	case .Table_Row:
+		if separated {
+			append(&list.ops, draw.Quad{rect = {rect.x, rect.y, rect.w, min(tokens.TABLE_SEPARATOR, rect.h)}, fill = .Card_Border})
+		}
 	case .Card:
 		append(&list.ops, draw.Quad{rect = rect, fill = .Card, radius = tokens.CARD_RADIUS, border = tokens.CARD_BORDER, border_fill = .Card_Border})
 	case .Badge:

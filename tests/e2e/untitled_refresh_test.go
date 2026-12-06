@@ -19,7 +19,7 @@ func TestUntitledRefreshCardsKeepFlowClearAndContainTheirIcon(t *testing.T) {
 	_, _, d := startDriverIn(t, home)
 	d.do("open-popover")
 	deadline := time.Now().Add(hangGuard)
-	for textWithPrefix(t, d, "untitledrefresh", "Updated") == "" && time.Now().Before(deadline) {
+	for textWithPrefix(t, d, "untitledrefresh", "presses") == "" && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	lines := drawLines(t, d)
@@ -76,8 +76,8 @@ func TestUntitledRefreshCardsKeepFlowClearAndContainTheirIcon(t *testing.T) {
 	}
 	deadline = time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
-		if textWithPrefix(t, d, "untitledrefresh", "Updated") == "Updated presses=1" {
-			t.Logf("first flow row y=%v, icon bottom=%v; squeezed card width=%v; refresh returned Updated presses=1", tracks[0].y, cards[0].y+iconBoxInset+iconBoxSize, cards[1].w)
+		if textWithPrefix(t, d, "untitledrefresh", "presses") == "presses=1" {
+			t.Logf("first flow row y=%v, icon bottom=%v; squeezed card width=%v; refresh returned presses=1", tracks[0].y, cards[0].y+iconBoxInset+iconBoxSize, cards[1].w)
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

@@ -11,7 +11,7 @@ import "core:unicode/utf8"
 BYTE_ORDER :: endian.Byte_Order.Little
 
 ABI_MAJOR :: u16(1)
-ABI_MINOR :: u16(1)
+ABI_MINOR :: u16(2)
 
 // ROOT_PARENT is the parent index of the root node.
 ROOT_PARENT :: u32(4294967295)
@@ -47,6 +47,7 @@ Prop_Id :: enum u16 {
 	Handler = 4,
 	Payload = 5,
 	Icon = 6,
+	Time = 7,
 }
 
 Status_State :: enum u32 {
@@ -110,6 +111,7 @@ Decode_Error_Kind :: enum {
 	Trailing_Bytes = 11,
 	Duplicate_Key = 12,
 	Invalid_Icon = 13,
+	Invalid_Time = 14,
 	Out_Of_Memory,
 }
 
@@ -215,6 +217,10 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (tree: Tree, err
 		}
 		if kind == u8(Node_Kind.Icon_Button) && seen & prop_bit(.Icon) == 0 {
 			err.kind = .Invalid_Icon
+			return
+		}
+		if kind != u8(Node_Kind.Card) && seen & prop_bit(.Time) != 0 {
+			err.kind = .Invalid_Time
 			return
 		}
 		if interactive && (seen & prop_bit(.Handler) == 0 || seen & prop_bit(.Payload) == 0) {
@@ -416,6 +422,8 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 		return .Bytes, true
 	case u16(Prop_Id.Icon):
 		return .U32, true
+	case u16(Prop_Id.Time):
+		return .String, true
 	}
 	return
 }

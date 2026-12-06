@@ -108,6 +108,9 @@ func Decode(data []byte) (Tree, error) {
 		if n.Kind == KindIconButton && seen&propBit(PropIcon) == 0 {
 			return tree, fail(DecodeInvalidIcon)
 		}
+		if n.Kind != KindCard && seen&propBit(PropTime) != 0 {
+			return tree, fail(DecodeInvalidTime)
+		}
 		if def.Interactive && (seen&propBit(PropHandler) == 0 || seen&propBit(PropPayload) == 0) {
 			return tree, fail(DecodeMissingInteractiveProp)
 		}

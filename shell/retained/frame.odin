@@ -326,7 +326,12 @@ rebase_text :: proc(old: abi.Tree, run: layout.Text_Run, new: abi.Tree, i: int) 
 	if text == "" || run.style == .Icon {
 		return text, true
 	}
-	was, now := text_of(old, i), text_of(new, i)
+	// A card's time is its own prop, set in the label style; every other run is set from the node's text.
+	id := abi.Prop_Id.Text
+	if old.nodes[i].kind == .Card && run.style == .Label {
+		id = .Time
+	}
+	was, now := text_of(old, i, id), text_of(new, i, id)
 	offset := int(uintptr(raw_data(text)) - uintptr(raw_data(was)))
 	if offset < 0 || offset + len(text) > len(now) {
 		return
@@ -335,9 +340,9 @@ rebase_text :: proc(old: abi.Tree, run: layout.Text_Run, new: abi.Tree, i: int) 
 }
 
 @(private)
-text_of :: proc(tree: abi.Tree, i: int) -> string {
+text_of :: proc(tree: abi.Tree, i: int, id := abi.Prop_Id.Text) -> string {
 	for prop in abi.node_props(tree, tree.nodes[i]) {
-		if prop.id == .Text {
+		if prop.id == id {
 			if text, ok := prop.value.(string); ok {
 				return text
 			}
@@ -517,7 +522,7 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 				x        = run.x,
 				baseline = run.baseline + e.next_y,
 				width    = run.width,
-				fill     = kit.fill_of(node.kind, button),
+				fill     = kit.fill_of(node.kind, button, run.style),
 				clip     = clip,
 			})
 		}

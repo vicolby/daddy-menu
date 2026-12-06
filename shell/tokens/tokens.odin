@@ -29,6 +29,9 @@ STATUS_GAP :: f32(6)
 ICON_BUTTON_SIZE :: f32(24)
 ICON_BUTTON_INSET :: f32(6)
 
+// CARD_TIME_GAP is the space between a card's update time and the icon button it sits beside.
+CARD_TIME_GAP :: f32(4)
+
 // ICON_GLYPH_REFRESH is the glyph of the refresh icon: a clockwise open circle arrow.
 ICON_GLYPH_REFRESH :: "↻"
 

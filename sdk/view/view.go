@@ -13,6 +13,9 @@ import (
 // ErrDuplicateKey reports two nodes in one tree with the same key.
 var ErrDuplicateKey = errors.New("view: duplicate key")
 
+// ErrInvalidTime reports a time set on a node that is not a Card.
+var ErrInvalidTime = errors.New("view: only a Card takes a time")
+
 // ErrInvalidNode reports a zero Node, one no constructor made.
 var ErrInvalidNode = errors.New("view: node has no kind")
 
@@ -25,12 +28,22 @@ type Node struct {
 	key       string
 	keyed     bool
 	cardIcon  abi.Icon
+	time      string
 }
 
 // Key gives the node a key that stays with it when its siblings move.
 // Use it on list items. It must be unique among the node's siblings.
 func (n Node) Key(key string) Node {
 	n.key, n.keyed = key, true
+	return n
+}
+
+// Time sets a Card's update time, a short text such as "10:16", which the host draws in the secondary color at the
+// card's top right, immediately left of the refresh icon, and never over the title. Write the time alone, with no
+// "Updated" label: beside the refresh icon it needs none. An empty text sets nothing.
+// Finish returns ErrInvalidTime when the node is not a Card.
+func (n Node) Time(text string) Node {
+	n.time = text
 	return n
 }
 
@@ -139,6 +152,13 @@ type builder struct {
 func (b *builder) emit(n Node, parent uint32, nodeKey uint64) (uint64, error) {
 	if n.kind == 0 {
 		return 0, ErrInvalidNode
+	}
+	if n.time != "" {
+		if n.kind != abi.KindCard {
+			return 0, ErrInvalidTime
+		}
+		n.props = appendBlob(append([]byte(nil), n.props...), abi.PropTime, abi.TypeString, []byte(n.time))
+		n.propCount++
 	}
 	if _, dup := b.keys[nodeKey]; dup {
 		return 0, ErrDuplicateKey

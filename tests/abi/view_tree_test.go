@@ -40,6 +40,7 @@ const (
 	propHandler = 4
 	propPayload = 5
 	propIcon    = 6
+	propTime    = 7
 
 	propUnknown = 999
 	noParent    = 0xFFFFFFFF
@@ -128,6 +129,7 @@ func validFixtures(t *testing.T) map[string][]byte {
 			view.IconButton(abi.IconRefresh, "Refresh", 7, []byte{1, 2}),
 			view.Progress(0.5),
 		)),
+		"card_time": finish(t, view.Card("Usage", view.Progress(0.5), view.IconButton(abi.IconRefresh, "Refresh", 7, nil)).Time("10:16")),
 		"unknown_minor": rawTree(1, 99,
 			root(
 				rawProp{id: propUnknown, typ: typeU32, val: u32Value(7)},
@@ -161,6 +163,7 @@ func malformedFixtures() map[string][]byte {
 		"invalid_icon-high":                withIcon(&unknown),
 		"invalid_icon-missing":             withIcon(nil),
 		"invalid_icon-other_node":          tree(root(rawProp{id: propIcon, typ: typeU32, val: u32Value(999)})),
+		"invalid_time-other_node":          tree(root(strProp(propTime, "10:16"))),
 		"truncated-empty":                  {},
 		"truncated-short_header":           rawHeader(1, 0, 1)[:5],
 		"truncated-node_header":            tree(root())[:12],
@@ -273,7 +276,7 @@ func outcome(data []byte) string {
 
 func TestSchemaPins(t *testing.T) {
 	s := abi.ViewTreeSchema()
-	if s.Major != 1 || s.Minor != 1 || s.RootParent != noParent {
+	if s.Major != 1 || s.Minor != 2 || s.RootParent != noParent {
 		t.Fatalf("version or sentinel: %+v", s)
 	}
 	if s.Tree.Size != 8 || s.Node.Size != 23 || s.Prop.Size != 3 {

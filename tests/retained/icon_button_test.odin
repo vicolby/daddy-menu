@@ -40,7 +40,7 @@ refresh_icon_sits_at_the_top_right_of_its_card_in_the_secondary_color :: proc(t:
 	f: Fixture
 	setup(&f)
 	defer teardown(&f)
-	put(t, &f, "usage", usage_card("Updated 10:16"))
+	put(t, &f, "usage", usage_card("Session 42% used"))
 	testing.expect(t, paint(&f))
 
 	card := rect_of(t, &f, "usage", 1)
@@ -73,7 +73,7 @@ icon_button_shows_a_pressed_state_and_activates_on_release_inside :: proc(t: ^te
 	f: Fixture
 	setup(&f)
 	defer teardown(&f)
-	put(t, &f, "usage", usage_card("Updated 10:16"))
+	put(t, &f, "usage", usage_card("Session 42% used"))
 	testing.expect(t, paint(&f))
 	icon := rect_of(t, &f, "usage", 3)
 	x, y := icon.x + icon.w / 2, icon.y + icon.h / 2
@@ -111,7 +111,7 @@ icon_button_outside_its_box_is_not_hit :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(&f)
 	defer teardown(&f)
-	put(t, &f, "usage", usage_card("Updated 10:16"))
+	put(t, &f, "usage", usage_card("Session 42% used"))
 	testing.expect(t, paint(&f))
 	icon := rect_of(t, &f, "usage", 3)
 	// Just left of the box is the card, which is not a button.

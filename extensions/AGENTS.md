@@ -46,6 +46,10 @@ A view describes what to show. It never paints, and it cannot reach the network,
   - Put it directly inside the `view.Card` it refreshes, as the card's last child. The host paints it at the card's top right corner in the secondary color and gives it no room in the card's flow, so do not add a row, a spacer, or a button to hold it. The host rejects an icon button whose parent is not a card.
   - Give the card a title, so the icon has a line to sit beside, and keep the title short: the host cuts it short before the icon.
   - Its pressed state and the rule that only a release inside the button activates it are the host's, like `view.Button`.
+- `view.Node.Time` sets a `view.Card`'s update time, such as `view.Card("Usage", ...).Time("10:16")`. It is the only place a widget puts the time it last updated: never a `view.Status` or `view.Text` line in the card's body, and never the word "Updated", because a time beside the refresh icon needs no label.
+  - Pass the time alone, short, in the form the widget's data suggests (`10:16`), and refresh it when the data refreshes. Do not write an empty one; a card that has not updated yet sets none.
+  - The host paints it in the secondary color at the card's top right, immediately left of the refresh icon and vertically centered with it, and gives it no room in the card's flow. It is never cut: the title is cut short before it, as it is before the icon. A card with a time and no icon button puts it at the same corner, inset by the card padding.
+  - Only a `view.Card` takes it; `view.Finish` returns `view.ErrInvalidTime` for any other node.
 
 ### Events and server data
 

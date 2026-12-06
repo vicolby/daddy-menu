@@ -56,8 +56,8 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 			}
 		case .Icon_Button:
 			specs = {
-				{key = 1, kind = .Card, parent = -1, text = "Claude usage"},
-				{key = 2, kind = .Text, parent = 0, text = "Updated 10:16"},
+				{key = 1, kind = .Card, parent = -1, text = "Claude usage", time = "10:16"},
+				{key = 2, kind = .Text, parent = 0, text = "Session 42% used"},
 				{key = 3, kind = .Icon_Button, parent = 0, text = "Refresh", icon = u32(abi.Icon.Refresh), handler = 1},
 			}
 		case .Box, .Row, .Column, .Text:

@@ -16,6 +16,8 @@ const (
 	iconBoxInset  = 6  // tokens.ICON_BUTTON_INSET
 	driverAdvance = 7
 	driverAscent  = 10
+	driverLine    = 13 // driver ascent 10 plus descent 3
+	cardTimeGap   = 4  // tokens.CARD_TIME_GAP
 	cardPadding   = 12 // tokens.CARD_PADDING
 	refreshGlyph  = "↻"
 )
@@ -104,7 +106,7 @@ func waitText(t *testing.T, d *driver, want string) {
 	t.Helper()
 	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
-		if strings.Contains(textWithPrefix(t, d, "refreshcard", "Updated"), want) {
+		if strings.Contains(textWithPrefix(t, d, "refreshcard", "presses"), want) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -179,12 +181,12 @@ func TestRefreshIconButtonSitsAtTheCardCornerAndActivatesOnRelease(t *testing.T)
 	if g, _ := glyphRun(t, pressed, refreshGlyph); g.fill != "Text" {
 		t.Fatalf("pressed glyph fill %q, want Text", g.fill)
 	}
-	if got := textWithPrefix(t, d, "refreshcard", "Updated"); !strings.HasSuffix(got, "presses=0") {
+	if got := textWithPrefix(t, d, "refreshcard", "presses"); !strings.HasSuffix(got, "presses=0") {
 		t.Fatalf("activated on press down: %s", got)
 	}
 	// Releasing outside cancels.
 	d.do("pointer-up-outside")
-	if got := textWithPrefix(t, d, "refreshcard", "Updated"); !strings.HasSuffix(got, "presses=0") {
+	if got := textWithPrefix(t, d, "refreshcard", "presses"); !strings.HasSuffix(got, "presses=0") {
 		t.Fatalf("activated on release outside: %s", got)
 	}
 	if g, _ := glyphRun(t, drawLines(t, d), refreshGlyph); g.fill != "Text_Secondary" {
@@ -203,5 +205,69 @@ func TestRefreshIconButtonSitsAtTheCardCornerAndActivatesOnRelease(t *testing.T)
 	after := drawLines(t, d)
 	if g, _ := glyphRun(t, after, refreshGlyph); g.fill != "Text_Secondary" || strings.Contains(strings.Join(after, "\n"), " Badge\n") {
 		t.Fatalf("the press did not clear: %+v", g)
+	}
+}
+
+// A card's update time is painted in the card's top right header band, in the secondary color, immediately left of the
+// refresh icon and vertically centered with it, without the word "Updated", through the real shell, core, and Wasm module.
+// Pressing refresh moves it, and it stays beside the icon.
+func TestCardTimeSitsLeftOfTheRefreshIconAtTheTopRight(t *testing.T) {
+	home := shortTemp(t)
+	installFixture(t, home, "refreshcard")
+	_, l, d := startDriverIn(t, home)
+	l.waitFor(`shell: connected to core`)
+	d.do("open-popover")
+	waitText(t, d, "presses=0")
+
+	assertBesideIcon := func(time string) {
+		t.Helper()
+		lines := drawLines(t, d)
+		card := cardRect(t, lines, "Claude usage")
+		run, ok := glyphRun(t, lines, time)
+		if !ok {
+			t.Fatalf("no time %q in the draw list:\n%s", time, strings.Join(lines, "\n"))
+		}
+		icon, ok := glyphRun(t, lines, refreshGlyph)
+		if !ok {
+			t.Fatal("no refresh glyph")
+		}
+		if run.style != "Label" || run.fill != "Text_Secondary" {
+			t.Fatalf("time style %s fill %s, want Label in Text_Secondary", run.style, run.fill)
+		}
+		boxLeft := card.x + card.w - iconBoxInset - iconBoxSize
+		if run.x+run.width != boxLeft-cardTimeGap {
+			t.Fatalf("time ends at %v, want %v (the icon box starts at %v)", run.x+run.width, boxLeft-cardTimeGap, boxLeft)
+		}
+		if run.x+run.width >= icon.x {
+			t.Fatalf("time %+v is not left of the icon %+v", run, icon)
+		}
+		// Vertically centered with the icon box, in the same top band.
+		boxMid := card.y + iconBoxInset + iconBoxSize/2
+		if mid := run.baseline - driverAscent + driverLine/2.0; mid != boxMid {
+			t.Fatalf("time centered at y=%v, want the icon box's %v (card %+v run %+v)", mid, boxMid, card, run)
+		}
+		title, _ := glyphRun(t, lines, "Claude usage")
+		if title.x+title.width > run.x {
+			t.Fatalf("title %+v runs into the time %+v", title, run)
+		}
+		for _, l := range lines {
+			if strings.Contains(l, "Updated") {
+				t.Fatalf("the label is drawn: %s", l)
+			}
+		}
+	}
+	assertBesideIcon("10:16")
+
+	node := iconButtonNode(t, d, "refreshcard")
+	target := "refreshcard " + strconv.FormatUint(node.Key, 10)
+	for i, want := range []string{"presses=1", "presses=2"} {
+		d.do("pointer-down " + target)
+		if got := d.do("pointer-up " + target); got != "ok" {
+			t.Fatal(got)
+		}
+		waitText(t, d, want)
+		if i == 1 {
+			assertBesideIcon("10:17")
+		}
 	}
 }

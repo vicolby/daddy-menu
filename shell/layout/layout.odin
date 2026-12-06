@@ -237,13 +237,20 @@ intrinsic :: proc(c: ^Context, i: int) {
 		}
 		if kind == .Card {
 			title := label_width(c, text, .Title)
+			time_w := time_width(c, i)
 			lo += 2 * tokens.CARD_PADDING
 			hi = max(hi, title) + 2 * tokens.CARD_PADDING
-			if anchored {
-				// The title stops short of the button, and the button keeps its inset from the right edge.
-				lo = max(lo, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
+			if anchored || time_w > 0 {
+				// The title stops short of the corner header, which keeps its inset from the right edge.
+				// The time is never cut, so the card is at least as wide as the time, its gap to the button, and the padding.
+				if anchored {
+					lo = max(lo, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
+				}
+				if time_w > 0 {
+					lo = max(lo, tokens.CARD_PADDING + time_w + time_right_inset(anchored))
+				}
 				if title > 0 {
-					hi = max(hi, tokens.CARD_PADDING + title + icon_reserve())
+					hi = max(hi, tokens.CARD_PADDING + title + header_reserve(anchored, time_w))
 				}
 				hi = max(hi, lo)
 			}
@@ -364,17 +371,26 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 	case .Progress:
 		node.rect.h = tokens.PROGRESS_HEIGHT
 	case .Card:
-		if has_anchored(c, i) {
-			// The header band reaches below the anchored button, so flow content never runs through it.
+		anchored := has_anchored(c, i)
+		time_w := time_width(c, i)
+		if anchored || time_w > 0 {
+			// The header band reaches below the anchored button and the time, so flow content never runs through it.
 			c.head[i] = max(0, tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE - tokens.CARD_PADDING - tokens.CARD_TITLE_GAP)
 		}
 		if text != "" {
 			c.head[i] = max(c.head[i], c.line_height[.Title])
 			room := w - 2 * tokens.CARD_PADDING
-			if has_anchored(c, i) {
-				room = w - tokens.CARD_PADDING - icon_reserve()
+			if anchored || time_w > 0 {
+				room = w - tokens.CARD_PADDING - header_reserve(anchored, time_w)
 			}
 			label(c, i, text, .Title, tokens.CARD_PADDING, tokens.CARD_PADDING, room) or_return
+		}
+		if time_w > 0 {
+			// The time is centered on the icon button's box, immediately left of it, and is never cut.
+			lh := c.line_height[.Label]
+			y := tokens.ICON_BUTTON_INSET + (tokens.ICON_BUTTON_SIZE - lh) / 2
+			x := w - time_right_inset(anchored) - time_w
+			label(c, i, time_prop(c.view, i), .Label, x, y, time_w) or_return
 		}
 	}
 	node.run_count = len(c.runs) - node.first_run
@@ -406,7 +422,7 @@ container_height :: proc(c: ^Context, i: int) {
 			h += tokens.CARD_TITLE_GAP
 		}
 		h += c.head[i] + 2 * tokens.CARD_PADDING
-		if has_anchored(c, i) {
+		if has_anchored(c, i) || time_width(c, i) > 0 {
 			h = max(h, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
 		}
 	}
@@ -706,10 +722,46 @@ has_anchored :: proc(c: ^Context, card: int) -> bool {
 	return false
 }
 
-// icon_reserve is the width an anchored button takes from the right edge of its card, with the gap before it.
+// time_right_inset is the distance from a card's right edge to the right edge of its update time: just left of the
+// anchored button when there is one, and the card padding otherwise.
 @(private)
-icon_reserve :: proc() -> f32 {
+time_right_inset :: proc(anchored: bool) -> f32 {
+	if anchored {
+		return tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.CARD_TIME_GAP
+	}
+	return tokens.CARD_PADDING
+}
+
+// header_reserve is the width the corner header takes from the right edge of its card, with the gap before it: the
+// anchored button, the time, or both. The title is cut short of it.
+@(private)
+header_reserve :: proc(anchored: bool, time_w: f32) -> f32 {
+	if time_w > 0 {
+		return time_right_inset(anchored) + time_w + tokens.GAP
+	}
 	return tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE + tokens.GAP
+}
+
+// time_width is the width of a shown card's update time set on one line, or 0 when it has none.
+@(private)
+time_width :: proc(c: ^Context, card: int) -> f32 {
+	if c.view.nodes[card].kind != .Card || !c.shown[card] {
+		return 0
+	}
+	return label_width(c, time_prop(c.view, card), .Label)
+}
+
+// time_prop is a card's update time, or empty when it has none.
+@(private)
+time_prop :: proc(tree: abi.Tree, i: int) -> string {
+	for prop in abi.node_props(tree, tree.nodes[i]) {
+		if prop.id == .Time {
+			if s, ok := prop.value.(string); ok {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 // text_prop is a node's text, or empty when it has none.

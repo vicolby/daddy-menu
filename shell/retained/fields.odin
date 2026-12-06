@@ -25,9 +25,9 @@ Sender :: struct {
 	focus_changed: proc(data: rawptr, field: bool),
 }
 
-// Field_Focus is the field that has the keyboard, and the text being edited in it. There is at most one.
+// Field_Edit is the retained edit state of one field in a widget.
 @(private)
-Field_Focus :: struct {
+Field_Edit :: struct {
 	widget:   string,
 	key:      u64,
 	edit:     lineedit.Edit,
@@ -73,9 +73,13 @@ focus_field :: proc(s: ^Store, widget: string, key: u64) -> bool {
 	node := view.nodes[at]
 	blur_field(s)
 	close_menu(s)
-	f := new(Field_Focus)
-	f.widget, f.key = strings.clone(widget), key
-	lineedit.init(&f.edit, lineedit.Host{data = s, changed = field_changed}, prop_string(view, node, .Text))
+	f := field_edit(e, key)
+	if f == nil {
+		f = new(Field_Edit)
+		f.widget, f.key = e.id, key
+		lineedit.init(&f.edit, lineedit.Host{data = s, changed = field_changed}, prop_string(view, node, .Text))
+		append(&e.fields, f)
+	}
 	s.focus = f
 	damage_rect(s, field_rect(e, i))
 	if s.sender.focus_changed != nil {
@@ -118,9 +122,7 @@ drop_focus :: proc(s: ^Store) {
 		}
 	}
 	s.focus = nil
-	lineedit.destroy(&f.edit)
-	delete(f.widget)
-	free(f)
+	f.dragging = false
 	if s.sender.focus_changed != nil {
 		s.sender.focus_changed(s.sender.data, false)
 	}
@@ -187,14 +189,14 @@ field_index_at :: proc(s: ^Store, x: f32) -> int {
 
 // prefix_width is how far into the text the byte offset is drawn.
 @(private)
-prefix_width :: proc(s: ^Store, f: ^Field_Focus, offset: int) -> f32 {
+prefix_width :: proc(s: ^Store, f: ^Field_Edit, offset: int) -> f32 {
 	text := lineedit.text(&f.edit)
 	return s.m.width(s.m.data, text[:clamp(offset, 0, len(text))], .Body)
 }
 
 // offset_at is the byte offset of the character boundary nearest to x in the field drawn in rect.
 @(private)
-offset_at :: proc(s: ^Store, f: ^Field_Focus, rect: layout.Rect, x: f32) -> int {
+offset_at :: proc(s: ^Store, f: ^Field_Edit, rect: layout.Rect, x: f32) -> int {
 	bounds := textfield.boundaries(&f.edit.field)
 	defer delete(bounds)
 	target := x - kit.field_inner(rect).x + f.edit.scroll
@@ -236,22 +238,43 @@ field_changed :: proc(data: rawptr, text: bool) {
 	s.sender.send(s.sender.data, wire.Input{extension_id = hit.widget, handler = handler, payload = hit.payload, action = wire.INPUT_TEXT, value = transmute([]byte)f.edit.last})
 }
 
-// sync_focus gives the focused field the value its widget's new tree holds, or ends the focus when the tree no longer
-// has the field.
 @(private)
-sync_focus :: proc(s: ^Store, widget: string, view: abi.Tree) {
-	f := s.focus
-	if f == nil || f.widget != widget {
-		return
+field_edit :: proc(e: ^Entry, key: u64) -> ^Field_Edit {
+	for f in e.fields {
+		if f.key == key {
+			return f
+		}
 	}
-	i, has := node_index(view, f.key)
-	if !has || view.nodes[i].kind != .Field {
-		lineedit.cancel_marked_text(&f.edit)
-		drop_focus(s)
-		return
+	return nil
+}
+
+@(private)
+destroy_fields :: proc(e: ^Entry) {
+	for f in e.fields {
+		lineedit.destroy(&f.edit)
+		free(f)
 	}
-	node := view.nodes[i]
-	_ = lineedit.sync(&f.edit, prop_string(view, node, .Text))
+	delete(e.fields)
+	e.fields = nil
+}
+
+@(private)
+sync_fields :: proc(s: ^Store, e: ^Entry, view: abi.Tree) {
+	for index := len(e.fields) - 1; index >= 0; index -= 1 {
+		f := e.fields[index]
+		i, has := node_index(view, f.key)
+		if !has || view.nodes[i].kind != .Field {
+			if s.focus == f {
+				lineedit.cancel_marked_text(&f.edit)
+				drop_focus(s)
+			}
+			lineedit.destroy(&f.edit)
+			free(f)
+			ordered_remove(&e.fields, index)
+			continue
+		}
+		_ = lineedit.sync(&f.edit, prop_string(view, view.nodes[i], .Text))
+	}
 }
 
 // open_menu opens the list of options of the select with key in widget's painted tree, and reports whether it is one.
@@ -282,14 +305,19 @@ open_menu :: proc(s: ^Store, widget: string, key: u64) -> bool {
 
 // close_menu closes the open list, if any, and clears where it was drawn.
 close_menu :: proc(s: ^Store) {
-	m := s.menu
-	if m == nil {
+	if s.menu == nil {
 		return
 	}
 	if menu, anchor, ok := menu_view(s); ok {
 		damage_rect(s, menu.rect)
 		damage_rect(s, anchor)
 	}
+	drop_menu(s)
+}
+
+@(private)
+drop_menu :: proc(s: ^Store) {
+	m := s.menu
 	s.menu = nil
 	delete(m.widget)
 	free(m)
@@ -500,28 +528,27 @@ release_field :: proc(s: ^Store) -> bool {
 	return true
 }
 
-// emit_field appends a field as it stands: from the edit while it has the keyboard, else from its widget's value.
+// emit_field appends the field's text and editing state.
 @(private)
 emit_field :: proc(s: ^Store, e: ^Entry, view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw_List) {
 	paint := kit.Field_Paint {
 		placeholder = prop_string(view, node, .Placeholder),
 	}
-	value := prop_string(view, node, .Text)
-	if f := s.focus; f != nil && f.widget == e.id && f.key == node.key {
-		field := &f.edit.field
-		value = lineedit.text(&f.edit)
-		paint.focused = true
-		paint.caret = textfield.caret(field)
-		selection := textfield.selection(field)
-		paint.selection = {selection.start, selection.end}
-		if marked, has := field.marked.?; has {
-			paint.marked = [2]int{marked.start, marked.end}
+	paint.text = prop_string(view, node, .Text)
+	if f := field_edit(e, node.key); f != nil {
+		paint.text = lineedit.text(&f.edit)
+		paint.focused = s.focus == f
+		if paint.focused {
+			field := &f.edit.field
+			paint.caret = textfield.caret(field)
+			selection := textfield.selection(field)
+			paint.selection = {selection.start, selection.end}
+			if marked, has := field.marked.?; has {
+				paint.marked = [2]int{marked.start, marked.end}
+			}
+			f.edit.scroll = kit.field_scroll(s.m, rect, paint.text, paint.caret, f.edit.scroll)
 		}
-		paint.text = value
-		f.edit.scroll = kit.field_scroll(s.m, rect, paint.text, paint.caret, f.edit.scroll)
 		paint.scroll = f.edit.scroll
-	} else {
-		paint.text = value
 	}
 	kit.emit_field(s.m, rect, paint, list)
 }

@@ -125,6 +125,17 @@ prepare :: proc(s: ^Store) {
 	for e, i in s.order {
 		h := layout_of(e).nodes[0].rect.h
 		e.next_y = y
+		if s.menu != nil && s.menu.widget == e.id {
+			if at, found := node_index(e.base.view, s.menu.key); found {
+				next_anchor := layout_of(e).nodes[at].rect
+				next_anchor.y += e.next_y
+				if menu, anchor, open := menu_view(s); open && next_anchor != anchor {
+					add_damage(s, menu.rect, column, bounded)
+					add_damage(s, anchor, column, bounded)
+					drop_menu(s)
+				}
+			}
+		}
 		pressed_changed := false
 		if key, armed := e.armed.?; armed {
 			pressed: Maybe(u64)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -292,5 +293,74 @@ func TestALongSelectKeepsEveryOptionReachable(t *testing.T) {
 	}
 	if got := d.query("composer")[0]; !strings.Contains(got, `text=""`) {
 		t.Fatalf("menu commands edited the composer: %s", got)
+	}
+}
+
+func TestPendingFieldEditsSurviveBlurAndReopen(t *testing.T) {
+	home := shortTemp(t)
+	installFixture(t, home, "form")
+	_, l, d := startDriverIn(t, home)
+	pid := corePID(t, l)
+	d.do("open-popover")
+	waitForm(t, d, "name=Ada city= theme=Light events=0")
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGCONT) })
+	name := formNode(t, d, abi.KindField, 0)
+	city := formNode(t, d, abi.KindField, 1)
+	d.do("click form " + name)
+	d.do("type !")
+	d.do("click form " + city)
+	d.do("type Manila")
+	d.do("close-popover")
+	d.do("open-popover")
+	d.do("click form " + name)
+	d.do("key move-end")
+	d.do("type ?")
+	if line := fieldLine(t, d); !strings.Contains(line, `text="Ada!?"`) {
+		t.Fatalf("refocusing lost a pending edit: %s", line)
+	}
+	d.do("click form " + city)
+	if line := fieldLine(t, d); !strings.Contains(line, `text="Manila"`) {
+		t.Fatalf("reopening lost another field's edit: %s", line)
+	}
+	if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	waitForm(t, d, "name=Ada!? city=Manila theme=Light events=3")
+}
+
+func TestMovingASelectClosesItsPaintedMenu(t *testing.T) {
+	home := shortTemp(t)
+	installFixture(t, home, "form")
+	installFixture(t, home, "counter")
+	_, l, d := startDriverIn(t, home)
+	pid := corePID(t, l)
+	d.do("open-popover")
+	waitForm(t, d, "name=Ada city= theme=Light events=0")
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGCONT) })
+	above := func(text string) {
+		t.Helper()
+		tree, err := view.Finish(view.Column(view.Text(text)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.do(fmt.Sprintf("put-tree counter %x", tree))
+	}
+	above("above")
+	d.do("click form " + formNode(t, d, abi.KindSelect, 0))
+	if _, shown := glyphRun(t, drawLines(t, d), "Auto"); !shown {
+		t.Fatal("the menu never opened")
+	}
+	above("above\nabove\nabove")
+	if got := d.query("menu"); len(got) != 0 {
+		t.Fatalf("a moved menu stayed open: %q", got)
+	}
+	if _, shown := glyphRun(t, drawLines(t, d), "Auto"); shown {
+		t.Fatal("a dismissed menu was painted in the new frame")
 	}
 }

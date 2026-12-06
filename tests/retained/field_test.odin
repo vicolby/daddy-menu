@@ -478,3 +478,200 @@ wheel_dismissal_requests_a_frame_even_at_both_column_limits :: proc(t: ^testing.
 		testing.expect(t, !painted(&f, "Auto"))
 	}
 }
+
+@(test)
+committed_field_edits_survive_focus_changes_and_window_closure :: proc(t: ^testing.T) {
+	for transition in 0 ..< 4 {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		log: Log
+		defer log_destroy(&log)
+		log_attach(&f, &log)
+		put(t, &f, "form", form("Ada", "", "Light"))
+		testing.expect(t, paint(&f))
+		click(t, &f, 2)
+		type(&f, "!")
+		switch transition {
+		case 0:
+			click(t, &f, 3)
+		case 1:
+			retained.blur_field(&f.store)
+		case 2:
+			click(t, &f, 4)
+			retained.close_menu(&f.store)
+		case 3:
+			retained.set_visible(&f.store, false)
+			retained.set_visible(&f.store, true)
+		}
+		testing.expect(t, paint(&f))
+		testing.expect(t, painted(&f, "Ada!"))
+		testing.expect(t, retained.focus_field(&f.store, "form", 2))
+		type(&f, "?")
+		testing.expect_value(t, log.sent[1], `form h=1 a=1 p="n" v="Ada!?"`)
+		retained.blur_field(&f.store)
+		put(t, &f, "form", form("Ada!", "", "Light"))
+		testing.expect(t, paint(&f))
+		testing.expect(t, painted(&f, "Ada!?"))
+		put(t, &f, "form", form("Ada!?", "", "Light"))
+		testing.expect(t, paint(&f))
+		testing.expect(t, painted(&f, "Ada!?"))
+		put(t, &f, "form", form("reset", "", "Light"))
+		testing.expect(t, paint(&f))
+		testing.expect(t, painted(&f, "reset"))
+		testing.expect(t, retained.focus_field(&f.store, "form", 2))
+		testing.expect_value(t, lineedit.text(retained.focused_edit(&f.store)), "reset")
+		testing.expect_value(t, len(log.sent), 2)
+	}
+}
+
+@(test)
+blur_commits_a_composition_but_window_closure_discards_only_the_composition :: proc(t: ^testing.T) {
+	for closing in ([?]bool{false, true}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		log: Log
+		defer log_destroy(&log)
+		log_attach(&f, &log)
+		put(t, &f, "form", form("Ada", "", "Light"))
+		testing.expect(t, paint(&f))
+		click(t, &f, 2)
+		type(&f, "!")
+		lineedit.set_marked_text(retained.focused_edit(&f.store), "ni", {2, 2})
+		if closing {
+			retained.set_visible(&f.store, false)
+			retained.set_visible(&f.store, true)
+		} else {
+			retained.blur_field(&f.store)
+		}
+		testing.expect(t, retained.focus_field(&f.store, "form", 2))
+		testing.expect_value(t, lineedit.text(retained.focused_edit(&f.store)), "Ada!" if closing else "Ada!ni")
+		testing.expect_value(t, len(log.sent), 1 if closing else 2)
+	}
+}
+
+@(test)
+field_state_ends_with_its_node_widget_or_core :: proc(t: ^testing.T) {
+	for ending in 0 ..< 4 {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		put(t, &f, "form", form("Ada", "", "Light"))
+		testing.expect(t, paint(&f))
+		click(t, &f, 2)
+		type(&f, "!")
+		click(t, &f, 3)
+		type(&f, "Manila")
+		retained.blur_field(&f.store)
+		switch ending {
+		case 0:
+			put(t, &f, "form", encode({
+				{key = 1, kind = .Card, parent = -1, text = "Form"},
+				{key = 2, kind = .Text, parent = 0, text = "Name removed"},
+				{key = 3, kind = .Text, parent = 0, text = "City removed"},
+			}))
+		case 1:
+			retained.remove(&f.store, "form")
+		case 2:
+			retained.set_core_state(&f.store, .Restarting)
+			retained.set_core_state(&f.store, .Connected)
+		case 3:
+			retained.set_host_state(&f.store, "form", .Stopped_Responding)
+		}
+		put(t, &f, "form", form("fresh", "new", "Light"))
+		testing.expect(t, paint(&f))
+		testing.expect(t, retained.focus_field(&f.store, "form", 2))
+		testing.expect_value(t, lineedit.text(retained.focused_edit(&f.store)), "fresh")
+		testing.expect(t, retained.focus_field(&f.store, "form", 3))
+		testing.expect_value(t, lineedit.text(retained.focused_edit(&f.store)), "new")
+	}
+}
+
+@(test)
+a_displaced_menu_closes_and_clears_its_painted_rows_in_the_same_frame :: proc(t: ^testing.T) {
+	Change :: enum { Grow, Shrink, Insert, Remove, Reorder, Reveal, Header, Width }
+	for change in Change {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		retained.set_height(&f.store, 480)
+		top := Top_Fake{marker = .Card}
+		retained.set_top(&f.store, top_region(&top))
+		retained.set_list(&f.store, {"above", "form", "below"})
+		put(t, &f, "above", encode({
+			{key = 1, kind = .Column, parent = -1},
+			{key = 2, kind = .Text, parent = 0, text = "above\nabove\nabove" if change == .Shrink else "above"},
+		}))
+		put(t, &f, "form", form("Ada", "", "Light"))
+		put(t, &f, "below", encode({
+			{key = 1, kind = .Column, parent = -1},
+			{key = 2, kind = .Text, parent = 0, text = strings.repeat("below\n", 40, context.temp_allocator) if change == .Reveal else "below"},
+		}))
+		testing.expect(t, paint(&f))
+		click(t, &f, 4)
+		testing.expect(t, paint(&f))
+		first, has_first := retained.menu_option_rect(&f.store, 0)
+		last, has_last := retained.menu_option_rect(&f.store, 2)
+		testing.expect(t, has_first && has_last)
+		old_menu := layout.Rect{first.x - tokens.MENU_INSET, first.y - tokens.MENU_INSET, first.w + 2 * tokens.MENU_INSET, last.y + last.h - first.y + 2 * tokens.MENU_INSET}
+		anchor := rect_of(t, &f, "form", 4)
+		switch change {
+		case .Grow, .Shrink:
+			put(t, &f, "above", encode({
+				{key = 1, kind = .Column, parent = -1},
+				{key = 2, kind = .Text, parent = 0, text = "above\nabove\nabove" if change == .Grow else "above"},
+			}))
+		case .Insert:
+			retained.set_list(&f.store, {"new", "above", "form", "below"})
+		case .Remove:
+			retained.remove(&f.store, "above")
+		case .Reorder:
+			retained.set_list(&f.store, {"form", "above", "below"})
+		case .Reveal:
+			retained.set_marks(&f.store, {{widget = "below", label = "New"}})
+		case .Header:
+			top.height = 40
+			retained.top_changed(&f.store)
+		case .Width:
+			retained.set_width(&f.store, 240)
+		}
+		_ = retained.dirty_region(&f.store)
+		testing.expect(t, !retained.menu_open(&f.store))
+		testing.expect(t, paint(&f))
+		testing.expect(t, rect_of(t, &f, "form", 4) != anchor)
+		testing.expect(t, !painted(&f, "Auto"))
+		cleared := false
+		for damage in f.rec.last.list.damage {
+			cleared = cleared || (damage.x <= old_menu.x && damage.y <= old_menu.y && damage.x + damage.w >= old_menu.x + old_menu.w && damage.y + damage.h >= old_menu.y + old_menu.h)
+		}
+		testing.expect(t, cleared)
+		retained.button_down(&f.store, first.x + 1, first.y + first.h + 1)
+		msg, sent := retained.button_up(&f.store, first.x + 1, first.y + first.h + 1)
+		testing.expect(t, !sent || msg.action != wire.INPUT_CHOICE)
+	}
+}
+
+@(test)
+a_background_update_that_keeps_the_anchor_in_place_leaves_the_menu_usable :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	retained.set_list(&f.store, {"above", "form"})
+	put(t, &f, "above", encode({{key = 1, kind = .Column, parent = -1}, {key = 2, kind = .Text, parent = 0, text = "above"}}))
+	put(t, &f, "form", form("Ada", "", "Light"))
+	testing.expect(t, paint(&f))
+	click(t, &f, 4)
+	testing.expect(t, paint(&f))
+	before, _ := retained.menu_option_rect(&f.store, 1)
+	put(t, &f, "above", encode({{key = 1, kind = .Column, parent = -1}, {key = 2, kind = .Text, parent = 0, text = "other"}}))
+	testing.expect(t, paint(&f))
+	testing.expect(t, retained.menu_open(&f.store))
+	after, open := retained.menu_option_rect(&f.store, 1)
+	testing.expect(t, open)
+	testing.expect_value(t, before, after)
+	retained.button_down(&f.store, after.x + 1, after.y + 1)
+	msg, sent := retained.button_up(&f.store, after.x + 1, after.y + 1)
+	testing.expect(t, sent)
+	testing.expect_value(t, string(msg.value), "Dark")
+}

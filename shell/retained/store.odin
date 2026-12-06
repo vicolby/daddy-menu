@@ -83,6 +83,7 @@ Entry :: struct {
 	damage:      [dynamic]layout.Rect,
 
 	launch_pending: bool,
+	fields:         [dynamic]^Field_Edit,
 }
 
 // Core_State is the store's displayed state, which can lag the supervisor's connected wire until launch completes.
@@ -144,7 +145,7 @@ Store :: struct {
 	// sender takes the messages an edit of a field makes. focus is the field that has the keyboard, and menu the select
 	// whose options are open, each nil for none. options is scratch for the frame being built.
 	sender:        Sender,
-	focus:         ^Field_Focus,
+	focus:         ^Field_Edit,
 	menu:          ^Open_Menu,
 	options:       [dynamic]string,
 }
@@ -161,6 +162,7 @@ destroy :: proc(s: ^Store) {
 	close_menu(s)
 	delete(s.options)
 	for e in s.order {
+		destroy_fields(e)
 		drop_next(e)
 		release(&e.latest)
 		release(&e.base)
@@ -287,7 +289,7 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 	}
 	e.host = host
 	e.pending = true
-	sync_focus(s, widget, view)
+	sync_fields(s, e, view)
 	invalidate(s)
 	return .Stored, {}
 }
@@ -354,6 +356,9 @@ set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
 			e.armed, e.pressed = nil, nil
 		}
 		end_input(s)
+		for e in s.order {
+			destroy_fields(e)
+		}
 	}
 	s.core = state
 	s.awaiting_launch_list = state != .Connected
@@ -424,6 +429,7 @@ remove :: proc(s: ^Store, widget: string) -> bool {
 			break
 		}
 	}
+	destroy_fields(e)
 	drop_next(e)
 	release(&e.latest)
 	release(&e.base)

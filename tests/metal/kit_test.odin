@@ -143,6 +143,11 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 		{key = 1, kind = .Column, parent = -1},
 		{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1, payload = {1}},
 	}), interact = open_first_select})
+	append(&scenes, Scene{name = "select-over-control", tree = treegen.encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1, payload = {1}},
+		{key = 3, kind = .Field, parent = 0, text = "Underlying field", handler = 2, payload = {1}},
+	}), interact = open_first_select})
 	for state in kit.Host_State {
 		append(&scenes, Scene{name = kit.HOST_STATE_NAMES[state], tree = kit.host_tree(state, "Widget")})
 	}
@@ -310,5 +315,68 @@ the_kit_surface_covers_every_node_kind :: proc(t: ^testing.T) {
 			listed |= structural == kind
 		}
 		testing.expectf(t, listed, "node kind %v is in neither kit.SURFACE nor kit.STRUCTURAL", kind)
+	}
+}
+
+@(test)
+menu_pixels_occlude_the_control_beneath_in_both_appearances_and_scales :: proc(t: ^testing.T) {
+	text: atlas.Text
+	if !text_engine(t, &text) {
+		return
+	}
+	defer atlas.text_destroy(&text)
+	for scale in 1 ..= 2 {
+		for appearance in metal.Appearance {
+			p: metal.Painter
+			if !testing.expect(t, metal.init(&p, KIT_WIDTH, KIT_HEIGHT, f32(scale), &text)) {
+				return
+			}
+			defer metal.destroy(&p)
+			metal.set_appearance(&p, appearance)
+			store: retained.Store
+			retained.init(&store, layout.core_text_measurer(&text.shaper.styles), KIT_WIDTH)
+			defer retained.destroy(&store)
+			retained.set_visible(&store, true)
+			before := make([]byte, p.width * p.height * 4)
+			after := make([]byte, len(before))
+			defer delete(before)
+			defer delete(after)
+			for label, pass in ([?]string{"WWWWWWWWWWWW", ""}) {
+				encoded := treegen.encode({
+					{key = 1, kind = .Column, parent = -1},
+					{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1},
+					{key = 3, kind = .Field, parent = 0, text = label, handler = 2},
+				})
+				result, _ := retained.put(&store, "form", encoded)
+				delete(encoded)
+				testing.expect_value(t, result, retained.Put_Result.Stored)
+				testing.expect(t, retained.paint(&store, metal.painter(&p), f32(scale)))
+				testing.expect(t, retained.open_menu(&store, "form", 2))
+				testing.expect(t, retained.paint(&store, metal.painter(&p), f32(scale)))
+				testing.expect(t, metal.read_pixels(&p, before if pass == 0 else after))
+			}
+			top, top_ok := retained.menu_option_rect(&store, 0)
+			bottom, bottom_ok := retained.menu_option_rect(&store, 2)
+			field, field_ok := retained.find(&store, "form", 3)
+			testing.expect(t, top_ok && bottom_ok && field_ok)
+			// The option rows are the list's interior. Their overlap with the control is where a translucent plate
+			// would show that control's label.
+			plate := layout.Rect{top.x, top.y, top.w, bottom.y + bottom.h - top.y}
+			x0 := int(max(plate.x, field.rect.x) * f32(scale))
+			y0 := int(max(plate.y, field.rect.y) * f32(scale))
+			x1 := int(min(plate.x + plate.w, field.rect.x + field.rect.w) * f32(scale))
+			y1 := int(min(plate.y + plate.h, field.rect.y + field.rect.h) * f32(scale))
+			testing.expect(t, x1 - x0 > 4 && y1 - y0 > 4, "the open list does not cover the control under it")
+			occluded := true
+			opaque := true
+			for y in y0 ..< y1 {
+				for x in x0 ..< x1 {
+					occluded = occluded && pixel(before, p.width, x, y) == pixel(after, p.width, x, y)
+					opaque = opaque && pixel(after, p.width, x, y)[3] == 255
+				}
+			}
+			testing.expect(t, occluded)
+			testing.expect(t, opaque)
+		}
 	}
 }

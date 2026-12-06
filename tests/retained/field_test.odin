@@ -675,3 +675,37 @@ a_background_update_that_keeps_the_anchor_in_place_leaves_the_menu_usable :: pro
 	testing.expect(t, sent)
 	testing.expect_value(t, string(msg.value), "Dark")
 }
+
+@(test)
+coalesced_echoes_and_resets_repaint_focused_and_blurred_field_values :: proc(t: ^testing.T) {
+	for focused in ([?]bool{false, true}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		log: Log
+		defer log_destroy(&log)
+		log_attach(&f, &log)
+		put(t, &f, "form", form("", "", "Light"))
+		testing.expect(t, paint(&f))
+		click(t, &f, 2)
+		type(&f, "x")
+		click(t, &f, 3)
+		type(&f, "y")
+		if !focused {
+			retained.blur_field(&f.store)
+		}
+		testing.expect(t, paint(&f))
+		testing.expect(t, painted(&f, "x"))
+		testing.expect(t, painted(&f, "y"))
+		put(t, &f, "form", form("x", "y", "Light"))
+		put(t, &f, "form", form("", "", "Light"))
+		testing.expect(t, paint(&f))
+		testing.expect(t, !painted(&f, "x"))
+		testing.expect(t, !painted(&f, "y"))
+		testing.expect(t, painted(&f, "Name"))
+		testing.expect(t, painted(&f, "City"))
+		testing.expect_value(t, len(log.sent), 2)
+		testing.expect(t, !retained.has_pending(&f.store))
+		testing.expect(t, !paint(&f))
+	}
+}

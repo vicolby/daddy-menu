@@ -273,7 +273,11 @@ sync_fields :: proc(s: ^Store, e: ^Entry, view: abi.Tree) {
 			ordered_remove(&e.fields, index)
 			continue
 		}
-		_ = lineedit.sync(&f.edit, prop_string(view, view.nodes[i], .Text))
+		if lineedit.sync(&f.edit, prop_string(view, view.nodes[i], .Text)) {
+			if hit, painted := find(s, e.id, f.key); painted {
+				damage_rect(s, hit.rect)
+			}
+		}
 	}
 }
 

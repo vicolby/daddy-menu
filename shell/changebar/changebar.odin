@@ -438,8 +438,8 @@ add_change_rows :: proc(b: ^Bar, voice: Voice) {
 			break
 		}
 		name := c.title if c.title != "" else c.name
-		if voice == .Undone && c.before != "" {
-			name = c.before
+		if voice == .Undone && c.kind != wire.CHANGE_CREATED {
+			name = c.before if c.before != "" else c.name
 		}
 		text := strings.concatenate({verb(c.kind, voice), name})
 		defer delete(text)

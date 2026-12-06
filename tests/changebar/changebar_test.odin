@@ -322,7 +322,7 @@ a_kept_or_undone_turn_ends_the_decision_with_rows_that_say_what_happened :: proc
 	}
 	for c in ([?]Case {
 			{wire.ACTION_KEEP, "Kept new Claude usage - Pro (claudeusage) | Kept changes to Ask for a widget (starter) | Kept removal of Clock (clock)"},
-			{wire.ACTION_UNDO, "Removed Claude usage - Pro (claudeusage) | Reverted Ask for a widget (starter) | Restored Clock (clock)"},
+			{wire.ACTION_UNDO, "Removed Claude usage - Pro (claudeusage) | Reverted starter | Restored clock"},
 		}) {
 		r: Rig
 		setup(&r)
@@ -378,6 +378,41 @@ an_undone_change_whose_title_before_was_its_slug_repeats_nothing :: proc(t: ^tes
 	testing.expect(t, changebar.press(&r.b, .Undo))
 	changebar.apply(&r.b, wire.Change_Action_Result{action = wire.ACTION_UNDO, ok = true})
 	testing.expect_value(t, row_texts(&r), "Reverted clock")
+}
+
+@(test)
+undo_names_existing_widgets_by_their_prior_title_or_slug :: proc(t: ^testing.T) {
+	Case :: struct {
+		kind:    u8,
+		before:  string,
+		pending: string,
+		kept:    string,
+		undone:  string,
+	}
+	for c in ([?]Case {
+			{wire.CHANGE_CREATED, "", "Created Clock (clock)", "Kept new Clock (clock)", "Removed Clock (clock)"},
+			{wire.CHANGE_CREATED, "clock", "Created Clock (clock)", "Kept new Clock (clock)", "Removed Clock (clock)"},
+			{wire.CHANGE_CREATED, "Old clock", "Created Clock (clock)", "Kept new Clock (clock)", "Removed Clock (clock)"},
+			{wire.CHANGE_UPDATED, "", "Updated Clock (clock)", "Kept changes to Clock (clock)", "Reverted clock"},
+			{wire.CHANGE_UPDATED, "clock", "Updated Clock (clock)", "Kept changes to Clock (clock)", "Reverted clock"},
+			{wire.CHANGE_UPDATED, "Old clock", "Updated Clock (clock)", "Kept changes to Clock (clock)", "Reverted Old clock (clock)"},
+			{wire.CHANGE_REMOVED, "", "Removed Clock (clock)", "Kept removal of Clock (clock)", "Restored clock"},
+			{wire.CHANGE_REMOVED, "clock", "Removed Clock (clock)", "Kept removal of Clock (clock)", "Restored clock"},
+			{wire.CHANGE_REMOVED, "Old clock", "Removed Clock (clock)", "Kept removal of Clock (clock)", "Restored Old clock (clock)"},
+		}) {
+		for action in ([?]u8 {wire.ACTION_KEEP, wire.ACTION_UNDO}) {
+			r: Rig
+			setup(&r)
+			defer teardown(&r)
+			changed := titled(c.kind, "clock", "Clock")
+			changed.before = c.before
+			changebar.apply(&r.b, result(wire.OUTCOME_CHANGED, changed))
+			testing.expect_value(t, row_texts(&r), strings.concatenate({"Changed on disk | ", c.pending, " | ", DECIDE_FIRST}, context.temp_allocator))
+			testing.expect(t, changebar.press(&r.b, .Keep if action == wire.ACTION_KEEP else .Undo))
+			changebar.apply(&r.b, wire.Change_Action_Result{action = action, ok = true})
+			testing.expect_value(t, row_texts(&r), c.kept if action == wire.ACTION_KEEP else c.undone)
+		}
+	}
 }
 
 @(test)

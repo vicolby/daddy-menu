@@ -1,1 +1,1 @@
-The user undid every change of your previous turn, so the workspace is back to how it was before that turn. Do not rely on what you remember writing or removing then: look at the files on disk.
+The user undid changes from an earlier turn. Do not rely on what you remember writing or removing: inspect the current files on disk before making changes.

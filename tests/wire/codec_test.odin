@@ -438,7 +438,7 @@ golden_widget_stopped :: proc(t: ^testing.T) {
 
 @(test)
 golden_input :: proc(t: ^testing.T) {
-	spec := []byte{17, 0, 0, 0, 13, 0, 1, 0, 0, 0, 'a', 4, 3, 2, 1, 2, 0, 0, 0, 9, 8}
+	spec := []byte{22, 0, 0, 0, 13, 0, 1, 0, 0, 0, 'a', 4, 3, 2, 1, 2, 0, 0, 0, 9, 8, 0, 0, 0, 0, 0}
 	got, werr := write_bytes(wire.Input{extension_id = "a", handler = 0x01020304, payload = []byte{9, 8}})
 	defer delete(got)
 	testing.expect(t, werr.kind == .None)
@@ -452,6 +452,25 @@ golden_input :: proc(t: ^testing.T) {
 	testing.expect(t, value.extension_id == "a")
 	testing.expect(t, value.handler == 0x01020304)
 	testing.expect(t, bytes.equal(value.payload, []byte{9, 8}))
+	testing.expect(t, value.action == wire.INPUT_PRESS)
+	testing.expect(t, len(value.value) == 0)
+}
+
+@(test)
+golden_text_input :: proc(t: ^testing.T) {
+	spec := []byte{23, 0, 0, 0, 13, 0, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 1, 0, 0, 0, 7, 1, 2, 0, 0, 0, 'h', 'i'}
+	got, werr := write_bytes(wire.Input{extension_id = "a", handler = 1, payload = []byte{7}, action = wire.INPUT_TEXT, value = []byte{'h', 'i'}})
+	defer delete(got)
+	testing.expect(t, werr.kind == .None)
+	testing.expect(t, bytes.equal(got, spec))
+
+	decoded, err := read_bytes(spec)
+	defer wire.destroy(decoded)
+	testing.expect(t, err.kind == .None)
+	value, ok := decoded.(wire.Input)
+	testing.expect(t, ok)
+	testing.expect(t, value.action == wire.INPUT_TEXT)
+	testing.expect(t, bytes.equal(value.value, []byte{'h', 'i'}))
 }
 
 @(test)

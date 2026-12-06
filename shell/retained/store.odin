@@ -12,6 +12,8 @@
 // set_core_state shows a banner above the column while the core is restarting or down, and every widget keeps its last tree
 // under it. The store outlives the wire, so a restarted core's launch render replaces trees in place: its widget list
 // drops what the new core no longer has, and the banner clears once every listed widget has a launch result.
+// A field of a widget takes the keyboard on a click and edits through lineedit, and a select opens a list of its options;
+// both send their value to the widget as an input message, and neither runs a timer. See fields.odin.
 // A store is used from one thread.
 package retained
 
@@ -138,6 +140,14 @@ Store :: struct {
 	top_painted_h: f32,
 	top_next_h:    f32,
 	top_drawn:     bool,
+
+	// sender takes the messages an edit of a field makes. focus is the field that has the keyboard, and menu the select
+	// whose options are open, each nil for none. options and masks are scratch for the frame being built.
+	sender:        Sender,
+	focus:         ^Field_Focus,
+	menu:          ^Open_Menu,
+	options:       [dynamic]string,
+	masks:         [dynamic]string,
 }
 
 init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
@@ -148,6 +158,11 @@ init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
 }
 
 destroy :: proc(s: ^Store) {
+	drop_focus(s)
+	close_menu(s)
+	delete(s.options)
+	release_masks(s)
+	delete(s.masks)
 	for e in s.order {
 		drop_next(e)
 		release(&e.latest)
@@ -256,6 +271,9 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 		append(&s.order, e)
 		sort_order(s)
 	}
+	if s.menu != nil && s.menu.widget == widget {
+		close_menu(s)
+	}
 	if e.armed != nil && !button_unchanged(e, view) {
 		if e.pressed != nil {
 			s.force_full = true
@@ -272,6 +290,7 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 	}
 	e.host = host
 	e.pending = true
+	sync_focus(s, widget, view)
 	invalidate(s)
 	return .Stored, {}
 }
@@ -337,6 +356,7 @@ set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
 		for e in s.order {
 			e.armed, e.pressed = nil, nil
 		}
+		end_input(s)
 	}
 	s.core = state
 	s.awaiting_launch_list = state != .Connected
@@ -392,6 +412,9 @@ core_state :: proc(s: ^Store) -> Core_State {
 // remove drops widget and its tree, and clears where it was painted in the next frame.
 remove :: proc(s: ^Store, widget: string) -> bool {
 	e := s.entries[widget] or_return
+	if (s.focus != nil && s.focus.widget == widget) || (s.menu != nil && s.menu.widget == widget) {
+		end_input(s)
+	}
 	if e.has_base {
 		vacated := e.base_layout.nodes[0].rect
 		vacated.y += e.y
@@ -596,6 +619,9 @@ set_visible :: proc(s: ^Store, visible: bool) {
 		}
 	}
 	s.visible = visible
+	if !visible {
+		end_input(s)
+	}
 	s.force_full = visible
 	invalidate(s)
 }
@@ -613,6 +639,7 @@ set_width :: proc(s: ^Store, width: f32) {
 	if s.width == next {
 		return
 	}
+	close_menu(s)
 	s.width = next
 	for e in s.order {
 		e.painted = false
@@ -628,6 +655,7 @@ set_height :: proc(s: ^Store, height: f32) {
 	if s.height == next {
 		return
 	}
+	close_menu(s)
 	s.height = next
 	s.force_full = true
 	invalidate(s)
@@ -640,6 +668,7 @@ scroll_by :: proc(s: ^Store, delta: f32) -> bool {
 	if !s.visible || delta != delta {
 		return false
 	}
+	close_menu(s)
 	// The user moves the column from what the window shows, so a marked widget no longer holds it.
 	delete(s.reveal)
 	s.reveal = ""

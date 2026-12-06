@@ -11,7 +11,7 @@ import "core:unicode/utf8"
 BYTE_ORDER :: endian.Byte_Order.Little
 
 ABI_MAJOR :: u16(1)
-ABI_MINOR :: u16(2)
+ABI_MINOR :: u16(3)
 
 // ROOT_PARENT is the parent index of the root node.
 ROOT_PARENT :: u32(4294967295)
@@ -34,6 +34,8 @@ Node_Kind :: enum u8 {
 	Table = 11,
 	Table_Row = 12,
 	Image = 13,
+	Field = 14,
+	Select = 15,
 }
 
 Prop_Type :: enum u8 {
@@ -58,6 +60,9 @@ Prop_Id :: enum u16 {
 	Mask = 12,
 	Width = 13,
 	Height = 14,
+	Placeholder = 15,
+	Secret = 16,
+	Options = 17,
 }
 
 Status_State :: enum u32 {
@@ -187,6 +192,8 @@ Decode_Error_Kind :: enum {
 	Invalid_Time = 14,
 	Invalid_Table = 15,
 	Invalid_Image = 16,
+	Invalid_Secret = 17,
+	Invalid_Options = 18,
 	Out_Of_Memory,
 }
 
@@ -430,6 +437,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 			err = .Invalid_Image
 			return
 		}
+		if id == u16(Prop_Id.Secret) && v > 1 {
+			err = .Invalid_Secret
+			return
+		}
 		prop.value = v
 	case .F32:
 		v, _ := endian.get_u32(value, BYTE_ORDER)
@@ -448,6 +459,10 @@ decode_prop :: proc(data: []byte, start: int, seen: ^u64) -> (prop: Prop, known:
 		}
 		if id == u16(Prop_Id.Image) && len(value) > IMAGE_MAX_BYTES {
 			err = .Invalid_Image
+			return
+		}
+		if id == u16(Prop_Id.Options) && !valid_options(value) {
+			err = .Invalid_Options
 			return
 		}
 		prop.value = value
@@ -503,6 +518,76 @@ valid_mask :: proc(v: u32) -> bool {
 		return true
 	}
 	return false
+}
+
+// valid_options reports whether data is a well-formed options list: a u32 count, then that many entries of a u32 length
+// and that many bytes of UTF-8, with nothing left over.
+valid_options :: proc(data: []byte) -> bool {
+	count, ok := options_count_header(data)
+	if !ok {
+		return false
+	}
+	off := 4
+	for _ in 0 ..< count {
+		_, next, entry_ok := option_entry(data, off)
+		if !entry_ok {
+			return false
+		}
+		off = next
+	}
+	return off == len(data)
+}
+
+// option_count is the number of options in a well-formed options list.
+option_count :: proc(data: []byte) -> int {
+	count, _ := options_count_header(data)
+	return count
+}
+
+// option_at is option index of a well-formed options list. It scans from the start, so a short list is what it is for.
+option_at :: proc(data: []byte, index: int) -> (option: string, ok: bool) {
+	count, header_ok := options_count_header(data)
+	if !header_ok || index < 0 || index >= count {
+		return
+	}
+	off := 4
+	for i in 0 ..< count {
+		entry, next, entry_ok := option_entry(data, off)
+		if !entry_ok {
+			return
+		}
+		if i == index {
+			return entry, true
+		}
+		off = next
+	}
+	return
+}
+
+@(private)
+options_count_header :: proc(data: []byte) -> (count: int, ok: bool) {
+	n, got := endian.get_u32(data, BYTE_ORDER)
+	// Every entry takes at least its length, so a forged count is refused before any scan.
+	if !got || u64(n) * 4 > u64(len(data) - 4) {
+		return
+	}
+	return int(n), true
+}
+
+@(private)
+option_entry :: proc(data: []byte, off: int) -> (option: string, next: int, ok: bool) {
+	if len(data) - off < 4 {
+		return
+	}
+	n, _ := endian.get_u32(data[off:], BYTE_ORDER)
+	if u64(n) > u64(len(data) - off - 4) {
+		return
+	}
+	option = string(data[off + 4:][:int(n)])
+	if !utf8.valid_string(option) {
+		return
+	}
+	return option, off + 4 + int(n), true
 }
 
 // valid_parent reports whether a node after prior extends their pre-order walk.
@@ -613,6 +698,10 @@ kind_info :: proc(kind: u8) -> (known: bool, interactive: bool) {
 		return true, false
 	case u8(Node_Kind.Image):
 		return true, false
+	case u8(Node_Kind.Field):
+		return true, true
+	case u8(Node_Kind.Select):
+		return true, true
 	}
 	return false, false
 }
@@ -648,6 +737,12 @@ prop_info :: proc(id: u16) -> (want: Prop_Type, known: bool) {
 		return .U32, true
 	case u16(Prop_Id.Height):
 		return .U32, true
+	case u16(Prop_Id.Placeholder):
+		return .String, true
+	case u16(Prop_Id.Secret):
+		return .U32, true
+	case u16(Prop_Id.Options):
+		return .Bytes, true
 	}
 	return
 }

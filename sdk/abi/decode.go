@@ -201,6 +201,9 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 			(prop.ID == PropMask && (prop.U32 < uint32(MaskNone) || prop.U32 > uint32(MaskCircle))) {
 			return prop, false, 0, fail(DecodeInvalidImage)
 		}
+		if prop.ID == PropSecret && prop.U32 > 1 {
+			return prop, false, 0, fail(DecodeInvalidSecret)
+		}
 	case TypeF32:
 		prop.F32 = math.Float32frombits(binary.LittleEndian.Uint32(value))
 	case TypeString:
@@ -214,6 +217,11 @@ func decodeProp(data []byte, off int, seen *uint64) (prop Prop, known bool, next
 		}
 		if prop.ID == PropImage && len(value) > ImageMaxBytes {
 			return prop, false, 0, fail(DecodeInvalidImage)
+		}
+		if prop.ID == PropOptions {
+			if _, ok := DecodeOptions(value); !ok {
+				return prop, false, 0, fail(DecodeInvalidOptions)
+			}
 		}
 		prop.Bytes = value
 	}
@@ -300,3 +308,41 @@ func propDef(id PropID) (PropDef, bool) {
 func propBit(id PropID) uint64 { return 1 << id }
 
 func fail(kind DecodeErrorKind) error { return &DecodeError{Kind: kind} }
+
+// EncodeOptions returns options as a PropOptions value: count:u32 then each option as len:u32 and its UTF-8.
+func EncodeOptions(options []string) []byte {
+	buf := binary.LittleEndian.AppendUint32(nil, uint32(len(options)))
+	for _, o := range options {
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(o)))
+		buf = append(buf, o...)
+	}
+	return buf
+}
+
+// DecodeOptions bounds-checks a PropOptions value and returns its strings, or false for a list that is short,
+// has trailing bytes, or holds an entry that is not valid UTF-8.
+func DecodeOptions(data []byte) ([]string, bool) {
+	if len(data) < 4 {
+		return nil, false
+	}
+	count := binary.LittleEndian.Uint32(data)
+	data = data[4:]
+	// Every entry takes at least its length, so a forged count costs nothing.
+	if uint64(count)*4 > uint64(len(data)) {
+		return nil, false
+	}
+	options := make([]string, 0, count)
+	for i := uint32(0); i < count; i++ {
+		if len(data) < 4 {
+			return nil, false
+		}
+		n := binary.LittleEndian.Uint32(data)
+		data = data[4:]
+		if uint64(n) > uint64(len(data)) || !utf8.Valid(data[:n]) {
+			return nil, false
+		}
+		options = append(options, string(data[:n]))
+		data = data[n:]
+	}
+	return options, len(data) == 0
+}

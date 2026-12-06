@@ -152,6 +152,11 @@ func validFixtures(t *testing.T) map[string][]byte {
 			view.Image("Logo", []byte{0x89, 'P', 'N', 'G'}, 32, 24, abi.FitCover, abi.MaskCircle),
 			view.Image("Chart", []byte{1}, 256, 1, abi.FitFill, abi.MaskRounded),
 		)),
+		"field": finish(t, view.Column(
+			view.Field("hello", "Name", 3, []byte{1}),
+			view.SecretField("", "Token", 4, nil),
+		)),
+		"select": finish(t, view.Column(view.Select("b", []string{"a", "b", "héllo"}, 5, []byte{2}))),
 		"unknown_minor": rawTree(1, 99,
 			root(
 				rawProp{id: propUnknown, typ: typeU32, val: u32Value(7)},
@@ -212,6 +217,14 @@ func malformedFixtures() map[string][]byte {
 		return []rawProp{{id: propWidth, typ: typeU32, val: u32Value(w)}, {id: propHeight, typ: typeU32, val: u32Value(h)}}
 	}
 	enum := func(id uint16, v uint32) rawProp { return rawProp{id: id, typ: typeU32, val: u32Value(v)} }
+	withOptions := func(list []byte) []byte {
+		props := []rawProp{handler, payload, {id: propOptions, typ: typeBytes, val: append(u32Value(uint32(len(list))), list...)}}
+		return rawTree(1, 2, root(), rawNode{key: 2, kind: kindSelect, parent: 0, hash: 3, props: props})
+	}
+	withSecret := func(v uint32) []byte {
+		props := []rawProp{handler, payload, {id: propSecret, typ: typeU32, val: u32Value(v)}}
+		return rawTree(1, 2, root(), rawNode{key: 2, kind: kindField, parent: 0, hash: 3, props: props})
+	}
 	fixtures := map[string][]byte{
 		"invalid_image-empty_bytes":        image(append(size(8, 8), rawProp{id: propImage, typ: typeBytes, val: lenValue("")})...),
 		"invalid_image-no_bytes":           image(size(8, 8)...),
@@ -228,6 +241,15 @@ func malformedFixtures() map[string][]byte {
 		"invalid_image-mask_high":          image(append(size(8, 8), enum(propMask, 4))...),
 		"invalid_image-fit_on_other_node":  tree(root(enum(propFit, 99))),
 		"invalid_image-mask_on_other_node": tree(root(enum(propMask, 99))),
+		"invalid_secret-two":               withSecret(2),
+		"invalid_secret-high":              withSecret(0xFFFFFFFF),
+		"invalid_options-no_count":         withOptions(nil),
+		"invalid_options-entry_overrun":    withOptions([]byte{1, 0, 0, 0, 9, 0, 0, 0, 'a'}),
+		"invalid_options-count_overrun":    withOptions([]byte{0xFF, 0xFF, 0xFF, 0xFF}),
+		"invalid_options-bad_utf8":         withOptions([]byte{1, 0, 0, 0, 1, 0, 0, 0, 0xff}),
+		"invalid_options-trailing":         withOptions([]byte{0, 0, 0, 0, 0}),
+		"missing_interactive_prop-field":   rawTree(1, 2, root(), rawNode{key: 2, kind: kindField, parent: 0, hash: 3}),
+		"missing_interactive_prop-select":  rawTree(1, 2, root(), rawNode{key: 2, kind: kindSelect, parent: 0, hash: 3, props: []rawProp{handler}}),
 		"invalid_icon-zero":                withIcon(&zero),
 		"invalid_icon-high":                withIcon(&unknown),
 		"invalid_icon-missing":             withIcon(nil),
@@ -384,7 +406,7 @@ func outcome(data []byte) string {
 
 func TestSchemaPins(t *testing.T) {
 	s := abi.ViewTreeSchema()
-	if s.Major != 1 || s.Minor != 2 || s.RootParent != noParent {
+	if s.Major != 1 || s.Minor != 3 || s.RootParent != noParent {
 		t.Fatalf("version or sentinel: %+v", s)
 	}
 	if s.Tree.Size != 8 || s.Node.Size != 23 || s.Prop.Size != 3 {
@@ -394,7 +416,7 @@ func TestSchemaPins(t *testing.T) {
 	for _, k := range s.Kinds {
 		kinds = append(kinds, fmt.Sprintf("%s=%d/%v", k.Name, k.Value, k.Interactive))
 	}
-	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true Table=11/false TableRow=12/false Image=13/false"
+	want := "Box=1/false Row=2/false Column=3/false Text=4/false Card=5/false Badge=6/false Button=7/true Progress=8/false Status=9/false IconButton=10/true Table=11/false TableRow=12/false Image=13/false Field=14/true Select=15/true"
 	if got := strings.Join(kinds, " "); got != want {
 		t.Fatalf("kinds %s", got)
 	}

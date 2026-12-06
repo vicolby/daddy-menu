@@ -253,13 +253,25 @@ type WidgetStopped struct {
 // Kind reports the widget stopped frame kind.
 func (WidgetStopped) Kind() uint16 { return KindWidgetStopped }
 
+// The Input actions: what the user did to the node.
+const (
+	// InputPress is a press of a button. Value is empty.
+	InputPress uint8 = 0
+	// InputText is an edit of a field. Value is the field's whole text.
+	InputText uint8 = 1
+	// InputChoice is a choice in a select. Value is the chosen option.
+	InputChoice uint8 = 2
+)
+
 // Input is the shell sending a user interaction with a node that takes input, as the node declared it.
 // It names no widget feature: Handler and Payload are the node's handler id and payload, which the core passes to the
-// widget's on_event as they came.
+// widget's on_event as they came, and Action and Value say what the user did and with what text.
 type Input struct {
 	ExtensionID string
 	Handler     uint32
 	Payload     []byte
+	Action      uint8
+	Value       []byte
 }
 
 // Kind reports the input frame kind.
@@ -296,6 +308,9 @@ func Schema() codecgen.Schema {
 			{Name: "ChangeRemoved", Type: codecgen.U8, Value: uint64(ChangeRemoved)},
 			{Name: "ActionKeep", Type: codecgen.U8, Value: uint64(ActionKeep)},
 			{Name: "ActionUndo", Type: codecgen.U8, Value: uint64(ActionUndo)},
+			{Name: "InputPress", Type: codecgen.U8, Value: uint64(InputPress)},
+			{Name: "InputText", Type: codecgen.U8, Value: uint64(InputText)},
+			{Name: "InputChoice", Type: codecgen.U8, Value: uint64(InputChoice)},
 		},
 		Messages: codecgen.Describe(Hello{}, Visibility{}, TurnSubmit{}, TurnStatus{}, TurnResult{}, Keep{}, Undo{}, ChangeActionResult{}, WidgetTree{}, WidgetRemoved{}, WidgetList{}, WidgetStopped{}, Input{}, TurnStop{}, SessionChanges{}),
 	}

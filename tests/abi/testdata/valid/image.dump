@@ -1,4 +1,4 @@
-tree major=1 minor=2 nodes=3
+tree major=1 minor=3 nodes=3
 node key=60c197bdaeb7b094 kind=3 parent=ffffffff hash=e7c078882f408b24 props=0
 node key=57c4caab4de37b89 kind=13 parent=00000000 hash=8de04b1fbc60145c props=6
 prop id=1 type=3 value=4c6f676f

@@ -237,6 +237,14 @@ intrinsic :: proc(c: ^Context, i: int) {
 		box, _ := image_box(c.view, i)
 		c.pref[i] = box
 		c.min[i] = box
+	case .Field:
+		c.min[i] = tokens.FIELD_MIN_WIDTH
+		c.pref[i] = tokens.FIELD_MIN_WIDTH
+	case .Select:
+		// A select keeps room for its chevron and the start of its value, and asks for the whole value.
+		chevron := text_width(c, tokens.ICON_GLYPH_CHEVRON, .Icon)
+		c.min[i] = tokens.FIELD_MIN_WIDTH
+		c.pref[i] = max(tokens.FIELD_MIN_WIDTH, text_width(c, text, .Body) + chevron + 3 * tokens.FIELD_PADDING_X)
 	case .Status:
 		c.pref[i] = tokens.STATUS_DOT
 		c.min[i] = c.pref[i]
@@ -518,6 +526,24 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 			style    = .Icon,
 			text     = glyph,
 			x        = max(0, (w - gw) / 2),
+			y        = gy,
+			baseline = gy + c.ascent[.Icon],
+			width    = gw,
+		}) or_return
+	case .Field:
+		node.rect.h = c.line_height[.Body] + 2 * tokens.FIELD_PADDING_Y
+	case .Select:
+		node.rect.h = c.line_height[.Body] + 2 * tokens.FIELD_PADDING_Y
+		// The chevron sits at the right edge and the value takes what is left of the row, cut with an ellipsis.
+		gw := measure(c.m, tokens.ICON_GLYPH_CHEVRON, .Icon)
+		room := max(w - 3 * tokens.FIELD_PADDING_X - gw, 0)
+		label(c, i, text, .Body, tokens.FIELD_PADDING_X, tokens.FIELD_PADDING_Y, room) or_return
+		gy := (node.rect.h - c.line_height[.Icon]) / 2
+		append(&c.runs, Text_Run {
+			node     = i,
+			style    = .Icon,
+			text     = tokens.ICON_GLYPH_CHEVRON,
+			x        = max(0, w - tokens.FIELD_PADDING_X - gw),
 			y        = gy,
 			baseline = gy + c.ascent[.Icon],
 			width    = gw,
@@ -868,7 +894,7 @@ is_container :: proc(kind: abi.Node_Kind) -> bool {
 // grows reports the kinds that take a share of a row's spare width.
 @(private)
 grows :: proc(kind: abi.Node_Kind) -> bool {
-	return is_container(kind) || kind == .Progress
+	return is_container(kind) || kind == .Progress || kind == .Field || kind == .Select
 }
 
 @(private)

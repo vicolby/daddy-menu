@@ -1,0 +1,7 @@
+tree major=1 minor=3 nodes=2
+node key=60c197bdaeb7b094 kind=3 parent=ffffffff hash=0aa824e414fbe767 props=0
+node key=57c4caab4de37b89 kind=15 parent=00000000 hash=d417d712b6a7c30a props=4
+prop id=1 type=3 value=62
+prop id=17 type=4 value=03000000010000006101000000620600000068c3a96c6c6f
+prop id=4 type=1 value=00000005
+prop id=5 type=4 value=02

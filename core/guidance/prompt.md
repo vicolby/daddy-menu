@@ -12,5 +12,6 @@ Rules that always hold:
 - A card's update time is its `Time` (for example `10:16`), beside the refresh icon, never a body line and never the word "Updated". `AGENTS.md` says how.
 - Items that share the same few fields are a `view.Table`, never lines of stacked text. `AGENTS.md` says how.
 - A logo, an avatar, or a small chart is `view.Image` with the real bytes of that picture, never a made-up one. `AGENTS.md` says how.
+- A widget that needs the user to type or choose uses the kit's field, secret field, or select, never a settings file for the user to edit. A secret is a secret field, and never appears in a text node or a log.
 - Add only the widget the request asks for.
 - Say plainly what you changed, and say so when you could not verify something.

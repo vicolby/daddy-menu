@@ -128,6 +128,45 @@ func Image(label string, data []byte, width, height uint32, fit abi.ImageFit, ma
 	return n
 }
 
+// Field is a kit single-line text input. value is its text, which the widget owns: the shell keeps what the user types
+// until the widget sends a different value, and every edit reaches on_event as an EventInput event whose Value is the
+// whole text now. placeholder is shown while the text is empty. handler and payload are those of the event.
+func Field(value, placeholder string, handler uint32, payload []byte) Node {
+	return field(value, placeholder, false, handler, payload)
+}
+
+// SecretField is a Field that draws its text as bullets, for a token or password. The shell keeps no more of the text
+// than the field shows, and the widget receives it only as events.
+func SecretField(value, placeholder string, handler uint32, payload []byte) Node {
+	return field(value, placeholder, true, handler, payload)
+}
+
+func field(value, placeholder string, secret bool, handler uint32, payload []byte) Node {
+	n := labeled(abi.KindField, value)
+	n.props = appendBlob(n.props, abi.PropPlaceholder, abi.TypeString, []byte(placeholder))
+	n.propCount++
+	if secret {
+		n.props = appendU32(n.props, abi.PropSecret, 1)
+		n.propCount++
+	}
+	n.props = appendU32(n.props, abi.PropHandler, handler)
+	n.props = appendBlob(n.props, abi.PropPayload, abi.TypeBytes, payload)
+	n.propCount += 2
+	return n
+}
+
+// Select is a kit choice among options, with value the current one. Choosing an option sends an EventChange event whose
+// Value is that option to on_event; the widget decides whether to adopt it by returning it as value next time.
+// handler and payload are those of the event.
+func Select(value string, options []string, handler uint32, payload []byte) Node {
+	n := labeled(abi.KindSelect, value)
+	n.props = appendBlob(n.props, abi.PropOptions, abi.TypeBytes, abi.EncodeOptions(options))
+	n.props = appendU32(n.props, abi.PropHandler, handler)
+	n.props = appendBlob(n.props, abi.PropPayload, abi.TypeBytes, payload)
+	n.propCount += 3
+	return n
+}
+
 // Progress is a kit progress bar. value is a fraction of the whole.
 func Progress(value float32) Node {
 	props := appendPropHeader(nil, abi.PropValue, abi.TypeF32)
@@ -288,7 +327,8 @@ func appendPropHeader(props []byte, id abi.PropID, typ abi.PropType) []byte {
 	return append(props, byte(typ))
 }
 
-// Event is what on_event receives: its kind, and for a press the pressed node's handler and payload.
+// Event is what on_event receives: its kind, for a press, input, or change the node's handler and payload, and for an
+// input or change the text or option as Value.
 type Event = abi.Event
 
 // DecodeEvent decodes the input of an on_event call. It reports false for input it does not understand.
@@ -298,4 +338,8 @@ func DecodeEvent(input []byte) (Event, bool) { return abi.DecodeEvent(input) }
 const (
 	EventShown = abi.EventShown
 	EventPress = abi.EventPress
+	// EventInput is an edit of a Field. Value is the field's whole text.
+	EventInput = abi.EventInput
+	// EventChange is a choice in a Select. Value is the chosen option.
+	EventChange = abi.EventChange
 )

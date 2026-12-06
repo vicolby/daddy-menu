@@ -6,26 +6,30 @@ import abi "../../shell/abi"
 
 // Spec is one node of a tree to encode. parent is an index into the specs, or -1 for the root.
 Spec :: struct {
-	key:     u64,
-	kind:    abi.Node_Kind,
-	parent:  int,
-	text:    string,
-	handler: u32,
-	payload: []byte,
-	value:   f32,
-	state:   u32,
-	icon:    u32,
+	key:         u64,
+	kind:        abi.Node_Kind,
+	parent:      int,
+	text:        string,
+	handler:     u32,
+	payload:     []byte,
+	value:       f32,
+	state:       u32,
+	icon:        u32,
 	// time is a card's update time. Only a card takes it.
-	time:    string,
+	time:        string,
 	// columns describes the columns of a table, and header marks a table row as the header.
-	columns: []abi.Column,
-	header:  bool,
+	columns:     []abi.Column,
+	header:      bool,
 	// image, fit, mask, width, and height are an image node's picture bytes, fit and mask values, and box in points.
-	image:   []byte,
-	fit:     u32,
-	mask:    u32,
-	width:   u32,
-	height:  u32,
+	image:       []byte,
+	fit:         u32,
+	mask:        u32,
+	width:       u32,
+	height:      u32,
+	// placeholder, secret and options are the props of a field and of a select.
+	placeholder: string,
+	secret:      bool,
+	options:     []string,
 }
 
 // encode makes view tree bytes in pre-order with Merkle hashes, as the SDK does.
@@ -59,6 +63,16 @@ encode :: proc(specs: []Spec) -> []byte {
 			h = mix(h, u64(b))
 		}
 		h = mix(h, u64(s.fit) | u64(s.mask) << 8 | u64(s.width) << 16 | u64(s.height) << 32)
+		for b in transmute([]byte)s.placeholder {
+			h = mix(h, u64(b))
+		}
+		h = mix(h, u64(s.secret))
+		for option in s.options {
+			h = mix(h, u64(len(option)))
+			for b in transmute([]byte)option {
+				h = mix(h, u64(b))
+			}
+		}
 		for j in i + 1 ..< len(specs) {
 			if specs[j].parent == i {
 				h = mix(h, hashes[j])
@@ -119,6 +133,37 @@ encode :: proc(specs: []Spec) -> []byte {
 				put_u32(&props, 1)
 				count += 1
 			}
+		case .Field, .Select:
+			if s.placeholder != "" {
+				prop(&props, .Placeholder, .String)
+				put_u32(&props, u32(len(s.placeholder)))
+				append(&props, ..transmute([]byte)s.placeholder)
+				count += 1
+			}
+			if s.secret {
+				prop(&props, .Secret, .U32)
+				put_u32(&props, 1)
+				count += 1
+			}
+			if s.kind == .Select {
+				list := make([dynamic]byte)
+				defer delete(list)
+				put_u32(&list, u32(len(s.options)))
+				for option in s.options {
+					put_u32(&list, u32(len(option)))
+					append(&list, ..transmute([]byte)option)
+				}
+				prop(&props, .Options, .Bytes)
+				put_u32(&props, u32(len(list)))
+				append(&props, ..list[:])
+				count += 1
+			}
+			prop(&props, .Handler, .U32)
+			put_u32(&props, s.handler)
+			prop(&props, .Payload, .Bytes)
+			put_u32(&props, u32(len(s.payload)))
+			append(&props, ..s.payload)
+			count += 2
 		case .Progress:
 			prop(&props, .Value, .F32)
 			put_u32(&props, transmute(u32)s.value)

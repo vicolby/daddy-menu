@@ -21,6 +21,7 @@ import "retained"
 import "session"
 import "supervisor"
 import "textfield"
+import "textroute"
 import wire "wire"
 
 Core :: struct {
@@ -133,6 +134,17 @@ main :: proc() {
 			retained.init(&core.store, measurer, f32(width))
 			images.init(&core.pictures, images.imageio_decoder())
 			retained.set_images(&core.store, &core.pictures)
+			retained.set_sender(&core.store, retained.Sender {
+				data = core,
+				send = proc(data: rawptr, msg: wire.Input) {
+					popover.input(&(^Core)(data).popover, msg)
+				},
+				focus_changed = proc(data: rawptr, field: bool) {
+					// The keyboard is the field's while it has it, so the composer shows no caret then.
+					core := (^Core)(data)
+					composer.set_focused(&core.composer, core.store.visible && !field)
+				},
+			})
 			start_composer(core, measurer)
 			if !metal.init(&core.painter, f32(width), f32(height), f32(scale), &core.text if core.text_ready else nil) {
 				fmt.eprintln("shell: no Metal device, the popover will not paint")
@@ -178,6 +190,11 @@ main :: proc() {
 			}
 			in_top := retained.in_top(&core.store, x, y)
 			core.dragging_text = in_top && composer.in_field(&core.composer, x, y)
+			if in_top {
+				// A click above the column is not in a field or a list of a widget, so those end, committing a composition.
+				retained.blur_field(&core.store)
+				retained.close_menu(&core.store)
+			}
 			if core.dragging_text {
 				composer.click(&core.composer, x, y)
 			} else {
@@ -333,7 +350,21 @@ start_composer :: proc(core: ^Core, measurer: layout.Measurer) {
 	retained.set_top(&core.store, header.top(&core.header))
 }
 
-// text_client is the composer as the platform's text input system sees it.
+// route is where the window's text goes now: the field of a widget that has the keyboard, else the composer.
+route :: proc(core: ^Core) -> textroute.Route {
+	return textroute.Route{&core.store, &core.composer}
+}
+
+// edited paints what a text operation changed in a field, as the composer does for its own edits. The composer asks
+// for its own frames, so this only matters when a field took the operation.
+edited :: proc(core: ^Core) {
+	if popover.is_visible(&core.popover) && retained.has_pending(&core.store) {
+		paint(core)
+	}
+}
+
+// text_client is the text input of the window as the platform's text input system sees it, which is the focused field
+// of a widget or else the composer.
 text_client :: proc(core: ^Core) -> platform.Text_Client {
 	range_of :: proc(r: platform.Text_Range) -> textfield.Range {
 		return {r.start, r.end}
@@ -347,65 +378,79 @@ text_client :: proc(core: ^Core) -> platform.Text_Client {
 	return platform.Text_Client {
 		data = core,
 		insert = proc(data: rawptr, text: string, replace: Maybe(platform.Text_Range)) {
-			composer.insert_text_utf16(&(^Core)(data).composer, text, maybe_range(replace))
+			core := (^Core)(data)
+			textroute.insert(route(core), text, maybe_range(replace))
+			edited(core)
 		},
 		mark = proc(data: rawptr, text: string, selected: platform.Text_Range, replace: Maybe(platform.Text_Range)) {
-			composer.set_marked_text_utf16(&(^Core)(data).composer, text, range_of(selected), maybe_range(replace))
+			core := (^Core)(data)
+			textroute.mark(route(core), text, range_of(selected), maybe_range(replace))
+			edited(core)
 		},
 		unmark = proc(data: rawptr) {
-			composer.unmark_text(&(^Core)(data).composer)
+			core := (^Core)(data)
+			textroute.unmark(route(core))
+			edited(core)
 		},
 		command = proc(data: rawptr, selector: string) -> bool {
+			core := (^Core)(data)
+			if selector == "cancelOperation:" && textroute.cancel(route(core)) {
+				edited(core)
+				return true
+			}
 			command, known := composer.command_for_selector(selector)
 			if known {
-				composer.run_command(&(^Core)(data).composer, command)
+				textroute.command(route(core), command)
+				edited(core)
 			}
 			return known
 		},
 		shortcut = proc(data: rawptr, key: string) -> bool {
-			c := &(^Core)(data).composer
+			core := (^Core)(data)
+			r := route(core)
 			switch key {
 			case "a":
-				composer.run_command(c, .Select_All)
+				textroute.command(r, .Select_All)
 			case "c":
-				if text := composer.copy_text(c); text != "" {
+				if text := textroute.copy(r); text != "" {
 					platform.set_pasteboard_text(text)
 				}
 			case "x":
-				text := composer.cut_text(c, context.temp_allocator)
+				text := textroute.cut(r, context.temp_allocator)
 				if text != "" {
 					platform.set_pasteboard_text(text)
 				}
 			case "v":
-				composer.paste_text(c, platform.pasteboard_text(context.temp_allocator))
+				textroute.paste(r, platform.pasteboard_text(context.temp_allocator))
 			case "q":
-				quit((^Core)(data))
+				quit(core)
 			case:
 				return false
 			}
+			edited(core)
 			return true
 		},
 		selected = proc(data: rawptr) -> platform.Text_Range {
-			r := composer.selected_range_utf16(&(^Core)(data).composer)
+			r := textroute.selected(route((^Core)(data)))
 			return {r.start, r.end}
 		},
 		marked = proc(data: rawptr) -> (platform.Text_Range, bool) {
-			r, has := composer.marked_range_utf16(&(^Core)(data).composer)
+			r, has := textroute.marked(route((^Core)(data)))
 			return {r.start, r.end}, has
 		},
 		clamp = proc(data: rawptr, r: platform.Text_Range) -> platform.Text_Range {
-			clamped := composer.clamp_utf16(&(^Core)(data).composer, range_of(r))
+			clamped := textroute.clamp(route((^Core)(data)), range_of(r))
 			return {clamped.start, clamped.end}
 		},
 		substring = proc(data: rawptr, r: platform.Text_Range) -> string {
-			return composer.substring_utf16(&(^Core)(data).composer, range_of(r))
+			return textroute.substring(route((^Core)(data)), range_of(r))
 		},
 		first_rect = proc(data: rawptr, r: platform.Text_Range) -> (x, y, w, h: f32) {
-			rect := composer.first_rect_utf16(&(^Core)(data).composer, range_of(r))
+			rect := textroute.first_rect(route((^Core)(data)), range_of(r))
 			return rect.x, rect.y, rect.w, rect.h
 		},
 		index_at = proc(data: rawptr, x, y: f32) -> int {
-			return composer.index_at_utf16(&(^Core)(data).composer, x, y)
+			return textroute.index_at(route((^Core)(data)), x, y)
 		},
 	}
 }

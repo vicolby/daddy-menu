@@ -34,6 +34,7 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		// What the last frame's painter read may be evicted now, and what this frame reads stays until the next.
 		images.begin_frame(s.pictures)
 	}
+	release_masks(s)
 	prepare(s)
 	for r in s.damage {
 		x0 := math.floor(r.x * scale) / scale
@@ -49,7 +50,10 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		}
 		column, bounded := column_rect(s, s.top_next_h)
 		for e in s.order {
-			emit_entry(e, list.damage[:], list, column if bounded else nil, s.pictures)
+			emit_entry(s, e, list.damage[:], list, column if bounded else nil)
+		}
+		if menu, _, open := menu_view(s); open && touches(menu.rect, list.damage[:]) {
+			kit.emit_menu(s.m, menu, list)
 		}
 		s.counters.frames += 1
 		s.counters.ops += len(list.ops)
@@ -499,7 +503,7 @@ commit :: proc(s: ^Store) {
 
 // emit_entry appends the ops of every node of e that touches damage, cut to column when the column is bounded.
 @(private)
-emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, column: Maybe(layout.Rect), pictures: ^images.Cache) {
+emit_entry :: proc(s: ^Store, e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, column: Maybe(layout.Rect)) {
 	view := current(e).view
 	tree := layout_of(e)
 	for node, i in view.nodes {
@@ -514,8 +518,14 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 				button = .Pressed
 			}
 		}
+		if node.kind == .Select && s.menu != nil && s.menu.widget == e.id && s.menu.key == node.key {
+			button = .Open
+		}
 		first := len(list.ops)
-		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i), pictures)
+		if node.kind == .Field {
+			emit_field(s, e, view, node, rect, list)
+		}
+		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i), s.pictures)
 		clip := rect
 		if c, bounded := column.?; bounded {
 			clip = intersect(rect, c)
@@ -525,6 +535,8 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 				case draw.Quad:
 					o.clip = intersect(o.clip.? or_else c, c)
 				case draw.Image:
+					o.clip = intersect(o.clip.? or_else c, c)
+				case draw.Glyph_Run:
 					o.clip = intersect(o.clip.? or_else c, c)
 				}
 			}

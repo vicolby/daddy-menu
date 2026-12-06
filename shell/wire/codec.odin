@@ -53,6 +53,9 @@ CHANGE_UPDATED :: u8(2)
 CHANGE_REMOVED :: u8(3)
 ACTION_KEEP :: u8(1)
 ACTION_UNDO :: u8(2)
+INPUT_PRESS :: u8(0)
+INPUT_TEXT :: u8(1)
+INPUT_CHOICE :: u8(2)
 
 Change_Entry :: struct {
 	surface: u8,
@@ -113,6 +116,8 @@ Input :: struct {
 	extension_id: string,
 	handler: u32,
 	payload: []byte,
+	action: u8,
+	value: []byte,
 }
 Turn_Stop :: struct {
 }
@@ -793,6 +798,7 @@ write_widget_stopped :: proc(w: io.Writer, m: Widget_Stopped) -> (err: Error) {
 destroy_input :: proc(m: Input) {
 	delete(m.extension_id)
 	delete(m.payload)
+	delete(m.value)
 }
 
 @(private)
@@ -818,6 +824,16 @@ decode_input :: proc(payload: []byte) -> (msg: Message, err: Error) {
 		err.kind = .Protocol
 		return
 	}
+	m.action, ok = read_u8(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
+	m.value, ok = read_bytes(payload, &off)
+	if !ok {
+		err.kind = .Protocol
+		return
+	}
 	if off != len(payload) {
 		err.kind = .Protocol
 		return
@@ -833,6 +849,8 @@ write_input :: proc(w: io.Writer, m: Input) -> (err: Error) {
 	append_string(&payload, m.extension_id)
 	append_u32(&payload, m.handler)
 	append_bytes(&payload, m.payload)
+	append_u8(&payload, m.action)
+	append_bytes(&payload, m.value)
 	return write_frame(w, KIND_INPUT, payload[:])
 }
 

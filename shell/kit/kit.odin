@@ -30,6 +30,8 @@ SURFACE := [?]Entry {
 	{.Icon_Button, "icon-button"},
 	{.Table, "table"},
 	{.Image, "image"},
+	{.Field, "field"},
+	{.Select, "select"},
 }
 
 // STRUCTURAL is every node kind that only places or flows others, or is drawn as part of another kit node: a table
@@ -37,9 +39,11 @@ SURFACE := [?]Entry {
 @(rodata)
 STRUCTURAL := [?]abi.Node_Kind{.Box, .Row, .Column, .Text, .Table_Row}
 
+// Button_State is how a node that takes a press looks: at rest, pressed, or for a select, open.
 Button_State :: enum {
 	Normal,
 	Pressed,
+	Open,
 }
 
 // separated reports a table row that has a row above it, so a separator sets it off. i is the node's index in view.
@@ -65,7 +69,7 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list:
 	case .Button:
 		fill := draw.Fill.Button
 		switch button {
-		case .Normal:
+		case .Normal, .Open:
 		case .Pressed:
 			fill = .Button_Pressed
 		}
@@ -73,12 +77,17 @@ emit :: proc(view: abi.Tree, node: abi.Node, rect: layout.Rect, lead: f32, list:
 	case .Icon_Button:
 		// An icon button has no plate at rest, so only the glyph shows. Pressed, a subtle plate sits behind it.
 		switch button {
-		case .Normal:
+		case .Normal, .Open:
 		case .Pressed:
 			append(&list.ops, draw.Quad{rect = rect, fill = .Badge, radius = tokens.BUTTON_RADIUS})
 		}
 	case .Image:
 		emit_image(view, node, rect, list, pictures)
+	case .Field:
+		// A field's look depends on its edit state, which only the store holds, so emit_field draws it.
+	case .Select:
+		border := draw.Fill.Focus if button == .Open else .Card_Border
+		append(&list.ops, draw.Quad{rect = rect, fill = .Card, radius = tokens.FIELD_RADIUS, border = tokens.FIELD_BORDER, border_fill = border})
 	case .Progress:
 		append(&list.ops, draw.Quad{rect = rect, fill = .Progress_Track, radius = tokens.PROGRESS_RADIUS})
 		value: f32
@@ -182,6 +191,9 @@ fill_of :: proc(kind: abi.Node_Kind, button: Button_State = .Normal, style: toke
 	case .Card:
 		// A card's title is primary. Its update time, the only label-style run of a card, is secondary.
 		return .Text_Secondary if style == .Label else .Text
+	case .Select:
+		// A select's chevron is secondary to its value.
+		return .Text_Secondary if style == .Icon else .Text
 	case .Badge:
 		return .Text_Secondary
 	case .Button:

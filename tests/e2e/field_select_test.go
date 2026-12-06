@@ -1,0 +1,281 @@
+package e2e_test
+
+import (
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vicolby/daddy-menu/sdk/abi"
+)
+
+const formWidget = "form"
+
+// formNode is the key of the first node of kind in the form widget's painted tree, and which of its kind it is.
+func formNode(t *testing.T, d *driver, kind abi.NodeKind, nth int) string {
+	t.Helper()
+	raw, err := hex.DecodeString(d.query("tree-bytes " + formWidget)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := abi.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range tree.Nodes {
+		if n.Kind != kind {
+			continue
+		}
+		if nth == 0 {
+			return strconv.FormatUint(n.Key, 10)
+		}
+		nth--
+	}
+	t.Fatalf("no node of kind %v", kind)
+	return ""
+}
+
+func waitForm(t *testing.T, d *driver, want string) {
+	t.Helper()
+	deadline := time.Now().Add(hangGuard)
+	got := ""
+	for time.Now().Before(deadline) {
+		if got = textWithPrefix(t, d, formWidget, "name="); strings.Contains(got, want) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the form shows %q, want it to contain %q", got, want)
+}
+
+func startForm(t *testing.T, env ...string) (*driver, *logs) {
+	t.Helper()
+	home := shortTemp(t)
+	installFixture(t, home, "form")
+	_, l, d := startDriverIn(t, home, env...)
+	l.waitFor(`shell: connected to core`)
+	d.do("open-popover")
+	waitForm(t, d, "name=Ada token= theme=Light events=0")
+	return d, l
+}
+
+func fieldLine(t *testing.T, d *driver) string {
+	t.Helper()
+	lines := d.query("field")
+	if len(lines) != 1 {
+		t.Fatalf("no field has the keyboard")
+	}
+	return lines[0]
+}
+
+func eventLines(d *driver, prefix string) []string {
+	var out []string
+	for _, e := range d.query("events") {
+		if strings.HasPrefix(e, prefix) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// A click gives a field the keyboard in place of the composer, and every edit reaches the widget as the field's whole
+// text, through the real shell, core and Wasm module. The widget's answer shows it was received.
+func TestAFieldTakesTheKeyboardAndTheWidgetReceivesEachEdit(t *testing.T) {
+	d, _ := startForm(t)
+	name := formNode(t, d, abi.KindField, 0)
+	if got := d.do("click " + formWidget + " " + name); got != "ok" {
+		t.Fatal(got)
+	}
+	line := fieldLine(t, d)
+	for _, want := range []string{`text="Ada"`, "caret=3", "composer_focused=false", "secret=false"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("after the click %q has no %s", line, want)
+		}
+	}
+	d.do("type !")
+	waitForm(t, d, "name=Ada! ")
+	if got := eventLines(d, "input "); len(got) != 1 || got[0] != `input widget=form handler=1 payload=6e value="Ada!"` {
+		t.Fatalf("the shell sent %q", got)
+	}
+	d.do("key delete-backward")
+	waitForm(t, d, "name=Ada token=")
+	d.do("key select-all")
+	d.do("type Grace")
+	waitForm(t, d, "name=Grace token=")
+	if got := eventLines(d, "input "); len(got) != 3 {
+		t.Fatalf("each edit is one message, got %q", got)
+	}
+	// Moving the caret changes no text, so it says nothing to the widget.
+	d.do("key move-home")
+	if got := eventLines(d, "input "); len(got) != 3 {
+		t.Fatalf("a caret move reached the widget: %q", got)
+	}
+	// A line break pasted into a one line field is a space.
+	d.do(`paste "a\nb"`)
+	waitForm(t, d, "name=a bGrace token=")
+}
+
+// An empty field shows its placeholder in the secondary color, and a secret field draws a mask in place of its text,
+// which never appears in a draw list.
+func TestAnEmptyFieldShowsItsPlaceholderAndASecretFieldIsMasked(t *testing.T) {
+	d, _ := startForm(t)
+	lines := drawLines(t, d)
+	placeholder, ok := glyphRun(t, lines, "Token")
+	if !ok || placeholder.fill != "Text_Secondary" {
+		t.Fatalf("placeholder %+v %t:\n%s", placeholder, ok, strings.Join(lines, "\n"))
+	}
+	token := formNode(t, d, abi.KindField, 1)
+	d.do("click " + formWidget + " " + token)
+	d.do("type hunter2")
+	waitForm(t, d, "token=hunter2")
+	lines = drawLines(t, d)
+	// The widget's own text line reports the token it received, so only a run that is exactly the secret is the field's.
+	if _, shown := glyphRun(t, lines, "hunter2"); shown {
+		t.Fatalf("the secret is drawn in the field:\n%s", strings.Join(lines, "\n"))
+	}
+	mask, ok := glyphRun(t, lines, strings.Repeat("•", 7))
+	if !ok || mask.fill != "Text" {
+		t.Fatalf("mask %+v %t:\n%s", mask, ok, strings.Join(lines, "\n"))
+	}
+	if _, shown := glyphRun(t, lines, "Token"); shown {
+		t.Fatal("the placeholder is drawn over text")
+	}
+	if line := fieldLine(t, d); !strings.Contains(line, "secret=true") {
+		t.Fatalf("%q", line)
+	}
+}
+
+// A composition in progress is shown but is not text the widget has, until the input method commits it.
+func TestACompositionInAFieldReachesTheWidgetOnlyWhenCommitted(t *testing.T) {
+	d, _ := startForm(t)
+	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
+	d.do("compose ni")
+	if line := fieldLine(t, d); !strings.Contains(line, `text="Adani"`) || !strings.Contains(line, "marked=3,5") {
+		t.Fatalf("%q", line)
+	}
+	if got := eventLines(d, "input "); len(got) != 0 {
+		t.Fatalf("a composition in progress was sent: %q", got)
+	}
+	if _, drawn := glyphRun(t, drawLines(t, d), "Adani"); !drawn {
+		t.Fatal("the composition is not drawn")
+	}
+	d.do("commit-compose")
+	waitForm(t, d, "name=Adani token=")
+	// A composition that is cancelled leaves the text as it was.
+	d.do("compose xx")
+	d.do("cancel-compose")
+	if line := fieldLine(t, d); !strings.Contains(line, `text="Adani"`) || !strings.Contains(line, "marked=none") {
+		t.Fatalf("%q", line)
+	}
+	if got := eventLines(d, "input "); len(got) != 1 {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A click in the composer takes the keyboard back, and a composition in progress in the field is committed first.
+func TestClickingTheComposerTakesTheKeyboardBackFromAField(t *testing.T) {
+	d, _ := startForm(t)
+	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
+	d.do("compose z")
+	d.do("click-composer 342 14")
+	if got := d.query("field"); len(got) != 0 {
+		t.Fatalf("the field still has the keyboard: %q", got)
+	}
+	waitForm(t, d, "name=Adaz token=")
+	d.do("type hi")
+	if line := d.query("composer")[0]; !strings.Contains(line, `text="hi"`) {
+		t.Fatalf("the typed text did not go to the composer: %q", line)
+	}
+}
+
+// A select opens a list of its options under it, a click on an option sends the choice and closes the list, and the
+// widget's next tree shows it.
+func TestASelectOpensItsOptionsAndAChoiceReachesTheWidget(t *testing.T) {
+	d, _ := startForm(t)
+	sel := formNode(t, d, abi.KindSelect, 0)
+	d.do("click " + formWidget + " " + sel)
+	if got := strings.Join(d.query("menu"), "|"); got != `0 "Light" selected=true|1 "Dark" selected=false|2 "Auto" selected=false` {
+		t.Fatalf("menu %q", got)
+	}
+	lines := drawLines(t, d)
+	if _, ok := glyphRun(t, lines, "Auto"); !ok {
+		t.Fatalf("the open list is not drawn:\n%s", strings.Join(lines, "\n"))
+	}
+	d.do("pick 1")
+	waitForm(t, d, "theme=Dark events=1 last=4:s")
+	if got := d.query("menu"); len(got) != 0 {
+		t.Fatalf("the list stayed open: %q", got)
+	}
+	if got := eventLines(d, "choose "); len(got) != 1 || got[0] != `choose widget=form handler=3 value="Dark"` {
+		t.Fatalf("choices %q", got)
+	}
+	if _, ok := glyphRun(t, drawLines(t, d), "Auto"); ok {
+		t.Fatal("the closed list is still drawn")
+	}
+
+	// Choosing what the select already shows says nothing, and nor does closing the list.
+	d.do("click " + formWidget + " " + sel)
+	d.do("pick 1")
+	d.do("click " + formWidget + " " + sel)
+	if got := d.do("selector cancelOperation:"); got != "ok" {
+		t.Fatal(got)
+	}
+	if got := d.query("menu"); len(got) != 0 {
+		t.Fatalf("Escape left the list open: %q", got)
+	}
+	if got := eventLines(d, "choose "); len(got) != 1 {
+		t.Fatalf("choices %q", got)
+	}
+}
+
+// A field and an open list cost nothing while nothing happens, and closing the popover ends both without telling the
+// widget anything.
+func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.T) {
+	home := shortTemp(t)
+	installFixture(t, home, "form")
+	counters := shortTemp(t) + "/c"
+	_, l, d := startDriverIn(t, home, coreCountersEnv+"="+counters)
+	l.waitFor(`shell: connected to core`)
+	d.do("open-popover")
+	waitForm(t, d, "name=Ada token= theme=Light events=0")
+	app := &idleApp{t: t, d: d, l: l}
+
+	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
+	d.do("type x")
+	waitForm(t, d, "name=Adax")
+	app.settle()
+	before := app.snapshot()
+	time.Sleep(idleWindow)
+	if v := idleViolations(before, app.snapshot()); len(v) != 0 {
+		t.Fatalf("a focused field is not idle: %s", strings.Join(v, "; "))
+	}
+
+	d.do("click " + formWidget + " " + formNode(t, d, abi.KindSelect, 0))
+	app.settle()
+	before = app.snapshot()
+	time.Sleep(idleWindow)
+	if v := idleViolations(before, app.snapshot()); len(v) != 0 {
+		t.Fatalf("an open list is not idle: %s", strings.Join(v, "; "))
+	}
+
+	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
+	d.do("compose y")
+	sent := len(eventLines(d, "input "))
+	d.do("close-popover")
+	if got := d.query("field"); len(got) != 0 {
+		t.Fatalf("the field kept the keyboard in a closed popover: %q", got)
+	}
+	if got := len(eventLines(d, "input ")); got != sent {
+		t.Fatalf("closing the popover sent the composition (%d messages, was %d)", got, sent)
+	}
+	d.do("open-popover")
+	if got := d.query("menu"); len(got) != 0 {
+		t.Fatalf("the list came back open: %q", got)
+	}
+	if line := d.query("composer")[0]; !strings.Contains(line, "text=\"\"") {
+		t.Logf("composer %s", line)
+	}
+	_ = fmt.Sprint
+}

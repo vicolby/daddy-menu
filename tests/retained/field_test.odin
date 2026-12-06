@@ -829,3 +829,55 @@ opening_a_menu_against_a_pending_shorter_tree_paints_without_the_list :: proc(t:
 		}
 	}
 }
+
+@(test)
+a_pending_same_rect_tree_closes_the_list_before_it_can_choose :: proc(t: ^testing.T) {
+	for replacement in ([]string{"options", "field"}) {
+		f: Fixture
+		setup(&f)
+		defer teardown(&f)
+		put(t, &f, "form", form("Ada", "", "Light"))
+		testing.expect(t, paint(&f))
+		anchor := rect_of(t, &f, "form", 4)
+		c: composer.Composer
+		host_composer(&f, &c, "draft")
+		defer composer.destroy(&c)
+		switch replacement {
+		case "options":
+			put(t, &f, "form", encode({
+				{key = 1, kind = .Card, parent = -1, text = "Form"},
+				{key = 2, kind = .Field, parent = 0, text = "Ada", placeholder = "Name", handler = 1, payload = {'n'}},
+				{key = 3, kind = .Field, parent = 0, text = "", placeholder = "City", handler = 2, payload = {'c'}},
+				{key = 4, kind = .Select, parent = 0, text = "Light", options = {"Light", "Night", "Auto"}, handler = 3, payload = {'s'}},
+			}))
+		case "field":
+			put(t, &f, "form", encode({
+				{key = 1, kind = .Card, parent = -1, text = "Form"},
+				{key = 2, kind = .Field, parent = 0, text = "Ada", placeholder = "Name", handler = 1, payload = {'n'}},
+				{key = 3, kind = .Field, parent = 0, text = "", placeholder = "City", handler = 2, payload = {'c'}},
+				{key = 4, kind = .Field, parent = 0, text = "Light", placeholder = "Theme", handler = 3, payload = {'s'}},
+			}))
+		}
+		click(t, &f, 4)
+		testing.expect(t, retained.menu_open(&f.store))
+		first, has_first := retained.menu_option_rect(&f.store, 0)
+		dark, has_dark := retained.menu_option_rect(&f.store, 1)
+		last, has_last := retained.menu_option_rect(&f.store, 2)
+		testing.expect(t, has_first && has_dark && has_last)
+		old_menu := layout.Rect{first.x - tokens.MENU_INSET, first.y - tokens.MENU_INSET, first.w + 2 * tokens.MENU_INSET, last.y + last.h - first.y + 2 * tokens.MENU_INSET}
+		testing.expect(t, paint(&f))
+		testing.expect_value(t, rect_of(t, &f, "form", 4), anchor)
+		testing.expect(t, !retained.menu_open(&f.store))
+		testing.expect(t, !painted(&f, "Dark"))
+		cleared := false
+		for damage in f.rec.last.list.damage {
+			cleared = cleared || (damage.x <= old_menu.x && damage.y <= old_menu.y && damage.x + damage.w >= old_menu.x + old_menu.w && damage.y + damage.h >= old_menu.y + old_menu.h)
+		}
+		testing.expect(t, cleared)
+		retained.button_down(&f.store, dark.x + 1, dark.y + 1)
+		msg, sent := retained.button_up(&f.store, dark.x + 1, dark.y + 1)
+		testing.expect(t, !sent || msg.action != wire.INPUT_CHOICE)
+		textroute.insert(textroute.Route{store = &f.store, composer = &c}, "d", nil)
+		testing.expect_value(t, textfield.display(&c.field), "draftd")
+	}
+}

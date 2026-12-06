@@ -129,7 +129,7 @@ prepare :: proc(s: ^Store) {
 			nodes := layout_of(e).nodes
 			at, found := node_index(current(e).view, s.menu.key)
 			next_anchor: layout.Rect
-			placed := found && at < len(nodes)
+			placed := !e.pending && found && at < len(nodes)
 			if placed {
 				next_anchor = nodes[at].rect
 				next_anchor.y += e.next_y

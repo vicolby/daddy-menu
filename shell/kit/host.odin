@@ -56,7 +56,7 @@ NOT_KEPT_NEW :: "New - not kept yet"
 NOT_KEPT_EDITED :: "Edited - not kept yet"
 
 // MARK_KEY is the key of the row marked_tree adds, MARK_KEY + 1 that of its badge, and MARK_KEY + 2 that of the column
-// used to wrap a leaf root. A tree colliding with a key the mark needs is left unmarked.
+// used to wrap a leaf or table root. A tree colliding with a key the mark needs is left unmarked.
 MARK_KEY :: u64(0x444d5f4d41524b)
 
 // marked_tree encodes view with a badge saying label, alone in a row so it is as wide as its text and no wider, as the

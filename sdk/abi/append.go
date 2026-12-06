@@ -9,7 +9,7 @@ import (
 var ErrKeyCollision = errors.New("abi: grafted node key collides with the tree")
 
 // AppendRootChild returns tree with sub's nodes added as the root's last child.
-// A leaf or Row root is wrapped in a Column so its content stays above sub.
+// A leaf, Row, or Table root is wrapped in a Column so its content stays above sub.
 // It works on the encoded bytes, preserving every prop, including props this version does not know.
 // The root hash is derived from its old value and
 // the subtree's, so it differs from tree's and is the same for the same inputs.

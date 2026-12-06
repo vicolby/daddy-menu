@@ -291,7 +291,6 @@ bytes_of :: proc(e: ^Edit, r: Maybe(textfield.Range)) -> Maybe(textfield.Range) 
 
 // one_line is value with each line break and tab a space, since a field has one line. The result is the caller's, in
 // allocator, and is value itself when it has none.
-@(private)
 one_line :: proc(value: string, allocator := context.allocator) -> string {
 	if !strings.contains_any(value, "\r\n\t") {
 		return value

@@ -954,3 +954,24 @@ plate_covered :: proc(damage: []layout.Rect, plate: layout.Rect) -> bool {
 	}
 	return true
 }
+
+@(test)
+a_field_draws_line_breaks_and_tabs_as_spaces :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(&f)
+	defer teardown(&f)
+	put(t, &f, "form", encode({
+		{key = 1, kind = .Card, parent = -1, text = "Form"},
+		{key = 2, kind = .Field, parent = 0, text = "Ada\nLovelace", placeholder = "Name", handler = 1, payload = {'n'}},
+		{key = 3, kind = .Field, parent = 0, text = "", placeholder = "City\tname", handler = 2, payload = {'c'}},
+	}))
+	testing.expect(t, paint(&f))
+	testing.expect(t, painted(&f, "Ada Lovelace"))
+	testing.expect(t, !painted(&f, "Ada\nLovelace"))
+	testing.expect(t, painted(&f, "City name"))
+	testing.expect(t, !painted(&f, "City\tname"))
+	click(t, &f, 3)
+	testing.expect(t, paint(&f))
+	testing.expect(t, painted(&f, "City name"))
+	testing.expect(t, !painted(&f, "City\tname"))
+}

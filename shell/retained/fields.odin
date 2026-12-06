@@ -540,9 +540,8 @@ release_field :: proc(s: ^Store) -> bool {
 @(private)
 emit_field :: proc(s: ^Store, e: ^Entry, view: abi.Tree, node: abi.Node, rect: layout.Rect, list: ^draw.Draw_List) {
 	paint := kit.Field_Paint {
-		placeholder = prop_string(view, node, .Placeholder),
+		placeholder = lineedit.one_line(prop_string(view, node, .Placeholder), context.temp_allocator),
 	}
-	paint.text = prop_string(view, node, .Text)
 	if f := field_edit(e, node.key); f != nil {
 		paint.text = lineedit.text(&f.edit)
 		paint.focused = s.focus == f
@@ -557,6 +556,8 @@ emit_field :: proc(s: ^Store, e: ^Entry, view: abi.Tree, node: abi.Node, rect: l
 			f.edit.scroll = kit.field_scroll(s.m, rect, paint.text, paint.caret, f.edit.scroll)
 		}
 		paint.scroll = f.edit.scroll
+	} else {
+		paint.text = lineedit.one_line(prop_string(view, node, .Text), context.temp_allocator)
 	}
 	kit.emit_field(s.m, rect, paint, list)
 }

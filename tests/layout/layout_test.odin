@@ -1234,6 +1234,61 @@ table_too_narrow_for_its_header_words_keeps_its_column_widths :: proc(t: ^testin
 	expect_sane(t, out)
 }
 
+// Header_Words counts how often layout measures one header word in the title style.
+Header_Words :: struct {
+	fixed: layout.Measurer,
+	word:  string,
+	count: int,
+}
+
+header_measures :: proc(t: ^testing.T, rows: int) -> int {
+	h := Header_Words {
+		fixed = layout.fixed_measurer(&fixed),
+		word  = "Total",
+	}
+	m := layout.Measurer {
+		data = &h,
+		width = proc(data: rawptr, text: string, style: tokens.Text_Style) -> f32 {
+			h := (^Header_Words)(data)
+			if text == h.word && style == .Title {
+				h.count += 1
+			}
+			return h.fixed.width(h.fixed.data, text, style)
+		},
+		fit = proc(data: rawptr, text: string, style: tokens.Text_Style, max_width: f32) -> int {
+			h := (^Header_Words)(data)
+			return h.fixed.fit(h.fixed.data, text, style, max_width)
+		},
+		metrics = proc(data: rawptr, style: tokens.Text_Style) -> layout.Font_Metrics {
+			h := (^Header_Words)(data)
+			return h.fixed.metrics(h.fixed.data, style)
+		},
+	}
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	head := add_row(&b, table, header = true)
+	add(&b, .Text, head, "Total cost")
+	add(&b, .Text, head, "a")
+	add(&b, .Text, head, "b")
+	for _ in 0 ..< rows {
+		body := add_row(&b, table)
+		add(&b, .Text, body, "1")
+		add(&b, .Text, body, "2")
+		add(&b, .Text, body, "3")
+	}
+	out, err := layout.layout(view(&b), 116, m)
+	defer layout.destroy(out)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	return h.count
+}
+
+// A header's words are measured for the table, not again for every body cell, so a longer table costs no more of them.
+@(test)
+table_header_words_are_measured_once_per_layout_not_per_row :: proc(t: ^testing.T) {
+	testing.expect_value(t, header_measures(t, 30), header_measures(t, 1))
+}
+
 // Two weight-1 columns of advances 140 and 20 need flex space max(140*2/1, 20*2/1) = 280, plus one column gap, 288.
 // column_width gives each column flex_space * weight / flex_total, so 288 keeps both at 140. Summing the advances
 // (168) and splitting a row's leftover with a growing sibling leaves each column at 114 and wraps the wide cell.

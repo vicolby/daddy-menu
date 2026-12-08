@@ -2,7 +2,9 @@ package turn
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // The agent writes Markdown, and the status line is plain text, so prose keeps the agent's words and drops the syntax
@@ -17,6 +19,13 @@ var (
 	strongLine  = regexp.MustCompile(`(^|[^\w])__(\S(?:.*?\S)??)__($|[^\w])`)
 	strike      = regexp.MustCompile(`~~(\S(?:.*?\S)??)~~`)
 	emphasis    = regexp.MustCompile(`(^|[^\w*])\*(\S(?:[^*]*?\S)??)\*($|[^\w*])`)
+	hole        = regexp.MustCompile(holeStart + `\d+` + holeEnd)
+)
+
+// A hole is a private-use character, a number, and a second private-use character.
+const (
+	holeStart = "\uE000"
+	holeEnd   = "\uE001"
 )
 
 // prose is text written in Markdown as the plain text it reads as.
@@ -32,22 +41,42 @@ func prose(text string) string {
 	return strings.Join(out, "\n")
 }
 
-// inline drops the inline syntax of one line. Code spans are found first, so nothing inside one is read as Markdown.
+// inline drops the inline syntax of one line. Each code span is held out as a numbered hole while the rest of the line
+// is read, so nothing inside one is read as Markdown and syntax around one is still dropped, and then its contents are
+// put back verbatim. A character the holes are made of is held out the same way, so the line cannot forge a hole.
 func inline(line string) string {
-	var b strings.Builder
+	var masked strings.Builder
+	var held []string
+	hold := func(s string) {
+		masked.WriteString(holeStart + strconv.Itoa(len(held)) + holeEnd)
+		held = append(held, s)
+	}
+	text := func(s string) {
+		for s != "" {
+			i := strings.IndexAny(s, holeStart+holeEnd)
+			if i < 0 {
+				masked.WriteString(s)
+				return
+			}
+			masked.WriteString(s[:i])
+			_, size := utf8.DecodeRuneInString(s[i:])
+			hold(s[i : i+size])
+			s = s[i+size:]
+		}
+	}
 	for line != "" {
 		start := strings.IndexByte(line, '`')
 		if start < 0 {
-			b.WriteString(markup(line))
+			text(line)
 			break
 		}
-		b.WriteString(markup(line[:start]))
+		text(line[:start])
 		ticks := run(line[start:], '`')
 		rest := line[start+ticks:]
 		end := closing(rest, ticks)
 		if end < 0 {
 			// An unmatched run of backticks is literal text.
-			b.WriteString(line[start : start+ticks])
+			masked.WriteString(line[start : start+ticks])
 			line = rest
 			continue
 		}
@@ -55,13 +84,16 @@ func inline(line string) string {
 		if len(code) > 2 && code[0] == ' ' && code[len(code)-1] == ' ' && strings.TrimSpace(code) != "" {
 			code = code[1 : len(code)-1]
 		}
-		b.WriteString(code)
+		hold(code)
 		line = rest[end+ticks:]
 	}
-	return b.String()
+	return hole.ReplaceAllStringFunc(markup(masked.String()), func(h string) string {
+		n, _ := strconv.Atoi(h[len(holeStart) : len(h)-len(holeEnd)])
+		return held[n]
+	})
 }
 
-// markup drops links and emphasis from text that holds no code span.
+// markup drops links and emphasis from text whose code spans are held out.
 func markup(text string) string {
 	text = link.ReplaceAllString(text, "$1")
 	text = strong.ReplaceAllString(text, "$1")

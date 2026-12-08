@@ -106,6 +106,8 @@ Context :: struct {
 	// cell_x is the x of a table cell from its row's left edge, and cell_col its column's index.
 	cell_x:       []f32,
 	cell_col:     []int,
+	// title_word is the width of the longest word of a text cell in a table's header row, and 0 for any other node.
+	title_word:   []f32,
 }
 
 // layout positions every node of tree, a tree abi.decode returned, using available_width and the header sizing rules above.
@@ -153,6 +155,8 @@ layout :: proc(tree: abi.Tree, available_width: f32, m: Measurer, allocator := c
 	defer delete(c.cell_x, allocator)
 	c.cell_col = make([]int, n, allocator) or_return
 	defer delete(c.cell_col, allocator)
+	c.title_word = make([]f32, n, allocator) or_return
+	defer delete(c.title_word, allocator)
 
 	link(&c, allocator) or_return
 	for i := n - 1; i >= 0; i -= 1 {
@@ -223,8 +227,15 @@ intrinsic :: proc(c: ^Context, i: int) {
 	text := text_prop(c.view, i)
 	switch kind {
 	case .Text:
+		style := text_style(c, i)
 		c.min[i] = 0
-		c.pref[i] = text_width(c, text, text_style(c, i))
+		c.pref[i] = text_width(c, text, style)
+		if cell, _ := table_cell(c, i); cell == i && style == .Title {
+			rest := text
+			for word in strings.fields_iterator(&rest) {
+				c.title_word[i] = max(c.title_word[i], measure(c.m, word, .Title))
+			}
+		}
 	case .Badge:
 		c.pref[i] = label_width(c, text, .Label) + 2 * tokens.BADGE_PADDING_X
 		c.min[i] = c.pref[i]
@@ -473,15 +484,7 @@ header_floor :: proc(c: ^Context, m: Table_Metrics, j: int) -> f32 {
 		return 0
 	}
 	cell := nth_child(c, m.header, j)
-	if cell < 0 || c.view.nodes[cell].kind != .Text {
-		return 0
-	}
-	floor: f32
-	rest := text_prop(c.view, cell)
-	for word in strings.fields_iterator(&rest) {
-		floor = max(floor, measure(c.m, word, .Title))
-	}
-	return floor
+	return c.title_word[cell] if cell >= 0 else 0
 }
 
 // assign_table gives each row of a table the table's width, and each cell its width and its x within the row.

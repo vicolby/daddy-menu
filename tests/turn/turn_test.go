@@ -383,6 +383,8 @@ func TestAgentTextReachesTheStatusAsPlainProse(t *testing.T) {
 		{"> Quoted ``code with ` tick``", "Quoted code with ` tick"},
 		{"*Moon* *phase* and __a__ __b__", "Moon phase and a b"},
 		{"**Moon** **phase** and ~~a~~ ~~b~~", "Moon phase and a b"},
+		{"See [`prose.go`](core/turn/prose.go), **`weather/`** and *`x`*", "See prose.go, weather/ and x"},
+		{"Keeps `[*a*](_b_)` and `**`", "Keeps [*a*](_b_) and **"},
 	}
 	var script []string
 	for _, c := range cases {

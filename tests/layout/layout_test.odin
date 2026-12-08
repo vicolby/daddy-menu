@@ -807,6 +807,44 @@ first_row_never_overlaps_the_icon_button :: proc(t: ^testing.T) {
 	}
 }
 
+// The title, the update time, and the refresh icon read as one header line: with a title line taller than the inset
+// leaves room for, the icon's box and the time are centered on the title's line, and the icon keeps its right inset.
+@(test)
+card_header_centers_the_icon_and_time_on_the_title_line :: proc(t: ^testing.T) {
+	tall := layout.Fixed_Measurer {
+		advance = ADVANCE,
+		metrics = {ascent = 16, descent = 4},
+	}
+	b: Builder
+	defer free_builder(&b)
+	card := add(&b, .Card, -1, "Usage")
+	append(&b.props, abi.Prop{id = .Time, value = "10:16"})
+	b.nodes[card].prop_count += 1
+	text := add(&b, .Text, card, "ab")
+	icon := add(&b, .Icon_Button, card, "Refresh")
+	out, err := layout.layout(view(&b), 200, layout.fixed_measurer(&tall))
+	defer layout.destroy(out)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+
+	runs := runs_of(out, card)
+	testing.expect_value(t, len(runs), 2)
+	title, time := runs[0], runs[1]
+	testing.expect_value(t, title.text, "Usage")
+	testing.expect_value(t, time.text, "10:16")
+	line := f32(20)
+	title_middle := title.y + line / 2
+	testing.expect_value(t, title.y, tokens.CARD_PADDING)
+	r := out.nodes[icon].rect
+	size, inset := tokens.ICON_BUTTON_SIZE, tokens.ICON_BUTTON_INSET
+	expect_rect(t, r, {200 - inset - size, title_middle - size / 2, size, size})
+	testing.expect_value(t, time.y + line / 2, title_middle)
+	testing.expect_value(t, time.baseline, title.baseline)
+	// The first row still starts below both the title and the icon.
+	testing.expect(t, out.nodes[text].rect.y >= r.y + r.h, "the first row runs through the icon")
+	testing.expect(t, out.nodes[card].rect.h >= r.y + r.h + inset, "the card is too short for its icon")
+	expect_sane(t, out)
+}
+
 // Issue 108: the card's preferred width is never below its minimum, so a row that shrinks it never leaves it narrower
 // than its icon button.
 @(test)
@@ -1113,6 +1151,142 @@ table_has_more_cells_than_columns_use_the_default_column :: proc(t: ^testing.T) 
 	defer layout.destroy(out)
 
 	expect_rect(t, out.nodes[extra].rect, {58, tokens.TABLE_ROW_PADDING_Y, 50, LINE})
+}
+
+// A column title is one word the header cell must not break, so "Comments" in a 50 wide column widens it to its 80, and
+// the flexible column gives up the difference. Its body cells take the same width.
+@(test)
+table_fixed_column_widens_to_the_longest_word_of_its_header :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {
+		{align = .Start, overflow = .Truncate, width_kind = .Flex, width = 1},
+		{align = .End, overflow = .Wrap, width_kind = .Fixed, width = 50},
+	})
+	head := add_row(&b, table, header = true)
+	add(&b, .Text, head, "Title")
+	comments := add(&b, .Text, head, "Comments")
+	body := add_row(&b, table)
+	story := add(&b, .Text, body, "A story")
+	count := add(&b, .Text, body, "68")
+	out := lay(t, &b, 200)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	gap := tokens.TABLE_COLUMN_GAP
+	expect_rect(t, out.nodes[comments].rect, {112 + gap, pad, 80, LINE})
+	runs := runs_of(out, comments)
+	testing.expect_value(t, len(runs), 1)
+	expect_run(t, runs[0], "Comments", 112 + gap, pad)
+	expect_rect(t, out.nodes[story].rect, {0, ROW + pad, 112, LINE})
+	expect_rect(t, out.nodes[count].rect, {112 + gap, ROW + pad, 80, LINE})
+	expect_sane(t, out)
+}
+
+// A flexible column too narrow for its header's longest word takes that word's width, and the other flexible columns
+// share what is left by their weights.
+@(test)
+table_flex_column_widens_to_the_longest_word_of_its_header :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	head := add_row(&b, table, header = true)
+	wide := add(&b, .Text, head, "Total cost")
+	narrow := add(&b, .Text, head, "a")
+	other := add(&b, .Text, head, "b")
+	out := lay(t, &b, 116)
+	defer layout.destroy(out)
+
+	// Three columns of 100 / 3 leave "cost" (40) whole but not "Total" (50), so the first column takes 50 and the
+	// other two share the remaining 50 equally.
+	pad := tokens.TABLE_ROW_PADDING_Y
+	gap := tokens.TABLE_COLUMN_GAP
+	expect_rect(t, out.nodes[wide].rect, {0, pad, 50, 2 * LINE})
+	expect_rect(t, out.nodes[narrow].rect, {50 + gap, pad, 25, LINE})
+	expect_rect(t, out.nodes[other].rect, {75 + 2 * gap, pad, 25, LINE})
+	runs := runs_of(out, wide)
+	testing.expect_value(t, len(runs), 2)
+	expect_run(t, runs[0], "Total", 0, pad)
+	expect_run(t, runs[1], "cost", 0, pad + LINE)
+	expect_sane(t, out)
+}
+
+// A table too narrow for every header word keeps the widths its columns ask for, and the words break as other text does.
+@(test)
+table_too_narrow_for_its_header_words_keeps_its_column_widths :: proc(t: ^testing.T) {
+	b: Builder
+	defer free_builder(&b)
+	defer free_columns(&b)
+	table := add_table(&b, -1, {
+		{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 50},
+		{align = .Start, overflow = .Wrap, width_kind = .Fixed, width = 50},
+	})
+	head := add_row(&b, table, header = true)
+	first := add(&b, .Text, head, "Comments")
+	second := add(&b, .Text, head, "Points")
+	out := lay(t, &b, 108)
+	defer layout.destroy(out)
+
+	pad := tokens.TABLE_ROW_PADDING_Y
+	expect_rect(t, out.nodes[first].rect, {0, pad, 50, 2 * LINE})
+	expect_rect(t, out.nodes[second].rect, {58, pad, 50, 2 * LINE})
+	expect_sane(t, out)
+}
+
+// Header_Words counts how often layout measures one header word in the title style.
+Header_Words :: struct {
+	fixed: layout.Measurer,
+	word:  string,
+	count: int,
+}
+
+header_measures :: proc(t: ^testing.T, rows: int) -> int {
+	h := Header_Words {
+		fixed = layout.fixed_measurer(&fixed),
+		word  = "Total",
+	}
+	m := layout.Measurer {
+		data = &h,
+		width = proc(data: rawptr, text: string, style: tokens.Text_Style) -> f32 {
+			h := (^Header_Words)(data)
+			if text == h.word && style == .Title {
+				h.count += 1
+			}
+			return h.fixed.width(h.fixed.data, text, style)
+		},
+		fit = proc(data: rawptr, text: string, style: tokens.Text_Style, max_width: f32) -> int {
+			h := (^Header_Words)(data)
+			return h.fixed.fit(h.fixed.data, text, style, max_width)
+		},
+		metrics = proc(data: rawptr, style: tokens.Text_Style) -> layout.Font_Metrics {
+			h := (^Header_Words)(data)
+			return h.fixed.metrics(h.fixed.data, style)
+		},
+	}
+	b: Builder
+	defer free_builder(&b)
+	table := add_table(&b, -1)
+	head := add_row(&b, table, header = true)
+	add(&b, .Text, head, "Total cost")
+	add(&b, .Text, head, "a")
+	add(&b, .Text, head, "b")
+	for _ in 0 ..< rows {
+		body := add_row(&b, table)
+		add(&b, .Text, body, "1")
+		add(&b, .Text, body, "2")
+		add(&b, .Text, body, "3")
+	}
+	out, err := layout.layout(view(&b), 116, m)
+	defer layout.destroy(out)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	return h.count
+}
+
+// A header's words are measured for the table, not again for every body cell, so a longer table costs no more of them.
+@(test)
+table_header_words_are_measured_once_per_layout_not_per_row :: proc(t: ^testing.T) {
+	testing.expect_value(t, header_measures(t, 30), header_measures(t, 1))
 }
 
 // Two weight-1 columns of advances 140 and 20 need flex space max(140*2/1, 20*2/1) = 280, plus one column gap, 288.

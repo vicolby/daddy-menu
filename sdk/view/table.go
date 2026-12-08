@@ -40,6 +40,9 @@ func (c TableColumn) Truncate() TableColumn { c.Overflow = abi.OverflowTruncate;
 // A row with more cells than there are columns gives the extra columns the default: a flexible column of weight 1.
 // An empty columns list gives every column the default.
 // Text nodes in a header, including inside cell containers, use the emphasized style; other labels keep their usual styles.
+// A wrapping column is never narrower than the longest word of its header's text, so a column title does not break
+// inside a word: a fixed column widens to it and a flexible one takes it before sharing. A table too narrow for every
+// such word keeps the widths its columns ask for. A truncating column cuts its title as it cuts any label.
 // Column overflow applies to text and status labels inside cell containers too. Rows are told apart by a thin line between them.
 func Table(columns []TableColumn, rows ...Node) Node {
 	n := Node{kind: abi.KindTable, children: rows}

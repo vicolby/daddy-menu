@@ -49,11 +49,14 @@ Tone :: enum {
 }
 
 // Row is one line of the bar. The text is the bar's own copy. A detail is secondary text drawn after it, in a quieter
-// color, such as the directory name of an extension the text names by its title.
+// color, such as the directory name of an extension the text names by its title. A row with a tone reports a state and
+// is drawn quieter, unless it names a change: a change's name is always in the primary color, so the first row after a
+// decision, which carries the dot, reads like the rows under it.
 Row :: struct {
 	text:   string,
 	detail: string,
 	tone:   Tone,
+	change: bool,
 }
 
 // Mark is how a widget belongs to the open change session.
@@ -385,8 +388,8 @@ clear_changes :: proc(b: ^Bar) {
 }
 
 @(private)
-add_row :: proc(b: ^Bar, tone: Tone, text: string, detail := "") {
-	append(&b.rows, Row{text = one_line(text), detail = one_line(detail), tone = tone})
+add_row :: proc(b: ^Bar, tone: Tone, text: string, detail := "", change := false) {
+	append(&b.rows, Row{text = one_line(text), detail = one_line(detail), tone = tone, change = change})
 }
 
 // remember keeps entry for the open session. A change listed twice, as the same name changed the same way, is kept once.
@@ -444,7 +447,7 @@ add_change_rows :: proc(b: ^Bar, voice: Voice) {
 		text := strings.concatenate({verb(c.kind, voice), name})
 		defer delete(text)
 		tone := Tone.Changed if voice != .Pending && i == 0 else Tone.None
-		add_row(b, tone, text, c.name if name != c.name else "")
+		add_row(b, tone, text, c.name if name != c.name else "", change = true)
 	}
 }
 

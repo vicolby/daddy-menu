@@ -54,6 +54,9 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		if menu, _, open := menu_view(s); open && touches(menu.rect, list.damage[:]) {
 			kit.emit_menu(s.m, menu, list)
 		}
+		if edge, shown := scroll_edge(s, s.top_next_h); shown && touches(edge, list.damage[:]) {
+			append(&list.ops, draw.Quad{rect = edge, fill = .Card_Border, clip = column})
+		}
 		s.counters.frames += 1
 		s.counters.ops += len(list.ops)
 	}
@@ -121,6 +124,12 @@ prepare :: proc(s: ^Store) {
 		}
 	}
 	s.scroll = clamp(s.scroll, 0, s.scroll_max)
+	// The hairline at the column's top shows only while the column is scrolled, so a scroll or a move of the column's
+	// top repaints its strip, where it was and where it goes.
+	if bounded && (s.force_full || s.scroll != s.scroll_painted || top != s.top_painted_h) {
+		add_damage(s, layout.Rect{0, top, s.width, tokens.SCROLL_EDGE}, column, bounded)
+		add_damage(s, layout.Rect{0, s.top_painted_h, s.width, tokens.SCROLL_EDGE}, column, bounded)
+	}
 	y := top - s.scroll
 	for e, i in s.order {
 		h := layout_of(e).nodes[0].rect.h
@@ -184,6 +193,14 @@ column_rect :: proc(s: ^Store, top: f32) -> (rect: layout.Rect, bounded: bool) {
 		return
 	}
 	return layout.Rect{0, top, s.width, max(s.height - top, 0)}, true
+}
+
+// scroll_edge is the hairline across the window at the top of the column under a top region top points tall, and
+// whether it shows: only while the column is scrolled, so a widget is cut under the region.
+@(private)
+scroll_edge :: proc(s: ^Store, top: f32) -> (edge: layout.Rect, shown: bool) {
+	_, bounded := column_rect(s, top)
+	return layout.Rect{0, top, s.width, tokens.SCROLL_EDGE}, bounded && s.scroll > 0
 }
 
 // in_column is whether a window y is where the column shows, under a top region top points tall.

@@ -770,6 +770,7 @@ func TestFailuresAreTypedAndSanitized(t *testing.T) {
 			for _, call := range r.invocations() {
 				assertSettingsRemoved(t, call)
 			}
+			assertPlainText(t, end.Error)
 			for _, text := range append([]string{end.Error}, updateTexts(updates)...) {
 				for _, leak := range []string{"FAKE-TOKEN", "sk-ant", "api_error", "{", "request ", "Invalid API key", "hit your limit"} {
 					if strings.Contains(text, leak) {
@@ -778,6 +779,15 @@ func TestFailuresAreTypedAndSanitized(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// assertPlainText fails when a failure message carries Markdown syntax. The composer's status line draws it as plain
+// text, so a code span would show its backticks.
+func assertPlainText(t *testing.T, message string) {
+	t.Helper()
+	if strings.Contains(message, "`") {
+		t.Fatalf("message %q is not plain text: the status line would show its backticks", message)
 	}
 }
 
@@ -905,6 +915,7 @@ func TestAMissingCLIGivesAnActionableError(t *testing.T) {
 			t.Fatalf("message %q lacks %q", end.Error, want)
 		}
 	}
+	assertPlainText(t, end.Error)
 }
 
 // loginShell writes a shell that, like zsh -ilc, prints a banner and runs the command it is given with PATH set to dir.

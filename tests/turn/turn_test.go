@@ -370,6 +370,58 @@ func TestStatusStreamsAgentActivity(t *testing.T) {
 	}
 }
 
+// The agent writes Markdown, and the status line shows its words, not the syntax around them.
+func TestAgentTextReachesTheStatusAsPlainProse(t *testing.T) {
+	r := newRig(t)
+	cases := []struct{ said, shown string }{
+		{"I added an **Amsterdam** weather widget in `weather/`.", "I added an Amsterdam weather widget in weather/."},
+		{"Now *verify* it against __the live API__.", "Now verify it against the live API."},
+		{"See [the docs](https://example.com/a_b) and ~~old~~ notes.", "See the docs and old notes."},
+		{"## Done", "Done"},
+		{"- Reads `**/*.go` with `a_b_c`", "Reads **/*.go with a_b_c"},
+		{"1. Shows 5 * 3 = 15 for top_mem_view", "Shows 5 * 3 = 15 for top_mem_view"},
+		{"> Quoted ``code with ` tick``", "Quoted code with ` tick"},
+		{"*Moon* *phase* and __a__ __b__", "Moon phase and a b"},
+		{"**Moon** **phase** and ~~a~~ ~~b~~", "Moon phase and a b"},
+		{"See [`prose.go`](core/turn/prose.go), **`weather/`** and *`x`*", "See prose.go, weather/ and x"},
+		{"Keeps `[*a*](_b_)` and `**`", "Keeps [*a*](_b_) and **"},
+		{"2 ** 10 = 1024 and 3 ** 2", "2 ** 10 = 1024 and 3 ** 2"},
+		{"Matches **/*.go files", "Matches **/*.go files"},
+		{"Edited src/**/*.ts", "Edited src/**/*.ts"},
+		{"Matches **/*.go and src/**/*.ts files", "Matches **/*.go and src/**/*.ts files"},
+		{"Copied src/*/a.go and lib/*/b.go", "Copied src/*/a.go and lib/*/b.go"},
+		{"**Note:** see *docs/* and **src/**", "Note: see docs/ and src/"},
+		{"Rules ____ and ~~~~ and ***bold italic***", "Rules ____ and ~~~~ and bold italic"},
+	}
+	var script []string
+	for _, c := range cases {
+		script = append(script, "text "+c.said)
+	}
+	r.submit(script...)
+	var details []string
+	for {
+		switch m := r.next().(type) {
+		case wire.TurnStatus:
+			if m.State == wire.TurnWorking {
+				details = append(details, m.Detail)
+			}
+			continue
+		case wire.TurnResult:
+		default:
+			t.Fatalf("got %#v", m)
+		}
+		break
+	}
+	if len(details) != len(cases) {
+		t.Fatalf("details %q", details)
+	}
+	for i, c := range cases {
+		if details[i] != c.shown {
+			t.Errorf("agent said %q, status %q, want %q", c.said, details[i], c.shown)
+		}
+	}
+}
+
 func TestAFailedTurnSaysSoAndKeepsPartialChangesUndoable(t *testing.T) {
 	r := newRig(t)
 	before := tree(t, r.workspace)

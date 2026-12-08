@@ -31,14 +31,14 @@ const (
 	KindCanceled Kind = "canceled"
 )
 
-const notFoundMessage = "the Claude Code CLI was not found. Install it (https://docs.claude.com/en/docs/claude-code/setup), run `claude` once in a terminal to sign in, and make sure `claude` is on the PATH of your login shell."
+const notFoundMessage = "the Claude Code CLI was not found. Install it (https://docs.claude.com/en/docs/claude-code/setup), run \"claude\" once in a terminal to sign in, and make sure \"claude\" is on the PATH of your login shell."
 
 func message(k Kind) string {
 	switch k {
 	case KindNotFound:
 		return notFoundMessage
 	case KindAuth:
-		return "Claude Code is not signed in, or its credentials were rejected. Run `claude` in a terminal to sign in, then try again."
+		return "Claude Code is not signed in, or its credentials were rejected. Run \"claude\" in a terminal to sign in, then try again."
 	case KindRateLimit:
 		return "Claude Code hit a usage or rate limit. Wait a while and try again."
 	case KindProvider:

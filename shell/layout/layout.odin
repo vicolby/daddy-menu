@@ -106,6 +106,8 @@ Context :: struct {
 	// cell_x is the x of a table cell from its row's left edge, and cell_col its column's index.
 	cell_x:       []f32,
 	cell_col:     []int,
+	// title_word is the width of the longest word of a text cell in a table's header row, and 0 for any other node.
+	title_word:   []f32,
 }
 
 // layout positions every node of tree, a tree abi.decode returned, using available_width and the header sizing rules above.
@@ -153,6 +155,8 @@ layout :: proc(tree: abi.Tree, available_width: f32, m: Measurer, allocator := c
 	defer delete(c.cell_x, allocator)
 	c.cell_col = make([]int, n, allocator) or_return
 	defer delete(c.cell_col, allocator)
+	c.title_word = make([]f32, n, allocator) or_return
+	defer delete(c.title_word, allocator)
 
 	link(&c, allocator) or_return
 	for i := n - 1; i >= 0; i -= 1 {
@@ -223,8 +227,15 @@ intrinsic :: proc(c: ^Context, i: int) {
 	text := text_prop(c.view, i)
 	switch kind {
 	case .Text:
+		style := text_style(c, i)
 		c.min[i] = 0
-		c.pref[i] = text_width(c, text, text_style(c, i))
+		c.pref[i] = text_width(c, text, style)
+		if cell, _ := table_cell(c, i); cell == i && style == .Title {
+			rest := text
+			for word in strings.fields_iterator(&rest) {
+				c.title_word[i] = max(c.title_word[i], measure(c.m, word, .Title))
+			}
+		}
 	case .Badge:
 		c.pref[i] = label_width(c, text, .Label) + 2 * tokens.BADGE_PADDING_X
 		c.min[i] = c.pref[i]
@@ -298,7 +309,7 @@ intrinsic :: proc(c: ^Context, i: int) {
 			col := abi.column_at(tm.columns, j)
 			if col.width_kind == .Fixed {
 				lo += col.width
-				hi += col.width
+				hi += max(col.width, header_floor(c, tm, j))
 				continue
 			}
 			pref: f32
@@ -363,15 +374,19 @@ assign_widths :: proc(c: ^Context, i: int) {
 }
 
 // Table_Metrics is how a table of width w divides into columns.
-// A fixed column is its width in points, scaled by fixed_scale when they alone overflow;
-// a flexible column takes flex_space in proportion to its weight over flex_total.
+// A wrapping column's title is not broken inside a word while the table has room for every one: when the longest word of
+// each such column's header fits, the column is at least as wide as that word, and floors is set. A fixed column is then the larger
+// of its width and its floor, and all fixed columns scale by fixed_scale when they alone overflow. A flexible column takes
+// unit points per unit of weight, or its floor when that is wider; the floored columns leave the rest to the others.
 @(private)
 Table_Metrics :: struct {
 	columns:     []byte,
 	count:       int,
 	gap:         f32,
+	header:      int,
+	floors:      bool,
 	fixed_scale: f32,
-	flex_space:  f32,
+	unit:        f32,
 	flex_total:  f32,
 }
 
@@ -379,7 +394,11 @@ Table_Metrics :: struct {
 table_metrics :: proc(c: ^Context, table: int, w: f32) -> (m: Table_Metrics) {
 	m.columns = columns_prop(c.view, table)
 	m.count = len(m.columns) / abi.COLUMN_SIZE
+	m.header = -1
 	for row := c.first_child[table]; row >= 0; row = c.next_sibling[row] {
+		if m.header < 0 && is_header_row(c.view, row) {
+			m.header = row
+		}
 		cells := 0
 		for cell := c.first_child[row]; cell >= 0; cell = c.next_sibling[cell] {
 			cells += 1
@@ -393,11 +412,18 @@ table_metrics :: proc(c: ^Context, table: int, w: f32) -> (m: Table_Metrics) {
 		m.gap = min(tokens.TABLE_COLUMN_GAP, w / f32(m.count - 1))
 	}
 	avail := max(0, w - m.gap * f32(m.count - 1))
+	floored: f32
+	for j in 0 ..< m.count {
+		col := abi.column_at(m.columns, j)
+		floor := header_floor(c, m, j)
+		floored += max(col.width, floor) if col.width_kind == .Fixed else floor
+	}
+	m.floors = floored <= avail
 	fixed: f32
 	for j in 0 ..< m.count {
 		col := abi.column_at(m.columns, j)
 		if col.width_kind == .Fixed {
-			fixed += col.width
+			fixed += max(col.width, column_floor(c, m, j))
 		} else {
 			m.flex_total += col.width
 		}
@@ -406,17 +432,59 @@ table_metrics :: proc(c: ^Context, table: int, w: f32) -> (m: Table_Metrics) {
 	if fixed > avail {
 		m.fixed_scale = avail / fixed
 	}
-	m.flex_space = max(0, avail - fixed * m.fixed_scale)
+	if m.flex_total <= 0 {
+		return
+	}
+	// The unit only falls as more columns reach their floors, so this settles within one pass per column.
+	space := max(0, avail - fixed * m.fixed_scale)
+	m.unit = space / m.flex_total
+	for _ in 0 ..< m.count {
+		pinned, free: f32
+		for j in 0 ..< m.count {
+			col := abi.column_at(m.columns, j)
+			if col.width_kind == .Fixed {
+				continue
+			}
+			if floor := column_floor(c, m, j); floor > m.unit * col.width {
+				pinned += floor
+			} else {
+				free += col.width
+			}
+		}
+		unit := max(0, space - pinned) / free if free > 0 else 0
+		if unit >= m.unit {
+			break
+		}
+		m.unit = unit
+	}
 	return
 }
 
 @(private)
-column_width :: proc(m: Table_Metrics, j: int) -> f32 {
+column_width :: proc(c: ^Context, m: Table_Metrics, j: int) -> f32 {
 	col := abi.column_at(m.columns, j)
+	floor := column_floor(c, m, j)
 	if col.width_kind == .Fixed {
-		return col.width * m.fixed_scale
+		return max(col.width, floor) * m.fixed_scale
 	}
-	return m.flex_space * col.width / m.flex_total
+	return max(floor, m.unit * col.width)
+}
+
+// column_floor is the narrowest column j of a table may be, or 0 when the table cannot keep every header word whole.
+@(private)
+column_floor :: proc(c: ^Context, m: Table_Metrics, j: int) -> f32 {
+	return header_floor(c, m, j) if m.floors else 0
+}
+
+// header_floor is the width of the longest word of the text in the header row's cell of wrapping column j, or 0 when
+// there is no header row, that cell is not text, or the column truncates, which cuts a title as it cuts any label.
+@(private)
+header_floor :: proc(c: ^Context, m: Table_Metrics, j: int) -> f32 {
+	if m.header < 0 || abi.column_at(m.columns, j).overflow != .Wrap {
+		return 0
+	}
+	cell := nth_child(c, m.header, j)
+	return c.title_word[cell] if cell >= 0 else 0
 }
 
 // assign_table gives each row of a table the table's width, and each cell its width and its x within the row.
@@ -429,7 +497,7 @@ assign_table :: proc(c: ^Context, table: int, w: f32) {
 		x: f32
 		j := 0
 		for cell := c.first_child[row]; cell >= 0; cell = c.next_sibling[cell] {
-			col_w := column_width(tm, j)
+			col_w := column_width(c, tm, j)
 			width := col_w
 			#partial switch c.view.nodes[cell].kind {
 			case .Badge, .Status:
@@ -575,7 +643,7 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		time_w := time_width(c, i)
 		if anchored {
 			// The header band reaches below the anchored button and the time, so flow content never runs through it.
-			c.head[i] = max(0, tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE - tokens.CARD_PADDING - tokens.CARD_TITLE_GAP)
+			c.head[i] = max(0, icon_top(c, i) + tokens.ICON_BUTTON_SIZE - tokens.CARD_PADDING - tokens.CARD_TITLE_GAP)
 		}
 		if text != "" {
 			c.head[i] = max(c.head[i], c.line_height[.Title])
@@ -588,7 +656,7 @@ leaf_content :: proc(c: ^Context, i: int) -> mem.Allocator_Error {
 		if time_w > 0 {
 			// The time is centered on the icon button's box, immediately left of it, and is never cut.
 			lh := c.line_height[.Label]
-			y := tokens.ICON_BUTTON_INSET + (tokens.ICON_BUTTON_SIZE - lh) / 2
+			y := icon_top(c, i) + (tokens.ICON_BUTTON_SIZE - lh) / 2
 			x := w - TIME_RIGHT_INSET - time_w
 			label(c, i, time_prop(c.view, i), .Label, x, y, time_w) or_return
 		}
@@ -626,7 +694,7 @@ container_height :: proc(c: ^Context, i: int) {
 		}
 		h += c.head[i] + 2 * tokens.CARD_PADDING
 		if has_anchored(c, i) {
-			h = max(h, 2 * tokens.ICON_BUTTON_INSET + tokens.ICON_BUTTON_SIZE)
+			h = max(h, icon_top(c, i) + tokens.ICON_BUTTON_SIZE + tokens.ICON_BUTTON_INSET)
 		}
 	}
 	c.nodes[i].rect.h = h
@@ -682,7 +750,7 @@ position :: proc(c: ^Context, i: int) {
 		r := &c.nodes[child].rect
 		if is_anchored(c, child) {
 			r.x = node.rect.x + node.rect.w - tokens.ICON_BUTTON_INSET - tokens.ICON_BUTTON_SIZE
-			r.y = node.rect.y + tokens.ICON_BUTTON_INSET
+			r.y = node.rect.y + icon_top(c, i)
 			continue
 		}
 		r.x, r.y = x, y
@@ -930,6 +998,18 @@ has_anchored :: proc(c: ^Context, card: int) -> bool {
 		}
 	}
 	return false
+}
+
+// icon_top is the distance from a card's top edge to its anchored icon button's box. A titled card centers the box on
+// the title's line, so the title, the time centered on the box, and the icon read as one line; the box is never nearer
+// the top edge than its inset.
+@(private)
+icon_top :: proc(c: ^Context, card: int) -> f32 {
+	top := tokens.ICON_BUTTON_INSET
+	if text_prop(c.view, card) != "" {
+		top = max(top, tokens.CARD_PADDING + (c.line_height[.Title] - tokens.ICON_BUTTON_SIZE) / 2)
+	}
+	return top
 }
 
 // header_reserve is the width the corner header takes from the right edge of its card, with the gap before it: the

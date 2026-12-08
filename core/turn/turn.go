@@ -162,7 +162,11 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		}
 		r.mu.Unlock()
 		end = r.cfg.Agent.Run(agentCtx, agent.Request{Workspace: r.cfg.Workspace, SessionID: sessionID, Prompt: text, Guidance: prompt}, func(u agent.Update) {
-			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(u.Text)})
+			text := u.Text
+			if u.Kind == agent.UpdateText {
+				text = prose(text)
+			}
+			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(text)})
 		})
 	}
 

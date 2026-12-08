@@ -25,7 +25,8 @@ PROGRESS_MIN_WIDTH :: f32(24)
 STATUS_DOT :: f32(8)
 STATUS_GAP :: f32(6)
 
-// Icon button: its square box, and the inset of that box from the top and right edges of the card it is anchored in.
+// Icon button: its square box, and the inset of that box from the right edge of the card it is anchored in, which is
+// also the least inset from the card's top edge.
 ICON_BUTTON_SIZE :: f32(24)
 ICON_BUTTON_INSET :: f32(6)
 
@@ -78,6 +79,10 @@ MENU_GAP :: f32(4)
 
 // The Keep/Undo bar under the composer: the gap between its rows.
 BAR_ROW_GAP :: f32(2)
+
+// SCROLL_EDGE is the thickness of the hairline across the popover at the top of the column of widgets, drawn while the
+// column is scrolled under the region above it, so the edge it is cut at reads as an edge.
+SCROLL_EDGE :: f32(1)
 
 // ELLIPSIS ends a label cut short.
 ELLIPSIS :: "…"

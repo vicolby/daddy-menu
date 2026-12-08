@@ -59,7 +59,7 @@ func writeSource(t *testing.T, path, content string) {
 // waitWidget waits until the shell retains text with prefix for the widget and it contains want.
 func waitWidget(t *testing.T, d *driver, id, prefix, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	got := ""
 	for time.Now().Before(deadline) {
 		got = textWithPrefix(t, d, id, prefix)
@@ -104,7 +104,7 @@ func startWatched(t *testing.T, id string) watchedRig {
 	cmd, l, d := startDriverIn(t, home)
 	t.Cleanup(func() {
 		cmd.Process.Kill()
-		l.waitEnd(hangGuard)
+		l.waitEnd(hangGuard())
 		t.Logf("product log:\n%s", strings.Join(l.seen, "\n"))
 	})
 	l.waitFor(`shell: connected to core`)
@@ -131,6 +131,7 @@ func logLines(l *logs, quiet time.Duration) []string {
 }
 
 func TestSavingAWidgetsSourceRebuildsSwapsRendersAndDeliversShown(t *testing.T) {
+	t.Parallel()
 	r := startWatched(t, "watched")
 	l, d, dir := r.l, r.d, r.dir
 	pressServerWidget(t, d, "watched", "Count")
@@ -145,6 +146,7 @@ func TestSavingAWidgetsSourceRebuildsSwapsRendersAndDeliversShown(t *testing.T) 
 }
 
 func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *testing.T) {
+	t.Parallel()
 	r := startWatched(t, "watched")
 	d, dir := r.d, r.dir
 	pressServerWidget(t, d, "watched", "Count")
@@ -177,6 +179,7 @@ func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *
 }
 
 func TestABrokenLeafRootEditShowsTheErrorBesideTheOldContent(t *testing.T) {
+	t.Parallel()
 	r := startWatched(t, "watched")
 	source := strings.Replace(watched("leaf"), `view.Card("Watched", view.Text(fmt.Sprintf("watch leaf shown=%d presses=%d", shown, presses)), view.Button("Count", 1, nil))`, `view.Text(fmt.Sprintf("watch leaf shown=%d presses=%d", shown, presses))`, 1)
 	writeSource(t, filepath.Join(r.dir, "view", "main.go"), source)
@@ -189,6 +192,7 @@ func TestABrokenLeafRootEditShowsTheErrorBesideTheOldContent(t *testing.T) {
 }
 
 func TestABrokenRowRootEditKeepsTheContentAboveTheNotice(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"view", "server"} {
 		t.Run(kind, func(t *testing.T) {
 			r := startWatched(t, "watched")
@@ -209,6 +213,7 @@ func TestABrokenRowRootEditKeepsTheContentAboveTheNotice(t *testing.T) {
 }
 
 func TestAServerBuildNoticeSurvivesViewRecoveryThroughTheShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	dir := installServerProbe(t, home, "probe", probeView(`if len(messages) > 0 { ctx.Invoke("echo", []byte("shown")) }`, `ctx.Invoke("echo", []byte("press"))`, "", ""), serverProbeServer)
 	_, d := startProbe(t, home)
@@ -239,6 +244,7 @@ func TestAServerBuildNoticeSurvivesViewRecoveryThroughTheShell(t *testing.T) {
 }
 
 func TestANewPressOnlyWidgetsBrokenServerShowsItsErrorOnCreation(t *testing.T) {
+	t.Parallel()
 	r := startWatched(t, "watched")
 	installServerProbe(t, r.home, "added", probeView("clicks++", `ctx.Invoke("echo", []byte("press"))`, "", ""), brokenWatched)
 	waitWidget(t, r.d, "added", "Server: ", "undefinedName")
@@ -255,6 +261,7 @@ func TestANewPressOnlyWidgetsBrokenServerShowsItsErrorOnCreation(t *testing.T) {
 }
 
 func TestNewAndDeletedExtensionDirectoriesAddAndRemoveWidgets(t *testing.T) {
+	t.Parallel()
 	r := startWatched(t, "watched")
 	d := r.d
 	set, err := seed.Defaults()
@@ -273,7 +280,7 @@ func TestNewAndDeletedExtensionDirectoriesAddAndRemoveWidgets(t *testing.T) {
 	if err := os.RemoveAll(added); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for hasWidget(d, "added") {
 		if time.Now().After(deadline) {
 			t.Fatal("the deleted extension's widget is still shown")
@@ -286,6 +293,7 @@ func TestNewAndDeletedExtensionDirectoriesAddAndRemoveWidgets(t *testing.T) {
 }
 
 func TestABurstOfWritesYieldsOneBuildPerModule(t *testing.T) {
+	t.Parallel()
 	r := startWatched(t, "watched")
 	d, dir, cache := r.d, r.dir, r.cache()
 	before := countModules(t, cache)

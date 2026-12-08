@@ -44,6 +44,7 @@ func render(ptr, n uint32) uint64 {
 func titledWidget(title string) string { return fmt.Sprintf(titledSource, title) }
 
 func TestTitlesNameAWidgetByItsCardTitle(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -57,6 +58,7 @@ func TestTitlesNameAWidgetByItsCardTitle(t *testing.T) {
 }
 
 func TestAWidgetWithNoCardAndAnUnknownExtensionHaveNoTitle(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.widget("plain", "no card here")
 	reg := r.start()
@@ -68,6 +70,7 @@ func TestAWidgetWithNoCardAndAnUnknownExtensionHaveNoTitle(t *testing.T) {
 }
 
 func TestTitlesFindAnExtensionTheWorkspaceHasButTheRegistryHasNotBuiltYet(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -81,6 +84,7 @@ func TestTitlesFindAnExtensionTheWorkspaceHasButTheRegistryHasNotBuiltYet(t *tes
 }
 
 func TestTitlesRememberARemovedWidgetAndKeepAGoodTitleThroughABrokenEdit(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.extension("weather", titledWidget("Weather now"))
 	reg := r.start()
@@ -104,6 +108,7 @@ func TestTitlesRememberARemovedWidgetAndKeepAGoodTitleThroughABrokenEdit(t *test
 }
 
 func TestTitlesRefreshEditedViewsBeforeWatcherAndForgetTitlelessRenders(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.extension("weather", titledWidget("Old weather"))
 	reg := r.start()
@@ -127,6 +132,7 @@ func TestTitlesRefreshEditedViewsBeforeWatcherAndForgetTitlelessRenders(t *testi
 }
 
 func TestCanceledRefreshLeavesInstalledWidgetRecoverable(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"titles", "swap", "input"} {
 		t.Run(operation, func(t *testing.T) {
 			r := newRig(t)

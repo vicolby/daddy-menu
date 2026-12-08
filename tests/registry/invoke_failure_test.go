@@ -70,6 +70,7 @@ func onMessage(ptr, n uint32) uint64 {
 `
 
 func TestInvokeFromRenderIsACutOff(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modRaw)
 	reg := r.start()
@@ -81,6 +82,7 @@ func TestInvokeFromRenderIsACutOff(t *testing.T) {
 }
 
 func TestInvokeFromOnMessageIsACutOff(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modRaw)
 	reg := r.start()
@@ -96,6 +98,7 @@ type logWriter func([]byte) (int, error)
 func (f logWriter) Write(p []byte) (int, error) { return f(p) }
 
 func TestRemovingAnExtensionStopsItsRunningAndQueuedServerActions(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCaller)
 	r.install(modBackendHang)
@@ -143,6 +146,7 @@ func TestRemovingAnExtensionStopsItsRunningAndQueuedServerActions(t *testing.T) 
 }
 
 func TestBuildFailureOfTheServerAnswersThePendingInvokeWithTheSanitizedError(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modBrokenServer)
 	r.start()
@@ -159,6 +163,7 @@ func TestBuildFailureOfTheServerAnswersThePendingInvokeWithTheSanitizedError(t *
 }
 
 func TestInvokeWithoutAServerModuleIsAnsweredWithAnError(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modLonely)
 	r.start()
@@ -167,6 +172,7 @@ func TestInvokeWithoutAServerModuleIsAnsweredWithAnError(t *testing.T) {
 }
 
 func TestInvokeAnswersAnActionErrorAsAnErrorMessage(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFailing)
 	r.start()
@@ -175,6 +181,7 @@ func TestInvokeAnswersAnActionErrorAsAnErrorMessage(t *testing.T) {
 }
 
 func TestResultForAClosedViewInstanceIsDiscarded(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFetcher)
 	reg := r.start()

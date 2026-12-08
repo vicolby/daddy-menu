@@ -15,6 +15,7 @@ import (
 )
 
 func TestInputBeforeTheLaunchRenderIsDoneIsStillDelivered(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "devtrigger")
 	for _, presses := range []int{1, 128} {
 		t.Run(fmt.Sprint(presses), func(t *testing.T) {
@@ -61,7 +62,7 @@ exec "$DM_REAL_TINYGO" "$@"
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(hangGuard):
+			case <-time.After(hangGuard()):
 				t.Fatal("launchblock build never reached the barrier")
 			}
 			var got []string
@@ -111,7 +112,7 @@ exec "$DM_REAL_TINYGO" "$@"
 				if err != nil {
 					t.Fatal(err)
 				}
-			case <-time.After(hangGuard):
+			case <-time.After(hangGuard()):
 				t.Fatal("launchblock stopped waiting at the release barrier")
 			}
 			want := []string{"count=0 shown=0 last=", "count=0 shown=1 last=", "count=0 shown=2 last="}

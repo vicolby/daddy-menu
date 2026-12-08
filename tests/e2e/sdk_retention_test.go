@@ -8,6 +8,7 @@ import (
 // Both SDK callbacks may retain their input after the host frees the export's input buffer.
 // Drive subsequent user events and actions through the shell before asking for the saved values.
 func TestSDKPayloadsSurviveLaterCallsThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	source := probeView("", `
 		if step == 1 { kept = ev.Payload; ctx.Invoke("save", ev.Payload) }

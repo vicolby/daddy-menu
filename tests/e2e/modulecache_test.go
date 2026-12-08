@@ -3,7 +3,7 @@ package e2e_test
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -23,7 +23,9 @@ import (
 var (
 	prebuiltMu sync.Mutex
 	// prebuiltTried holds the inputs already offered to the builder, so a module that does not build is tried once.
-	prebuiltTried = map[[32]byte]bool{}
+	// Tests that need the same module wait for the one build, and different modules build side by side.
+	prebuiltTried = map[[32]byte]*sync.Once{}
+	defaultsOnce  sync.Once
 	cold          sync.Map
 )
 
@@ -46,19 +48,17 @@ func seedModuleCache(t *testing.T, home string) {
 	if _, isCold := cold.Load(home); isCold {
 		return
 	}
-	prebuiltMu.Lock()
-	defer prebuiltMu.Unlock()
 	b := prebuiltCache(t)
-	defaults, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
 	scratch := filepath.Join(buildDir, "prebuilt", "defaults")
-	if _, err := os.Stat(scratch); errors.Is(err, fs.ErrNotExist) {
+	defaultsOnce.Do(func() {
+		defaults, err := seed.Defaults()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := seed.Seed(scratch, defaults); err != nil {
 			t.Fatal(err)
 		}
-	}
+	})
 	prebuild(t, b, scratch)
 	prebuild(t, b, statedir.Workspace(filepath.Join(home, ".daddy-menu")))
 
@@ -92,23 +92,53 @@ func prebuild(t *testing.T, b *builder.Builder, workspace string) {
 		}
 		for _, module := range []string{"view", "server"} {
 			dir := filepath.Join(workspace, ext.Name(), module)
-			source, err := os.ReadFile(filepath.Join(dir, "main.go"))
+			if _, err := os.Stat(filepath.Join(dir, "main.go")); err != nil {
+				continue
+			}
+			key, err := moduleKey(filepath.Join(workspace, ext.Name()), module)
 			if err != nil {
 				continue
 			}
-			gomod, _ := os.ReadFile(filepath.Join(workspace, ext.Name(), "go.mod"))
-			key := sha256.Sum256(append(append([]byte(module+"\x00"), gomod...), source...))
-			if prebuiltTried[key] {
-				continue
+			prebuiltMu.Lock()
+			once, tried := prebuiltTried[key]
+			if !tried {
+				once = &sync.Once{}
+				prebuiltTried[key] = once
 			}
-			prebuiltTried[key] = true
-			started := time.Now()
-			if _, err := b.Build(context.Background(), dir); err != nil {
-				t.Logf("prebuild %s/%s: %v", ext.Name(), module, err)
-			}
-			allowBuildTime(time.Since(started))
+			prebuiltMu.Unlock()
+			once.Do(func() {
+				started := time.Now()
+				if _, err := b.Build(context.Background(), dir); err != nil {
+					t.Logf("prebuild %s/%s: %v", ext.Name(), module, err)
+				}
+				allowBuildTime(time.Since(started))
+			})
 		}
 	}
+}
+
+// moduleKey identifies a module's build inputs. The builder hashes the extension's whole Go module, so a server's
+// output also changes with its sibling view, and the key covers every file under the extension directory.
+func moduleKey(extension, module string) ([32]byte, error) {
+	h := sha256.New()
+	io.WriteString(h, filepath.Base(extension)+"\x00"+module+"\x00")
+	err := filepath.WalkDir(extension, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(extension, path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", filepath.ToSlash(rel), len(content))
+		h.Write(content)
+		return nil
+	})
+	return [32]byte(h.Sum(nil)), err
 }
 
 func linkOrCopy(t *testing.T, src, dst string) {
@@ -162,7 +192,7 @@ func prepareHome(t *testing.T, env []string) []string {
 	shareCompilerCache(t, env)
 	seedModuleCache(t, home)
 	// Explicit settings come last, so tests of the hook can override its default.
-	return append([]string{"DM_TEST_WASM_DEADLINE=" + wasmCallGuard.String()}, env...)
+	return append([]string{"DM_TEST_WASM_DEADLINE=" + wasmCallGuard().String()}, env...)
 }
 
 // disposableHome reports whether home is a directory created under the process temp directory.

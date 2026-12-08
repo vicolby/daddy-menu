@@ -76,7 +76,7 @@ func treeStrings(t *testing.T, d *driver, id string) []string {
 // the drawing shows build error words while it waits, unless allowed is set.
 func waitFreshWidget(t *testing.T, d *driver, id, want string, allowed bool) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		got := treeStrings(t, d, id)
 		joined := strings.Join(got, "\n")
@@ -137,6 +137,7 @@ func touchFile(t *testing.T, path string) {
 }
 
 func TestAWidgetBrokenThenFixedWithinATurnNeverShowsAnError(t *testing.T) {
+	t.Parallel()
 	r := startTurnRig(t)
 	ws := r.workspace
 	r.run(t, "copy "+r.broken+" "+filepath.Join(ws, "fresh")+
@@ -164,6 +165,7 @@ func TestAWidgetBrokenThenFixedWithinATurnNeverShowsAnError(t *testing.T) {
 }
 
 func TestAWidgetStillBrokenWhenTheTurnEndsShowsAReadableErrorWithExpandableDetail(t *testing.T) {
+	t.Parallel()
 	r := startTurnRig(t)
 	r.run(t, "copy "+r.broken+" "+filepath.Join(r.workspace, "fresh")+
 		" ; signal "+r.path("broken-written")+" ; wait "+r.path("end"))
@@ -198,6 +200,7 @@ func TestAWidgetStillBrokenWhenTheTurnEndsShowsAReadableErrorWithExpandableDetai
 }
 
 func TestAViewOnlyFailureAtTurnEndKeepsTheOldWidget(t *testing.T) {
+	t.Parallel()
 	t.Log("Build-swap contract: a broken view edit retains working content after the turn, with readable expandable diagnostics")
 	home, scratch := shortTemp(t), shortTemp(t)
 	installServerProbe(t, home, "fresh", readyWidget, "")
@@ -244,6 +247,7 @@ func render(ptr, n uint32) uint64 {
 `
 
 func TestTurnServerBuildFailureNeverLeaksThroughTheView(t *testing.T) {
+	t.Parallel()
 	r := startTurnRig(t)
 	staged := stageExtension(t, "fresh", turnServerErrorView)
 	writeSource(t, filepath.Join(staged, "server", "main.go"), brokenWatched)
@@ -264,7 +268,7 @@ func TestTurnServerBuildFailureNeverLeaksThroughTheView(t *testing.T) {
 
 func waitFinalBuildFailure(t *testing.T, d *driver, id string) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		card := strings.Join(treeStrings(t, d, id), "\n")
 		for _, word := range []string{"Build failed", "undefinedName", "main.go"} {
@@ -284,6 +288,7 @@ func waitFinalBuildFailure(t *testing.T, d *driver, id string) {
 }
 
 func TestTurnCompletionReconcilesBuildsBeforeTheirFirstFailure(t *testing.T) {
+	t.Parallel()
 	t.Log("Issue 70: pending view and server builds finish with readable errors, never raw diagnostics or leftover Building")
 	for _, kind := range []string{"view", "server"} {
 		for _, edited := range []bool{false, true} {
@@ -324,12 +329,13 @@ func TestTurnCompletionReconcilesBuildsBeforeTheirFirstFailure(t *testing.T) {
 }
 
 func TestTurnCompletionReconcilesAnInFlightBuild(t *testing.T) {
+	t.Parallel()
 	t.Log("Issue 70: ending before compilation fails still gives readable expandable error")
-	wait, release, _ := holdFirstWatchedServerBuild(t)
+	wait, release, _, buildEnv := holdFirstWatchedServerBuild(t)
 	home, scratch := shortTemp(t), shortTemp(t)
 	coldModuleCache(home)
 	installServerProbe(t, home, "probe", readyWidget, serverProbeServer)
-	d := startComposerIn(t, home)
+	d := startComposerIn(t, home, buildEnv...)
 	staged := stageExtension(t, "probe", readyWidget)
 	writeSource(t, filepath.Join(staged, "server/main.go"), brokenWatched)
 	end, exited := filepath.Join(scratch, "end"), filepath.Join(scratch, "exited")
@@ -351,6 +357,7 @@ func TestTurnCompletionReconcilesAnInFlightBuild(t *testing.T) {
 }
 
 func TestTurnCompletionSettlesAPreexistingNoticeMaskedByAnEvent(t *testing.T) {
+	t.Parallel()
 	t.Log("Global turn masking must settle notices re-presented by user input, even without another build")
 	home, scratch := shortTemp(t), shortTemp(t)
 	dir := installServerProbe(t, home, "probe", probeView("", "", "", ""), serverProbeServer)
@@ -373,6 +380,7 @@ func TestTurnCompletionSettlesAPreexistingNoticeMaskedByAnEvent(t *testing.T) {
 }
 
 func TestTurnCompletionClearsTransientResultsWhenTheViewCannotBeRebuilt(t *testing.T) {
+	t.Parallel()
 	t.Log("Issue 70: a final view failure cannot preserve a transient server Building result")
 	for _, state := range []string{"server-still-broken", "server-repaired"} {
 		t.Run(state, func(t *testing.T) {
@@ -395,6 +403,7 @@ func TestTurnCompletionClearsTransientResultsWhenTheViewCannotBeRebuilt(t *testi
 }
 
 func TestTurnCompletionKeepsViewsWithoutTransientServerReplies(t *testing.T) {
+	t.Parallel()
 	t.Log("Build-swap contract: server notices cannot retire working views that received only successful replies")
 	for _, state := range []string{"server-still-broken", "server-repaired"} {
 		t.Run(state, func(t *testing.T) {
@@ -441,6 +450,7 @@ func TestTurnCompletionKeepsViewsWithoutTransientServerReplies(t *testing.T) {
 }
 
 func TestRemovedTargetBuildFailureNeverReachesPendingCallers(t *testing.T) {
+	t.Parallel()
 	t.Log("Issue 70: removal answers pending cross-extension calls with a removal error, never stale compiler diagnostics")
 	for _, source := range []string{brokenWatched, serverProbeServer} {
 		name := "broken"
@@ -448,13 +458,13 @@ func TestRemovedTargetBuildFailureNeverReachesPendingCallers(t *testing.T) {
 			name = "healthy"
 		}
 		t.Run(name, func(t *testing.T) {
-			wait, release, _ := holdFirstWatchedServerBuild(t)
+			wait, release, _, buildEnv := holdFirstWatchedServerBuild(t)
 			home, scratch := shortTemp(t), shortTemp(t)
 			coldModuleCache(home)
 			installServerProbe(t, home, "probe", readyWidget, source)
 			caller := probeView("", `ctx.InvokeExtension("probe", "echo", nil); ctx.InvokeExtension("probe", "echo", nil); ctx.InvokeExtension("probe", "echo", nil)`, "", "")
 			installServerProbe(t, home, "fresh", caller, serverProbeServer)
-			d := startComposerIn(t, home)
+			d := startComposerIn(t, home, buildEnv...)
 			waitFreshWidget(t, d, "fresh", "probe clicks=0 msgs=", false)
 			remove, end, started := filepath.Join(scratch, "remove"), filepath.Join(scratch, "end"), filepath.Join(scratch, "started")
 			r := turnRig{d: d}
@@ -463,7 +473,7 @@ func TestRemovedTargetBuildFailureNeverReachesPendingCallers(t *testing.T) {
 			pressServerWidget(t, d, "fresh", "Run")
 			wait()
 			touchFile(t, remove)
-			deadline := time.Now().Add(hangGuard)
+			deadline := time.Now().Add(hangGuard())
 			for len(treeStrings(t, d, "probe")) != 0 {
 				if time.Now().After(deadline) {
 					t.Fatal("target was not removed while its compiler was held")
@@ -483,14 +493,15 @@ func TestRemovedTargetBuildFailureNeverReachesPendingCallers(t *testing.T) {
 }
 
 func TestObsoleteServerFailureAfterTurnCompletionRetriesTheCurrentServer(t *testing.T) {
+	t.Parallel()
 	t.Log("Server generation contract: an obsolete compiler failure cannot answer a caller after turn completion")
-	wait, release, _ := holdFirstWatchedServerBuild(t)
+	wait, release, _, buildEnv := holdFirstWatchedServerBuild(t)
 	home, scratch := shortTemp(t), shortTemp(t)
 	coldModuleCache(home)
 	installServerProbe(t, home, "probe", readyWidget, brokenWatched)
 	caller := probeView("", `ctx.InvokeExtension("probe", "echo", []byte("press"))`, "", "")
 	installServerProbe(t, home, "fresh", caller, serverProbeServer)
-	d := startComposerIn(t, home)
+	d := startComposerIn(t, home, buildEnv...)
 	waitFreshWidget(t, d, "fresh", "probe clicks=0 msgs=", false)
 	fix, end := filepath.Join(scratch, "fix"), filepath.Join(scratch, "end")
 	staged := stageExtension(t, "probe", strings.ReplaceAll(readyWidget, "fresh widget ready", "replacement ready"))
@@ -508,6 +519,7 @@ func TestObsoleteServerFailureAfterTurnCompletionRetriesTheCurrentServer(t *test
 }
 
 func TestTurnWaitsForLaunchBeforeEditingWidget(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	coldModuleCache(home)
 	tinygo, err := exec.LookPath("tinygo")
@@ -573,6 +585,7 @@ exec "$DM_REAL_TINYGO" "$@"
 }
 
 func TestStopDuringLaunchCompletesBeforeTheLaunchBuild(t *testing.T) {
+	t.Parallel()
 	t.Log("Stop contract: a canceled pre-start turn unlocks the composer before launch compilation is released and never starts its agent")
 	home, gate := shortTemp(t), shortTemp(t)
 	coldModuleCache(home)
@@ -648,6 +661,7 @@ exec "$DM_REAL_TINYGO" "$@"
 }
 
 func TestCoreDisconnectCancelsTheFinalTurnRebuild(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	tinygo, err := exec.LookPath("tinygo")
 	if err != nil {
@@ -716,6 +730,7 @@ exec "$DM_REAL_TINYGO" "$@"
 }
 
 func TestTurnServerFailureBeforeTheWatcherConsumesTheEdit(t *testing.T) {
+	t.Parallel()
 	t.Log("Issue 70: edited widgets show Building during a turn, including errors rendered from Message.Err")
 	for _, cross := range []bool{false, true} {
 		name := "self"
@@ -723,7 +738,7 @@ func TestTurnServerFailureBeforeTheWatcherConsumesTheEdit(t *testing.T) {
 			name = "cross-extension"
 		}
 		t.Run(name, func(t *testing.T) {
-			waitBuild, releaseBuild, _ := holdFirstWatchedServerBuild(t)
+			waitBuild, releaseBuild, _, buildEnv := holdFirstWatchedServerBuild(t)
 			home, scratch := shortTemp(t), shortTemp(t)
 			coldModuleCache(home)
 			installServerProbe(t, home, "probe", readyWidget, serverProbeServer)
@@ -736,7 +751,7 @@ func TestTurnServerFailureBeforeTheWatcherConsumesTheEdit(t *testing.T) {
 			}
 			callerView := probeView("", invoke+"; "+invoke+"; "+invoke, "", "")
 			installServerProbe(t, home, "fresh", callerView, serverProbeServer)
-			d := startComposerIn(t, home)
+			d := startComposerIn(t, home, buildEnv...)
 			t.Cleanup(releaseBuild)
 			waitFreshWidget(t, d, "fresh", "probe clicks=0 msgs=", false)
 			brokenProbe := stageExtension(t, "probe", readyWidget)

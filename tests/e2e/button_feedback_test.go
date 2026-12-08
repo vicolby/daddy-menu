@@ -15,6 +15,7 @@ import (
 
 // Issue 89: feedback follows the pointer, activation happens only on release inside.
 func TestWidgetButtonPressFeedbackAndReleaseOutside(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "counter")
 	_, _, d := startDriverIn(t, home)
@@ -84,6 +85,7 @@ func assertPaintedButtonFill(t *testing.T, d *driver, role string) {
 }
 
 func TestWidgetButtonCaptureSurvivesShownResult(t *testing.T) {
+	t.Parallel()
 	for _, reflow := range []bool{false, true} {
 		t.Run(strconv.FormatBool(reflow), func(t *testing.T) {
 			answer := "shown"
@@ -106,7 +108,7 @@ func TestWidgetButtonCaptureSurvivesShownResult(t *testing.T) {
 			_, _, d := startDriverIn(t, home)
 			select {
 			case <-started:
-			case <-time.After(hangGuard):
+			case <-time.After(hangGuard()):
 				t.Fatal("shown action never reached HTTP")
 			}
 			d.do("open-popover")

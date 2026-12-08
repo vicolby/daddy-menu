@@ -76,7 +76,7 @@ func barLine(d *driver) string {
 // waitBar polls until the bar's line contains every part of want.
 func waitBar(t *testing.T, d *driver, want ...string) string {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	line := ""
 	for time.Now().Before(deadline) {
 		line = barLine(d)
@@ -96,7 +96,7 @@ func waitBar(t *testing.T, d *driver, want ...string) string {
 // waitNoWidget polls until the shell no longer retains a tree for id.
 func waitNoWidget(t *testing.T, d *driver, id string) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if !hasWidget(d, id) {
 			return
@@ -124,7 +124,7 @@ func fullFrame(t *testing.T, d *driver) string {
 	if reply := d.do("redraw"); reply != "ok" {
 		t.Fatalf("redraw: %q", reply)
 	}
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if frame := drawn(d); strings.HasPrefix(frame, "damage 0 0 ") {
 			return frame
@@ -175,6 +175,7 @@ func askForTheClock(t *testing.T, d *driver, script string) string {
 }
 
 func TestAskingForAWidgetShowsItAndTheBarReportsItCreatedAndUndoRemovesBoth(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	d := startComposerIn(t, home)
 	clock := filepath.Join(workspaceOf(home), "clock")
@@ -214,6 +215,7 @@ func TestAskingForAWidgetShowsItAndTheBarReportsItCreatedAndUndoRemovesBoth(t *t
 }
 
 func TestKeepLeavesTheFilesAndTheWidgetAndTheBarSaysSo(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	d := startComposerIn(t, home)
 	clock := filepath.Join(workspaceOf(home), "clock")
@@ -244,6 +246,7 @@ func TestKeepLeavesTheFilesAndTheWidgetAndTheBarSaysSo(t *testing.T) {
 }
 
 func TestATurnThatChangedNothingLeavesNoBarAndTheComposerSaysSo(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	ask(t, d, "text Looked around and found nothing to do")
 	waitComposer(t, d, `tone=nothing status="Changed nothing"`)
@@ -261,6 +264,7 @@ func TestATurnThatChangedNothingLeavesNoBarAndTheComposerSaysSo(t *testing.T) {
 }
 
 func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	d := startComposerIn(t, home)
 	clock := filepath.Join(workspaceOf(home), "clock")
@@ -329,6 +333,7 @@ func git(t *testing.T, dir string, args ...string) string {
 }
 
 func TestTheTrackedSourcePathRefusesUndoOnceHeadMovedAndAllowsItAgainWhenHeadIsBack(t *testing.T) {
+	t.Parallel()
 	d, workspace, base := trackedWorkspace(t)
 	clock := filepath.Join(workspace, "clock")
 
@@ -368,6 +373,7 @@ func TestTheTrackedSourcePathRefusesUndoOnceHeadMovedAndAllowsItAgainWhenHeadIsB
 }
 
 func TestTheTrackedSourcePathRefusesATurnOnADirtyTreeAndRunsNoAgent(t *testing.T) {
+	t.Parallel()
 	d, workspace, _ := trackedWorkspace(t)
 	scratch := shortTemp(t)
 	ran := filepath.Join(scratch, "ran")
@@ -402,6 +408,7 @@ func TestTheTrackedSourcePathRefusesATurnOnADirtyTreeAndRunsNoAgent(t *testing.T
 // A tracked-source session logs "dev change session" and gitsession.Begin refuses a dirty git work tree before the
 // agent starts. This core must accept the turn and must not log that switch.
 func TestReleaseCoreHasNoTrackedSourceSwitch(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "")
 	home := shortTemp(t)
 	cmd, l, client, _ := startStartupCore(t, bin, home, "DM_DEV_CHANGE_SESSION=git", "PATH="+shortTemp(t))
@@ -442,7 +449,7 @@ func TestReleaseCoreHasNoTrackedSourceSwitch(t *testing.T) {
 
 	client.Close()
 	cmd.Process.Kill()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	for _, line := range l.seen {
 		if strings.Contains(line, "dev change session") {
 			t.Fatalf("the release core switched to the tracked-source session: %s", line)
@@ -451,6 +458,7 @@ func TestReleaseCoreHasNoTrackedSourceSwitch(t *testing.T) {
 }
 
 func TestAnEditWithTheSameTreeIsMarkedWhileTheAgentKeepsWorking(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	askForTheClock(t, d, "")
 	if reply := d.do("press keep"); reply != "ok sent" {
@@ -480,6 +488,7 @@ func TestAnEditWithTheSameTreeIsMarkedWhileTheAgentKeepsWorking(t *testing.T) {
 }
 
 func TestKnownWidgetMarksSurviveHeadMovingBeforeTheTurnEnds(t *testing.T) {
+	t.Parallel()
 	d, workspace, base := trackedWorkspace(t)
 	staged := stageExtension(t, "clock", clockView)
 	scratch := shortTemp(t)
@@ -505,6 +514,7 @@ func TestKnownWidgetMarksSurviveHeadMovingBeforeTheTurnEnds(t *testing.T) {
 }
 
 func TestTitlelessEditsUseTheSlugInTheChangeBar(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	askForTheClock(t, d, "")
 	for _, view := range []string{strings.Replace(clockView, `view.Card("Clock",`, `view.Card("",`, 1), strings.Replace(clockView, `view.Card("Clock",`, `view.Column(`, 1)} {

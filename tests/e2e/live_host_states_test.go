@@ -37,6 +37,7 @@ func systemDarkMode(t *testing.T, set *bool) bool {
 //	loaded      SIGUSR1 let the first trees through, which clears loading
 //	stopped     SIGUSR2 re-rendered every widget and the fixture, which spins on its second render, was cut off
 func TestLiveHostStates(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
 	}
@@ -95,7 +96,7 @@ func TestLiveHostStates(t *testing.T) {
 			popover("close")
 			l.waitFor(`^core: popover visible=false$`)
 			cmd.Process.Kill()
-			l.waitEnd(hangGuard)
+			l.waitEnd(hangGuard())
 			if err := os.WriteFile(filepath.Join(evidence, "log-"+appearance+".txt"), []byte(strings.Join(l.seen, "\n")+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}

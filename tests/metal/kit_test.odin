@@ -377,6 +377,12 @@ menu_pixels_occlude_the_control_beneath_in_both_appearances_and_scales :: proc(t
 			}
 			testing.expect(t, occluded)
 			testing.expect(t, opaque)
+			// The plate between rows reads as a neutral card: the card fill over the opaque menu surface, worked by
+			// hand from the token table as premultiplied BGRA. Light is white at 0.6 over (0.96, 0.96, 0.97); dark is
+			// white at 0.08 over (0.17, 0.17, 0.19). An accent underlay leaves blue far above red.
+			plain := pixel(after, p.width, int((bottom.x + bottom.w - 4) * f32(scale)), int((bottom.y + bottom.h / 2) * f32(scale)))
+			expect_near(t, plain, [4]u8{252, 251, 251, 255} if appearance == .Light else [4]u8{65, 60, 60, 255})
+			testing.expectf(t, abs(int(plain[0]) - int(plain[2])) <= 8, "the open list is tinted: %v", plain)
 		}
 	}
 }

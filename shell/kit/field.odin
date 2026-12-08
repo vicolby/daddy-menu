@@ -126,7 +126,7 @@ menu_option_at :: proc(menu: Menu, x, y: f32) -> (index: int, ok: bool) {
 // emit_menu appends an open list: its plate, the current option's highlight, and each option's text.
 emit_menu :: proc(m: layout.Measurer, menu: Menu, list: ^draw.Draw_List) {
 	r := menu.rect
-	append(&list.ops, draw.Quad{rect = r, fill = .Button_Pressed, radius = tokens.FIELD_RADIUS})
+	append(&list.ops, draw.Quad{rect = r, fill = .Menu, radius = tokens.FIELD_RADIUS})
 	append(&list.ops, draw.Quad{rect = r, fill = .Card, radius = tokens.FIELD_RADIUS, border = tokens.FIELD_BORDER, border_fill = .Card_Border})
 	metrics := m.metrics(m.data, .Body)
 	rows := int((r.h - 2 * tokens.MENU_INSET) / menu.row + 0.5)

@@ -13,6 +13,8 @@ import (
 
 const (
 	debounce = 100 * time.Millisecond
+	// burstDebounce is the quiet time of the burst test, which must stay under settle with the report's latency.
+	burstDebounce = 400 * time.Millisecond
 	// settle is long enough for FSEvents and the debounce to report anything that is going to be reported.
 	settle = 700 * time.Millisecond
 	// hangGuard only fails a test that would otherwise hang.
@@ -27,6 +29,12 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	return newRigDebounced(t, debounce)
+}
+
+// newRigDebounced is a rig whose watcher waits quiet for quiet before it reports.
+func newRigDebounced(t *testing.T, quiet time.Duration) *rig {
+	t.Helper()
 	root, err := os.MkdirTemp("", "dmw")
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +44,7 @@ func newRig(t *testing.T) *rig {
 		mkdir(t, filepath.Join(root, dir))
 	}
 	write(t, filepath.Join(root, "AGENTS.md"), "x")
-	w, err := watcher.Watch(context.Background(), root, watcher.Config{Debounce: debounce})
+	w, err := watcher.Watch(context.Background(), root, watcher.Config{Debounce: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +159,9 @@ func TestAFileSharedByBothModulesReportsBoth(t *testing.T) {
 }
 
 func TestABurstOfWritesIsOneBatch(t *testing.T) {
-	r := newRig(t)
+	// The debounce is well over the gap between writes, so a busy machine that stretches a gap past the usual debounce
+	// does not split the burst.
+	r := newRigDebounced(t, burstDebounce)
 	for i := range 40 {
 		write(t, filepath.Join(r.root, "weather/view/main.go"), string(rune('a'+i%26)))
 		write(t, filepath.Join(r.root, "weather/server/main.go"), string(rune('a'+i%26)))

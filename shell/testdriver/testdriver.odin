@@ -21,20 +21,24 @@
 //	put-tree <widget> <hex>       hand the retained store a widget's view tree, in place of the wire
 //	host-state <widget> <state>   show loading or stopped in the widget's place until its next tree
 //	remove <widget>               drop a widget, as the core's widget-removed message does
-//	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center, and send it to the core
+//	click <widget> <key>          press the node with key in the widget's painted tree, as a click at its center, and send it to the core;
+//	                              a click on a field gives it the keyboard, and a click on a select opens its list
 //	pointer-down <widget> <key>, pointer-up <widget> <key>  send one pointer phase at a node center
 //	pointer-leave, pointer-up-outside  drag or release outside every widget
-//	type <text>                   type text into the composer, as an input method's final text does: "ok", or "ok ignored" while a turn runs
-//	paste <quoted text>           paste escaped multiline text through the composer paste path
-//	selector <name>               run the AppKit text command selector
+//	type <text>                   type text into the focused field, else the composer, as an input method's final text does: "ok", or "ok ignored" while a turn runs. An open list ignores it
+//	paste <quoted text>           paste escaped multiline text through the paste path of the focused field, else the composer. An open list ignores it
+//	selector <name>               run the AppKit text command selector; cancelOperation: closes an open list
 //	scroll-composer <points>      scroll the field without moving the caret
-//	scroll <x> <y> <points>       wheel movement at a point of the popover: "ok moved" when the column of widgets moved, else "ok"
+//	scroll <x> <y> <points>       wheel movement at a point of the popover: "ok moved" when a frame is due, else "ok"
 //	click-composer <x> <y>        place the caret at a point in the visible field
-//	compose <text>                set the composer's marked text, an input method's composition in progress
-//	commit-compose, cancel-compose  commit or drop the composition
-//	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens
+//	compose <text>                set the marked text of the focused field, else the composer, an input method's composition in progress. An open list ignores it
+//	commit-compose, cancel-compose  commit or drop the composition. An open list ignores them
+//	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens, taken by an open list, else the focused field, else the composer
 //	submit                        press Enter in the composer: "ok sent", or "ok ignored" when it sends nothing
 //	composer                      the composer's state, status, text, caret, selection and marked range, as one line
+//	field                         the focused field's widget, key, text, caret, selection and marked range, as one line, or "ok 0"
+//	menu                          the open list of a select, one line per option, or "ok 0"
+//	pick <index>                  click an option of the open list at its center, as the pointer does
 //	core-state                    the store's displayed state: connected, restarting, or down
 //	tree-summary [widget]         one line per widget: nodes, root hash, size, pending, painted, and host state
 //	tree-bytes <widget>           the retained tree as hex
@@ -48,7 +52,7 @@
 //	press stop                    press the composer's Stop control at its center: "ok sent", or "ok ignored" if not sent
 //	quit                          choose Quit, as the status item's menu and Cmd+Q do: "ok refused" while a turn or change is
 //	                              unresolved, or "ok", after which the shell closes the wire and waits for the core to exit
-//	events                        the clicks and typed text that were accepted, in order
+//	events                        the clicks, typed text, field edits sent to the core and list choices that were accepted, in order
 package testdriver
 
 import "core:bufio"
@@ -74,6 +78,7 @@ import "../kit"
 import "../retained"
 import "../session"
 import "../textfield"
+import "../textroute"
 import wire "../wire"
 
 // SCALE is the backing scale of the driver's window.
@@ -113,6 +118,23 @@ init :: proc(d: ^Driver, p: ^popover.Popover, inbox: ^session.Inbox) {
 	retained.init(&d.store, layout.fixed_measurer(&d.measurer), 0)
 	images.init(&d.pictures, images.imageio_decoder())
 	retained.set_images(&d.store, &d.pictures)
+	retained.set_sender(&d.store, retained.Sender {
+		data = d,
+		send = proc(data: rawptr, msg: wire.Input) {
+			d := (^Driver)(data)
+			popover.input(d.popover, msg)
+			payload := hex.encode(msg.payload, context.temp_allocator)
+			if msg.action == wire.INPUT_CHOICE {
+				append(&d.events, fmt.aprintf("choose widget=%s handler=%d value=%q", msg.extension_id, msg.handler, string(msg.value)))
+			} else {
+				append(&d.events, fmt.aprintf("input widget=%s handler=%d payload=%s value=%q", msg.extension_id, msg.handler, string(payload), string(msg.value)))
+			}
+		},
+		focus_changed = proc(data: rawptr, field: bool) {
+			d := (^Driver)(data)
+			composer.set_focused(&d.composer, d.store.visible && !field)
+		},
+	})
 	d.text_ready = atlas.text_init(&d.text)
 	composer.init(&d.composer, composer.Host {
 		data = d,
@@ -267,6 +289,15 @@ print :: proc(reply: Reply) {
 
 // execute runs one command. The caller must call paint_wanted before printing the reply.
 execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
+	reply := dispatch(d, command, allocator)
+	// An edit of a field or the opening of a list asks the store for a frame, as the app paints after such an edit.
+	if popover.is_visible(d.popover) && retained.has_pending(&d.store) {
+		want_frame(d)
+	}
+	return reply
+}
+
+dispatch :: proc(d: ^Driver, command: string, allocator := context.allocator) -> Reply {
 	if session.drain(d.inbox, &d.store, &d.composer, &d.bar) && popover.is_visible(d.popover) {
 		want_frame(d)
 	}
@@ -323,7 +354,7 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		defer if allocated {
 			delete(text)
 		}
-		composer.paste_text(&d.composer, text)
+		textroute.paste(route(d), text)
 		return {head = "ok"}
 	case "scroll-composer":
 		delta, ok := strconv.parse_f32(rest)
@@ -353,14 +384,20 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		if !x_ok || !y_ok || !popover.is_visible(d.popover) || !composer.in_field(&d.composer, x, y) {
 			return {err = "click-composer needs a point in the visible field"}
 		}
+		// A click above the column ends what a field or a list of a widget was doing, as the app's mouse handler does.
+		retained.blur_field(&d.store)
+		retained.close_menu(&d.store)
 		composer.click(&d.composer, x, y)
 		return {head = "ok"}
 	case "selector":
+		if rest == "cancelOperation:" && textroute.cancel(route(d)) {
+			return {head = "ok"}
+		}
 		command, ok := composer.command_for_selector(rest)
 		if !ok {
 			return {err = "unknown selector"}
 		}
-		composer.run_command(&d.composer, command)
+		textroute.command(route(d), command)
 		return {head = "ok"}
 	case "compose":
 		return compose_text(d, rest)
@@ -369,9 +406,9 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 			return {err = "the popover is not visible"}
 		}
 		if name == "commit-compose" {
-			composer.unmark_text(&d.composer)
+			textroute.unmark(route(d))
 		} else {
-			composer.cancel_marked_text(&d.composer)
+			textroute.cancel_marked(route(d))
 		}
 		return {head = "ok"}
 	case "key":
@@ -383,6 +420,12 @@ execute :: proc(d: ^Driver, command: string, allocator := context.allocator) -> 
 		return {head = "ok sent" if composer.submit(&d.composer) else "ok ignored"}
 	case "composer":
 		return composer_line(d, allocator)
+	case "field":
+		return field_line(d, allocator)
+	case "menu":
+		return menu_lines(d, allocator)
+	case "pick":
+		return pick_option(d, rest, allocator)
 	case "tree-summary":
 		return tree_summary(d, rest, allocator)
 	case "tree-bytes":
@@ -510,6 +553,10 @@ type_text :: proc(d: ^Driver, text: string, allocator := context.allocator) -> R
 	if !popover.is_visible(d.popover) {
 		return {err = "the popover is not visible"}
 	}
+	if retained.menu_open(&d.store) || retained.focused_edit(&d.store) != nil {
+		textroute.insert(route(d), text, nil)
+		return {head = "ok"}
+	}
 	if !composer.editable(&d.composer) {
 		return {head = "ok ignored"}
 	}
@@ -524,6 +571,10 @@ compose_text :: proc(d: ^Driver, text: string) -> Reply {
 	}
 	if !popover.is_visible(d.popover) {
 		return {err = "the popover is not visible"}
+	}
+	if retained.menu_open(&d.store) || retained.focused_edit(&d.store) != nil {
+		textroute.mark(route(d), text, {len(text), len(text)}, nil)
+		return {head = "ok"}
 	}
 	if !composer.editable(&d.composer) {
 		return {head = "ok ignored"}
@@ -546,10 +597,10 @@ press_key :: proc(d: ^Driver, args: string, allocator := context.allocator) -> R
 		if spelled != name {
 			continue
 		}
-		if command != .Submit && !composer.editable(&d.composer) && is_edit(command) {
+		if !retained.menu_open(&d.store) && retained.focused_edit(&d.store) == nil && command != .Submit && !composer.editable(&d.composer) && is_edit(command) {
 			return {head = "ok ignored"}
 		}
-		composer.run_command(&d.composer, command)
+		textroute.command(route(d), command)
 		return {head = "ok"}
 	}
 	return {err = fmt.aprintf("unknown key %q", name, allocator = allocator)}
@@ -562,6 +613,71 @@ is_edit :: proc(command: composer.Command) -> bool {
 		return true
 	}
 	return false
+}
+
+// route is where the driver's text goes: the focused field of a widget, else the composer.
+route :: proc(d: ^Driver) -> textroute.Route {
+	return textroute.Route{&d.store, &d.composer}
+}
+
+// field_line is the focused field's state as one query line, and "ok 0" when no field has the keyboard.
+field_line :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
+	info, focused := retained.field_info(&d.store)
+	if !focused {
+		return {head = "ok 0"}
+	}
+	marked := "none"
+	if range, has := info.marked.?; has {
+		marked = fmt.tprintf("%d,%d", range.start, range.end)
+	}
+	body := make([]string, 1, allocator)
+	body[0] = fmt.aprintf(
+		"widget=%s key=%d text=%q caret=%d selection=%d,%d marked=%s composer_focused=%t",
+		info.widget,
+		info.key,
+		info.text,
+		info.selection.end,
+		info.selection.start,
+		info.selection.end,
+		marked,
+		d.composer.focused,
+		allocator = allocator,
+	)
+	return {head = "ok 1", body = body}
+}
+
+// menu_lines is the open list of options, one line per option, and "ok 0" when no list is open.
+menu_lines :: proc(d: ^Driver, allocator := context.allocator) -> Reply {
+	if !retained.menu_open(&d.store) {
+		return {head = "ok 0"}
+	}
+	options := retained.menu_options(&d.store)
+	selected := retained.menu_selected(&d.store)
+	body := make([]string, len(options), allocator)
+	for option, i in options {
+		body[i] = fmt.aprintf("%d %q selected=%t", i, option, i == selected, allocator = allocator)
+	}
+	return {head = fmt.aprintf("ok %d", len(options), allocator = allocator), body = body}
+}
+
+// pick_option clicks option index of the open list at its center, as the pointer does.
+pick_option :: proc(d: ^Driver, args: string, allocator := context.allocator) -> Reply {
+	index, valid := strconv.parse_int(strings.trim_space(args))
+	if !valid {
+		return {err = "usage: pick <index>"}
+	}
+	if !popover.is_visible(d.popover) {
+		return {err = "the popover is not visible"}
+	}
+	rect, shown := retained.menu_option_rect(&d.store, index)
+	if !shown {
+		return {err = fmt.aprintf("no option %d in an open list", index, allocator = allocator)}
+	}
+	if msg, sends := input.click(&d.store, rect.x + rect.w / 2, rect.y + rect.h / 2); sends {
+		popover.input(d.popover, msg)
+		append(&d.events, fmt.aprintf("choose widget=%s handler=%d value=%q", msg.extension_id, msg.handler, string(msg.value)))
+	}
+	return {head = "ok"}
 }
 
 // composer_line is the composer's state as one query line.

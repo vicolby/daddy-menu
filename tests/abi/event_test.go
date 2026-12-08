@@ -42,7 +42,7 @@ func TestEventRejectsMalformedInput(t *testing.T) {
 		"short payload": good[:len(good)-1],
 		"trailing":      append(append([]byte{}, good...), 0),
 		"zero kind":     append([]byte{0}, good[1:]...),
-		"unknown kind":  append([]byte{3}, good[1:]...),
+		"unknown kind":  append([]byte{99}, good[1:]...),
 	} {
 		if _, ok := abi.DecodeEvent(in); ok {
 			t.Errorf("%s: decoded", name)

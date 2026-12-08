@@ -10,6 +10,7 @@ import "../../shell/atlas"
 import "../../shell/images"
 import "../../shell/kit"
 import "../../shell/layout"
+import "../../shell/lineedit"
 import "../../shell/metal"
 import "../../shell/retained"
 import "../../shell/session"
@@ -31,9 +32,38 @@ KIT_PICTURE :: #load("../images/testdata/kit-source.png")
 KIT_WIDTH :: f32(240)
 KIT_HEIGHT :: f32(120)
 
+// Scene is a tree, and what the user did to it before the image: interact, if set, acts on the painted store, as a click
+// or a key does, and the image is the frame after.
 Scene :: struct {
-	name: string,
-	tree: []byte,
+	name:     string,
+	tree:     []byte,
+	interact: proc(s: ^retained.Store, widget: string),
+}
+
+// focus_second_field gives the field with key 3 the keyboard, with the caret inside its text and part of it selected.
+focus_second_field :: proc(s: ^retained.Store, widget: string) {
+	retained.focus_field(s, widget, 3)
+	e := retained.focused_edit(s)
+	for _ in 0 ..< 2 {
+		lineedit.run_command(e, .Move_Left)
+	}
+	for _ in 0 ..< 3 {
+		lineedit.run_command(e, .Select_Left)
+	}
+}
+
+open_first_select :: proc(s: ^retained.Store, widget: string) {
+	retained.open_menu(s, widget, 2)
+}
+
+// field_specs is a column of an empty field with a placeholder and a field with a value. Their keys are 2 and 3.
+field_specs :: proc() -> []treegen.Spec {
+	@(static) specs := [?]treegen.Spec {
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Field, parent = 0, placeholder = "Name", handler = 1, payload = {1}},
+		{key = 3, kind = .Field, parent = 0, text = "Hello world", placeholder = "Name", handler = 2, payload = {1}},
+	}
+	return specs[:]
 }
 
 // kit_scenes is the tree of every node, host state, and core banner. The tree is the caller's.
@@ -95,16 +125,34 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 				{key = 5, kind = .Image, parent = 1, text = "Stretched", image = KIT_PICTURE, fit = u32(abi.Image_Fit.Fill), mask = u32(abi.Image_Mask.Rounded), width = 48, height = 48},
 				{key = 6, kind = .Image, parent = 1, text = "Broken", image = transmute([]byte)string("not a picture"), fit = u32(abi.Image_Fit.Cover), mask = u32(abi.Image_Mask.Rounded), width = 48, height = 48},
 			}
+		case .Field:
+			specs = field_specs()
+		case .Select:
+			specs = {
+				{key = 1, kind = .Column, parent = -1},
+				{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1, payload = {1}},
+				{key = 3, kind = .Select, parent = 0, text = "A much longer choice than the select is wide enough to show", options = {"A much longer choice than the select is wide enough to show"}, handler = 2, payload = {1}},
+			}
 		case .Box, .Row, .Column, .Text, .Table_Row:
 			unreachable()
 		}
-		append(&scenes, Scene{entry.name, treegen.encode(specs)})
+		append(&scenes, Scene{name = entry.name, tree = treegen.encode(specs)})
 	}
+	append(&scenes, Scene{name = "field-focused", tree = treegen.encode(field_specs()), interact = focus_second_field})
+	append(&scenes, Scene{name = "select-open", tree = treegen.encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1, payload = {1}},
+	}), interact = open_first_select})
+	append(&scenes, Scene{name = "select-over-control", tree = treegen.encode({
+		{key = 1, kind = .Column, parent = -1},
+		{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1, payload = {1}},
+		{key = 3, kind = .Field, parent = 0, text = "Underlying field", handler = 2, payload = {1}},
+	}), interact = open_first_select})
 	for state in kit.Host_State {
-		append(&scenes, Scene{kit.HOST_STATE_NAMES[state], kit.host_tree(state, "Widget")})
+		append(&scenes, Scene{name = kit.HOST_STATE_NAMES[state], tree = kit.host_tree(state, "Widget")})
 	}
 	for banner in kit.Core_Banner {
-		append(&scenes, Scene{kit.CORE_BANNER_NAMES[banner], kit.banner_tree(banner, "the core stopped 8 times in a row")})
+		append(&scenes, Scene{name = kit.CORE_BANNER_NAMES[banner], tree = kit.banner_tree(banner, "the core stopped 8 times in a row")})
 	}
 	// A widget of the open change session carries its mark as a badge on its card.
 	for label, name in ([?]string{kit.NOT_KEPT_NEW, kit.NOT_KEPT_EDITED}) {
@@ -113,7 +161,7 @@ kit_scenes :: proc() -> (scenes: [dynamic]Scene) {
 		view, _ := abi.decode(card)
 		defer abi.destroy(view)
 		marked, _ := kit.marked_tree(view, label)
-		append(&scenes, Scene{"not-kept-new" if name == 0 else "not-kept-edited", marked})
+		append(&scenes, Scene{name = "not-kept-new" if name == 0 else "not-kept-edited", tree = marked})
 	}
 	return
 }
@@ -223,6 +271,10 @@ expect_kit_reference :: proc(t: ^testing.T, text: ^atlas.Text, scene: Scene, sca
 		return
 	}
 	testing.expectf(t, retained.paint(&store, metal.painter(&p), f32(scale)), "%s: nothing painted", scene.name)
+	if scene.interact != nil {
+		scene.interact(&store, scene.name)
+		testing.expectf(t, retained.paint(&store, metal.painter(&p), f32(scale)), "%s: the interaction painted nothing", scene.name)
+	}
 
 	pixels := make([]byte, p.width * p.height * 4)
 	defer delete(pixels)
@@ -263,5 +315,74 @@ the_kit_surface_covers_every_node_kind :: proc(t: ^testing.T) {
 			listed |= structural == kind
 		}
 		testing.expectf(t, listed, "node kind %v is in neither kit.SURFACE nor kit.STRUCTURAL", kind)
+	}
+}
+
+@(test)
+menu_pixels_occlude_the_control_beneath_in_both_appearances_and_scales :: proc(t: ^testing.T) {
+	text: atlas.Text
+	if !text_engine(t, &text) {
+		return
+	}
+	defer atlas.text_destroy(&text)
+	for scale in 1 ..= 2 {
+		for appearance in metal.Appearance {
+			p: metal.Painter
+			if !testing.expect(t, metal.init(&p, KIT_WIDTH, KIT_HEIGHT, f32(scale), &text)) {
+				return
+			}
+			defer metal.destroy(&p)
+			metal.set_appearance(&p, appearance)
+			store: retained.Store
+			retained.init(&store, layout.core_text_measurer(&text.shaper.styles), KIT_WIDTH)
+			defer retained.destroy(&store)
+			retained.set_visible(&store, true)
+			before := make([]byte, p.width * p.height * 4)
+			after := make([]byte, len(before))
+			defer delete(before)
+			defer delete(after)
+			for label, pass in ([?]string{"WWWWWWWWWWWW", ""}) {
+				encoded := treegen.encode({
+					{key = 1, kind = .Column, parent = -1},
+					{key = 2, kind = .Select, parent = 0, text = "Dark", options = {"Light", "Dark", "Auto"}, handler = 1},
+					{key = 3, kind = .Field, parent = 0, text = label, handler = 2},
+				})
+				result, _ := retained.put(&store, "form", encoded)
+				delete(encoded)
+				testing.expect_value(t, result, retained.Put_Result.Stored)
+				testing.expect(t, retained.paint(&store, metal.painter(&p), f32(scale)))
+				testing.expect(t, retained.open_menu(&store, "form", 2))
+				testing.expect(t, retained.paint(&store, metal.painter(&p), f32(scale)))
+				testing.expect(t, metal.read_pixels(&p, before if pass == 0 else after))
+			}
+			top, top_ok := retained.menu_option_rect(&store, 0)
+			bottom, bottom_ok := retained.menu_option_rect(&store, 2)
+			field, field_ok := retained.find(&store, "form", 3)
+			testing.expect(t, top_ok && bottom_ok && field_ok)
+			// The option rows are the list's interior. Their overlap with the control is where a translucent plate
+			// would show that control's label.
+			plate := layout.Rect{top.x, top.y, top.w, bottom.y + bottom.h - top.y}
+			x0 := int(max(plate.x, field.rect.x) * f32(scale))
+			y0 := int(max(plate.y, field.rect.y) * f32(scale))
+			x1 := int(min(plate.x + plate.w, field.rect.x + field.rect.w) * f32(scale))
+			y1 := int(min(plate.y + plate.h, field.rect.y + field.rect.h) * f32(scale))
+			testing.expect(t, x1 - x0 > 4 && y1 - y0 > 4, "the open list does not cover the control under it")
+			occluded := true
+			opaque := true
+			for y in y0 ..< y1 {
+				for x in x0 ..< x1 {
+					occluded = occluded && pixel(before, p.width, x, y) == pixel(after, p.width, x, y)
+					opaque = opaque && pixel(after, p.width, x, y)[3] == 255
+				}
+			}
+			testing.expect(t, occluded)
+			testing.expect(t, opaque)
+			// The plate between rows reads as a neutral card: the card fill over the opaque menu surface, worked by
+			// hand from the token table as premultiplied BGRA. Light is white at 0.6 over (0.96, 0.96, 0.97); dark is
+			// white at 0.08 over (0.17, 0.17, 0.19). An accent underlay leaves blue far above red.
+			plain := pixel(after, p.width, int((bottom.x + bottom.w - 4) * f32(scale)), int((bottom.y + bottom.h / 2) * f32(scale)))
+			expect_near(t, plain, [4]u8{252, 251, 251, 255} if appearance == .Light else [4]u8{65, 60, 60, 255})
+			testing.expectf(t, abs(int(plain[0]) - int(plain[2])) <= 8, "the open list is tinted: %v", plain)
+		}
 	}
 }

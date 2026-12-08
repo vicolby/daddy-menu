@@ -15,9 +15,11 @@ Valid_Fixture :: struct {
 // valid_fixtures is sorted by name, the order the mutation digest walks.
 valid_fixtures := [?]Valid_Fixture {
 	{"card_time", #load("testdata/valid/card_time.bin"), #load("testdata/valid/card_time.dump", string)},
+	{"field", #load("testdata/valid/field.bin"), #load("testdata/valid/field.dump", string)},
 	{"icon_button", #load("testdata/valid/icon_button.bin"), #load("testdata/valid/icon_button.dump", string)},
 	{"image", #load("testdata/valid/image.bin"), #load("testdata/valid/image.dump", string)},
 	{"root_only", #load("testdata/valid/root_only.bin"), #load("testdata/valid/root_only.dump", string)},
+	{"select", #load("testdata/valid/select.bin"), #load("testdata/valid/select.dump", string)},
 	{"table", #load("testdata/valid/table.bin"), #load("testdata/valid/table.dump", string)},
 	{"unknown_minor", #load("testdata/valid/unknown_minor.bin"), #load("testdata/valid/unknown_minor.dump", string)},
 	{"widget", #load("testdata/valid/widget.bin"), #load("testdata/valid/widget.dump", string)},
@@ -75,7 +77,7 @@ outcome :: proc(data: []byte) -> string {
 @(test)
 schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, abi.ABI_MAJOR == 1)
-	testing.expect(t, abi.ABI_MINOR == 2)
+	testing.expect(t, abi.ABI_MINOR == 3)
 	testing.expect(t, abi.ROOT_PARENT == 0xFFFFFFFF)
 	testing.expect(t, abi.TREE_HEADER_SIZE == 8)
 	testing.expect(t, abi.NODE_HEADER_SIZE == 23)
@@ -87,6 +89,8 @@ schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, u8(abi.Node_Kind.Table) == 11)
 	testing.expect(t, u8(abi.Node_Kind.Table_Row) == 12)
 	testing.expect(t, u8(abi.Node_Kind.Image) == 13)
+	testing.expect(t, u8(abi.Node_Kind.Field) == 14)
+	testing.expect(t, u8(abi.Node_Kind.Select) == 15)
 	testing.expect(t, u16(abi.Prop_Id.Columns) == 8)
 	testing.expect(t, u16(abi.Prop_Id.Header) == 9)
 	testing.expect(t, abi.COLUMN_SIZE == 7)
@@ -103,6 +107,8 @@ schema_pins :: proc(t: ^testing.T) {
 	testing.expect(t, u32(abi.Image_Fit.Contain) == 1 && u32(abi.Image_Fit.Cover) == 2 && u32(abi.Image_Fit.Fill) == 3)
 	testing.expect(t, u32(abi.Image_Mask.None) == 1 && u32(abi.Image_Mask.Rounded) == 2 && u32(abi.Image_Mask.Circle) == 3)
 	testing.expect(t, abi.IMAGE_MAX_BYTES == 128 * 1024 && abi.IMAGE_MAX_SIDE == 256)
+	testing.expect(t, u16(abi.Prop_Id.Placeholder) == 15)
+	testing.expect(t, u16(abi.Prop_Id.Options) == 16)
 	testing.expect(t, u32(abi.Icon.Refresh) == 1)
 	testing.expect(t, u16(abi.Prop_Id.Handler) == 4)
 	testing.expect(t, u32(abi.Status_State.Stale) == 4)
@@ -323,4 +329,30 @@ mutations :: proc(t: ^testing.T) {
 	got := fmt.aprintf("%016x\n", digest)
 	defer delete(got)
 	testing.expectf(t, got == mutations_sum, "digest %s, fixture %s", got, mutations_sum)
+}
+
+@(test)
+options_list_reads_back :: proc(t: ^testing.T) {
+	// count 3, then "a", "b", "h\xc3\xa9llo".
+	list := []byte{3, 0, 0, 0, 1, 0, 0, 0, 'a', 1, 0, 0, 0, 'b', 6, 0, 0, 0, 'h', 0xc3, 0xa9, 'l', 'l', 'o'}
+	testing.expect(t, abi.valid_options(list))
+	testing.expect_value(t, abi.option_count(list), 3)
+	for want, i in ([]string{"a", "b", "h\u00e9llo"}) {
+		got, ok := abi.option_at(list, i)
+		testing.expect(t, ok)
+		testing.expect_value(t, got, want)
+	}
+	_, past := abi.option_at(list, 3)
+	testing.expect(t, !past)
+	_, before := abi.option_at(list, -1)
+	testing.expect(t, !before)
+	testing.expect(t, abi.valid_options([]byte{0, 0, 0, 0}))
+	testing.expect_value(t, abi.option_count([]byte{0, 0, 0, 0}), 0)
+}
+
+@(test)
+malformed_options_are_refused :: proc(t: ^testing.T) {
+	for list in ([][]byte{{}, {1, 0}, {1, 0, 0, 0}, {2, 0, 0, 0, 1, 0, 0, 0, 'a'}, {1, 0, 0, 0, 9, 0, 0, 0, 'a'}, {1, 0, 0, 0, 1, 0, 0, 0, 0xff}, {0, 0, 0, 0, 0}, {0xff, 0xff, 0xff, 0xff}}) {
+		testing.expectf(t, !abi.valid_options(list), "%v", list)
+	}
 }

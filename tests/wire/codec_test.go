@@ -443,8 +443,10 @@ func TestGoldenWidgetMessages(t *testing.T) {
 		{"widget stopped", wire.WidgetStopped{ExtensionID: "a"}, frame(wire.KindWidgetStopped, []byte{1, 0, 0, 0, 'a'})},
 		{"widget list", wire.WidgetList{Widgets: []wire.WidgetEntry{{ExtensionID: "a"}, {ExtensionID: "bc"}}}, specWidgetList},
 		{"empty widget list", wire.WidgetList{Widgets: []wire.WidgetEntry{}}, frame(wire.KindWidgetList, []byte{0, 0, 0, 0})},
-		{"input", wire.Input{ExtensionID: "a", Handler: 0x01020304, Payload: []byte{9, 8}}, frame(wire.KindInput, []byte{1, 0, 0, 0, 'a', 4, 3, 2, 1, 2, 0, 0, 0, 9, 8})},
-		{"input without payload", wire.Input{ExtensionID: "a", Payload: []byte{}}, frame(wire.KindInput, []byte{1, 0, 0, 0, 'a', 0, 0, 0, 0, 0, 0, 0, 0})},
+		{"input", wire.Input{ExtensionID: "a", Handler: 0x01020304, Payload: []byte{9, 8}, Value: []byte{}}, frame(wire.KindInput, []byte{1, 0, 0, 0, 'a', 4, 3, 2, 1, 2, 0, 0, 0, 9, 8, 0, 0, 0, 0, 0})},
+		{"input without payload", wire.Input{ExtensionID: "a", Payload: []byte{}, Value: []byte{}}, frame(wire.KindInput, []byte{1, 0, 0, 0, 'a', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})},
+		{"text input", wire.Input{ExtensionID: "a", Handler: 1, Payload: []byte{7}, Action: wire.InputText, Value: []byte("hi")}, frame(wire.KindInput, []byte{1, 0, 0, 0, 'a', 1, 0, 0, 0, 1, 0, 0, 0, 7, 1, 2, 0, 0, 0, 'h', 'i'})},
+		{"choice input", wire.Input{ExtensionID: "a", Handler: 1, Payload: []byte{}, Action: wire.InputChoice, Value: []byte("b")}, frame(wire.KindInput, []byte{1, 0, 0, 0, 'a', 1, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 'b'})},
 		{"empty tree", wire.WidgetTree{ExtensionID: "a", Tree: []byte{}}, frame(wire.KindWidgetTree, []byte{1, 0, 0, 0, 'a', 0, 0, 0, 0})},
 	} {
 		t.Run(c.name, func(t *testing.T) {

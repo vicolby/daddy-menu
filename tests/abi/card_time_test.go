@@ -31,8 +31,8 @@ func TestCardCarriesItsTimeAsAProp(t *testing.T) {
 	if len(tree.Nodes) != 3 {
 		t.Fatalf("the time added nodes: %d", len(tree.Nodes))
 	}
-	if tree.Minor != abi.ABIMinor || abi.ABIMinor != 2 {
-		t.Fatalf("minor %d, want 2", tree.Minor)
+	if tree.Minor != abi.ABIMinor || abi.ABIMinor != 3 {
+		t.Fatalf("minor %d, want 3", tree.Minor)
 	}
 }
 

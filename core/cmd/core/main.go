@@ -372,8 +372,28 @@ func (e *earlyEvents) dispatch(ctx context.Context, m any) {
 			e.enqueue(ctx, id, abi.Event{Kind: abi.EventShown})
 		}
 	case wire.Input:
-		e.enqueue(ctx, m.ExtensionID, abi.Event{Kind: abi.EventPress, Handler: m.Handler, Payload: m.Payload})
+		if event, ok := inputEvent(m); ok {
+			e.enqueue(ctx, m.ExtensionID, event)
+		}
 	}
+}
+
+// inputEvent is the event a widget receives for the shell's input: a press, the text of a field, or the option a select
+// chose. The value is the shell's to carry and the widget's to read, so it is never logged. An action this core does
+// not know is dropped, since delivering it as a press would run a handler the user never pressed.
+func inputEvent(m wire.Input) (abi.Event, bool) {
+	event := abi.Event{Handler: m.Handler, Payload: m.Payload}
+	switch m.Action {
+	case wire.InputPress:
+		event.Kind = abi.EventPress
+	case wire.InputText:
+		event.Kind, event.Value = abi.EventInput, m.Value
+	case wire.InputChoice:
+		event.Kind, event.Value = abi.EventChange, m.Value
+	default:
+		return abi.Event{}, false
+	}
+	return event, true
 }
 
 // enqueue appends event to the widget's queue, starting its worker on first use.

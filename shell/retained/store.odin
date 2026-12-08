@@ -12,6 +12,8 @@
 // set_core_state shows a banner above the column while the core is restarting or down, and every widget keeps its last tree
 // under it. The store outlives the wire, so a restarted core's launch render replaces trees in place: its widget list
 // drops what the new core no longer has, and the banner clears once every listed widget has a launch result.
+// A field of a widget takes the keyboard on a click and edits through lineedit, and a select opens a list of its options;
+// both send their value to the widget as an input message, and neither runs a timer. See fields.odin.
 // A store is used from one thread.
 package retained
 
@@ -81,6 +83,7 @@ Entry :: struct {
 	damage:      [dynamic]layout.Rect,
 
 	launch_pending: bool,
+	fields:         [dynamic]^Field_Edit,
 }
 
 // Core_State is the store's displayed state, which can lag the supervisor's connected wire until launch completes.
@@ -138,6 +141,13 @@ Store :: struct {
 	top_painted_h: f32,
 	top_next_h:    f32,
 	top_drawn:     bool,
+
+	// sender takes the messages an edit of a field makes. focus is the field that has the keyboard, and menu the select
+	// whose options are open, each nil for none. options is scratch for the frame being built.
+	sender:        Sender,
+	focus:         ^Field_Edit,
+	menu:          ^Open_Menu,
+	options:       [dynamic]string,
 }
 
 init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
@@ -148,7 +158,11 @@ init :: proc(s: ^Store, m: layout.Measurer, width: f32) {
 }
 
 destroy :: proc(s: ^Store) {
+	drop_focus(s)
+	close_menu(s)
+	delete(s.options)
 	for e in s.order {
+		destroy_fields(e)
 		drop_next(e)
 		release(&e.latest)
 		release(&e.base)
@@ -256,6 +270,9 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 		append(&s.order, e)
 		sort_order(s)
 	}
+	if s.menu != nil && s.menu.widget == widget {
+		close_menu(s)
+	}
 	if e.armed != nil && !button_unchanged(e, view) {
 		if e.pressed != nil {
 			s.force_full = true
@@ -272,6 +289,7 @@ install :: proc(s: ^Store, widget: string, data: []byte, host: Maybe(kit.Host_St
 	}
 	e.host = host
 	e.pending = true
+	sync_fields(s, e, view)
 	invalidate(s)
 	return .Stored, {}
 }
@@ -337,6 +355,10 @@ set_core_state :: proc(s: ^Store, state: Core_State, reason := "") -> bool {
 		for e in s.order {
 			e.armed, e.pressed = nil, nil
 		}
+		end_input(s)
+		for e in s.order {
+			destroy_fields(e)
+		}
 	}
 	s.core = state
 	s.awaiting_launch_list = state != .Connected
@@ -392,6 +414,9 @@ core_state :: proc(s: ^Store) -> Core_State {
 // remove drops widget and its tree, and clears where it was painted in the next frame.
 remove :: proc(s: ^Store, widget: string) -> bool {
 	e := s.entries[widget] or_return
+	if (s.focus != nil && s.focus.widget == widget) || (s.menu != nil && s.menu.widget == widget) {
+		end_input(s)
+	}
 	if e.has_base {
 		vacated := e.base_layout.nodes[0].rect
 		vacated.y += e.y
@@ -404,6 +429,7 @@ remove :: proc(s: ^Store, widget: string) -> bool {
 			break
 		}
 	}
+	destroy_fields(e)
 	drop_next(e)
 	release(&e.latest)
 	release(&e.base)
@@ -596,6 +622,9 @@ set_visible :: proc(s: ^Store, visible: bool) {
 		}
 	}
 	s.visible = visible
+	if !visible {
+		end_input(s)
+	}
 	s.force_full = visible
 	invalidate(s)
 }
@@ -613,6 +642,7 @@ set_width :: proc(s: ^Store, width: f32) {
 	if s.width == next {
 		return
 	}
+	close_menu(s)
 	s.width = next
 	for e in s.order {
 		e.painted = false
@@ -628,6 +658,7 @@ set_height :: proc(s: ^Store, height: f32) {
 	if s.height == next {
 		return
 	}
+	close_menu(s)
 	s.height = next
 	s.force_full = true
 	invalidate(s)
@@ -635,11 +666,13 @@ set_height :: proc(s: ^Store, height: f32) {
 
 // scroll_by moves the column of widgets delta points further along, so a positive delta shows what is below. It moves
 // only while a window is visible and only as far as the column reaches past the window's bottom edge, keeping an inset
-// under the last widget. It reports whether the column moved, and a frame is due when it did.
+// under the last widget. It closes an open list first and reports whether the column moved. Closing the list can leave
+// damage when the column stays put, and that damage still needs a frame.
 scroll_by :: proc(s: ^Store, delta: f32) -> bool {
 	if !s.visible || delta != delta {
 		return false
 	}
+	close_menu(s)
 	// The user moves the column from what the window shows, so a marked widget no longer holds it.
 	delete(s.reveal)
 	s.reveal = ""
@@ -658,6 +691,7 @@ scroll_by :: proc(s: ^Store, delta: f32) -> bool {
 // set_top puts region above the column of widgets, in place of the one there. A zero Top has none. The next frame lays
 // the column out below it and paints it.
 set_top :: proc(s: ^Store, region: Top) {
+	close_menu(s)
 	s.top = region
 	s.top_dirty = true
 	invalidate(s)
@@ -666,6 +700,7 @@ set_top :: proc(s: ^Store, region: Top) {
 // top_changed tells the store the region above the column draws differently, or has another height, so the next frame
 // paints it, and the column under it too when its height changed.
 top_changed :: proc(s: ^Store) {
+	close_menu(s)
 	s.top_dirty = true
 	invalidate(s)
 }

@@ -66,6 +66,16 @@ FIELD_STATUS_GAP :: f32(4)
 CARET_WIDTH :: f32(1)
 MARKED_UNDERLINE :: f32(1)
 
+// A field or select a widget places: its width before a row gives it more, and the chevron at the right of a select.
+FIELD_MIN_WIDTH :: f32(96)
+ICON_GLYPH_CHEVRON :: "▾"
+
+// A select's open list of options: the inset of its rows from its edge, the padding above and below a row's text, and
+// the gap between the select and the list.
+MENU_INSET :: f32(4)
+MENU_ROW_PADDING_Y :: f32(4)
+MENU_GAP :: f32(4)
+
 // The Keep/Undo bar under the composer: the gap between its rows.
 BAR_ROW_GAP :: f32(2)
 
@@ -115,6 +125,8 @@ Role :: enum u8 {
 	Text_On_Accent,
 	Card,
 	Card_Border,
+	// Menu is the opaque surface under a select's open list, so the list hides what it covers and still reads as a card.
+	Menu,
 	Badge,
 	Button,
 	Button_Pressed,
@@ -142,6 +154,7 @@ COLORS := [Appearance][Role]Color {
 		.Text_On_Accent          = {1, 1, 1, 1},
 		.Card                    = {1, 1, 1, 0.6},
 		.Card_Border             = {0, 0, 0, 0.08},
+		.Menu                    = {0.96, 0.96, 0.97, 1},
 		.Badge                   = {0.35, 0.4, 0.5, 0.18},
 		.Button                  = ACCENT,
 		.Button_Pressed          = {0.04, 0.27, 0.65, 1},
@@ -161,6 +174,7 @@ COLORS := [Appearance][Role]Color {
 		.Text_On_Accent          = {1, 1, 1, 1},
 		.Card                    = {1, 1, 1, 0.08},
 		.Card_Border             = {1, 1, 1, 0.1},
+		.Menu                    = {0.17, 0.17, 0.19, 1},
 		.Badge                   = {0.6, 0.65, 0.8, 0.24},
 		.Button                  = ACCENT,
 		.Button_Pressed          = {0.04, 0.27, 0.65, 1},

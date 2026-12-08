@@ -49,7 +49,10 @@ frame :: proc(s: ^Store, list: ^draw.Draw_List, scale: f32 = 1) -> bool {
 		}
 		column, bounded := column_rect(s, s.top_next_h)
 		for e in s.order {
-			emit_entry(e, list.damage[:], list, column if bounded else nil, s.pictures)
+			emit_entry(s, e, list.damage[:], list, column if bounded else nil)
+		}
+		if menu, _, open := menu_view(s); open && touches(menu.rect, list.damage[:]) {
+			kit.emit_menu(s.m, menu, list)
 		}
 		s.counters.frames += 1
 		s.counters.ops += len(list.ops)
@@ -122,6 +125,23 @@ prepare :: proc(s: ^Store) {
 	for e, i in s.order {
 		h := layout_of(e).nodes[0].rect.h
 		e.next_y = y
+		if s.menu != nil && s.menu.widget == e.id {
+			nodes := layout_of(e).nodes
+			at, found := node_index(current(e).view, s.menu.key)
+			next_anchor: layout.Rect
+			placed := !e.pending && found && at < len(nodes)
+			if placed {
+				next_anchor = nodes[at].rect
+				next_anchor.y += e.next_y
+			}
+			if menu, anchor, open := menu_view(s); open && (!placed || next_anchor != anchor) {
+				add_damage(s, menu.rect, column, bounded)
+				add_damage(s, anchor, column, bounded)
+				drop_menu(s)
+			} else if !placed {
+				drop_menu(s)
+			}
+		}
 		pressed_changed := false
 		if key, armed := e.armed.?; armed {
 			pressed: Maybe(u64)
@@ -499,7 +519,7 @@ commit :: proc(s: ^Store) {
 
 // emit_entry appends the ops of every node of e that touches damage, cut to column when the column is bounded.
 @(private)
-emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, column: Maybe(layout.Rect), pictures: ^images.Cache) {
+emit_entry :: proc(s: ^Store, e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, column: Maybe(layout.Rect)) {
 	view := current(e).view
 	tree := layout_of(e)
 	for node, i in view.nodes {
@@ -514,8 +534,14 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 				button = .Pressed
 			}
 		}
+		if node.kind == .Select && s.menu != nil && s.menu.widget == e.id && s.menu.key == node.key {
+			button = .Open
+		}
 		first := len(list.ops)
-		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i), pictures)
+		if node.kind == .Field {
+			emit_field(s, e, view, node, rect, list)
+		}
+		kit.emit(view, node, rect, placed.lead, list, button, kit.separated(view, i), s.pictures)
 		clip := rect
 		if c, bounded := column.?; bounded {
 			clip = intersect(rect, c)
@@ -525,6 +551,8 @@ emit_entry :: proc(e: ^Entry, damage: []layout.Rect, list: ^draw.Draw_List, colu
 				case draw.Quad:
 					o.clip = intersect(o.clip.? or_else c, c)
 				case draw.Image:
+					o.clip = intersect(o.clip.? or_else c, c)
+				case draw.Glyph_Run:
 					o.clip = intersect(o.clip.? or_else c, c)
 				}
 			}

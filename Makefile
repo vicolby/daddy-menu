@@ -63,7 +63,8 @@ endif
 ifeq ($(ODIN_PKGS),)
 	@echo "odin: no sources, skip"
 else
-	@for p in $(ODIN_PKGS); do odin test $$p $(ODIN_VET) || exit 1; done
+	@mkdir -p build
+	@for p in $(ODIN_PKGS); do odin test $$p $(ODIN_VET) -out:build/test-$$(printf '%s' $$p | tr / -) || exit 1; done
 endif
 
 build: check-toolchain

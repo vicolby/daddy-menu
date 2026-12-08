@@ -36,7 +36,7 @@ A widget shown in its own always-visible shell window outside the popover, drawi
 _Avoid_: desktop widget
 
 **Composer**:
-The popover's text field, where the user writes the plain-English request that starts a turn, and the status line under it.
+The request field at the top of the popover, where the user writes the plain-English request that starts a turn, and the status line under it.
 _Avoid_: chat box, prompt input
 
 ### Extensions

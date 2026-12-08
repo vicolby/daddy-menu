@@ -29,9 +29,10 @@ import (
 // ABIMajor and ABIMinor are the view tree version this package speaks.
 // Minor 1 added the icon button kind and the icon prop.
 // Minor 2 added the time prop of a card, the table and table row kinds and the columns and header props, and the image kind with the image, fit, mask, width, and height props.
+// Minor 3 added the field and select kinds and the placeholder and options props.
 const (
 	ABIMajor uint16 = 1
-	ABIMinor uint16 = 2
+	ABIMinor uint16 = 3
 )
 
 // RootParent is the parent index of the root node.
@@ -85,6 +86,12 @@ const (
 	// the accessible label and is never drawn. PropImage must hold at least one byte; an image with no bytes is
 	// rejected. Bytes that are present and do not decode as PNG or JPEG draw a placeholder, not an error.
 	KindImage
+	// KindField is a single-line text input the shell owns. PropText is its value and PropPlaceholder is shown while it is empty.
+	// The user's edits reach the widget as EventInput events carrying the whole value.
+	KindField
+	// KindSelect is a choice among the strings of PropOptions, with PropText as the current choice.
+	// A choice reaches the widget as an EventChange event carrying the chosen option.
+	KindSelect
 )
 
 // PropType is the type of one prop value.
@@ -128,6 +135,10 @@ const (
 	// The box shrinks, keeping its proportions, to the width its parent has.
 	PropWidth
 	PropHeight
+	// PropPlaceholder is the string a field shows while its value is empty.
+	PropPlaceholder
+	// PropOptions is a select's choices, as an options list: count:u32 then count of (len:u32 UTF-8).
+	PropOptions
 )
 
 // The image limits, which the shell and the SDK share.
@@ -307,6 +318,8 @@ const (
 	// DecodeInvalidImage is an image without a PropWidth and PropHeight inside 1 to ImageMaxSide, with no PropImage
 	// bytes or more than ImageMaxBytes of them, or any PropFit or PropMask value this version does not know.
 	DecodeInvalidImage
+	// DecodeInvalidOptions is a PropOptions value that is not a well-formed options list of valid UTF-8 strings.
+	DecodeInvalidOptions
 )
 
 // Scalar is a fixed-size field type.
@@ -409,6 +422,8 @@ var kindDefs = []KindDef{
 	{Name: "Table", Value: KindTable},
 	{Name: "TableRow", Value: KindTableRow},
 	{Name: "Image", Value: KindImage},
+	{Name: "Field", Value: KindField, Interactive: true},
+	{Name: "Select", Value: KindSelect, Interactive: true},
 }
 
 var propDefs = []PropDef{
@@ -426,6 +441,8 @@ var propDefs = []PropDef{
 	{Name: "Mask", ID: PropMask, Type: TypeU32},
 	{Name: "Width", ID: PropWidth, Type: TypeU32},
 	{Name: "Height", ID: PropHeight, Type: TypeU32},
+	{Name: "Placeholder", ID: PropPlaceholder, Type: TypeString},
+	{Name: "Options", ID: PropOptions, Type: TypeBytes},
 }
 
 var errorDefs = []Member{
@@ -445,6 +462,7 @@ var errorDefs = []Member{
 	{Name: "InvalidTime", Value: uint64(DecodeInvalidTime)},
 	{Name: "InvalidTable", Value: uint64(DecodeInvalidTable)},
 	{Name: "InvalidImage", Value: uint64(DecodeInvalidImage)},
+	{Name: "InvalidOptions", Value: uint64(DecodeInvalidOptions)},
 }
 
 // ViewTreeSchema is the view tree encoding the generator and the Go codec share.

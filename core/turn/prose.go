@@ -13,10 +13,10 @@ var (
 	blockMarker = regexp.MustCompile(`^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
 	fence       = regexp.MustCompile("^\\s*(?:```|~~~)")
 	link        = regexp.MustCompile(`!?\[([^\]]*)\]\([^)\s]*\)`)
-	strong      = regexp.MustCompile(`\*\*(\S(?:.*?\S)?)\*\*`)
-	strongLine  = regexp.MustCompile(`(^|[^\w])__(\S(?:.*?\S)?)__($|[^\w])`)
-	strike      = regexp.MustCompile(`~~(\S(?:.*?\S)?)~~`)
-	emphasis    = regexp.MustCompile(`(^|[^\w*])\*(\S(?:[^*]*?\S)?)\*($|[^\w*])`)
+	strong      = regexp.MustCompile(`\*\*(\S(?:.*?\S)??)\*\*`)
+	strongLine  = regexp.MustCompile(`(^|[^\w])__(\S(?:.*?\S)??)__($|[^\w])`)
+	strike      = regexp.MustCompile(`~~(\S(?:.*?\S)??)~~`)
+	emphasis    = regexp.MustCompile(`(^|[^\w*])\*(\S(?:[^*]*?\S)??)\*($|[^\w*])`)
 )
 
 // prose is text written in Markdown as the plain text it reads as.
@@ -65,9 +65,21 @@ func inline(line string) string {
 func markup(text string) string {
 	text = link.ReplaceAllString(text, "$1")
 	text = strong.ReplaceAllString(text, "$1")
-	text = strongLine.ReplaceAllString(text, "$1$2$3")
+	text = bounded(strongLine, text)
 	text = strike.ReplaceAllString(text, "$1")
-	return emphasis.ReplaceAllString(text, "$1$2$3")
+	return bounded(emphasis, text)
+}
+
+// bounded drops every span re matches, where re also matches the character on each side of the span. Matches do not
+// overlap, so a span that shares its leading character with the previous span's trailing one is dropped on a later pass.
+func bounded(re *regexp.Regexp, text string) string {
+	for {
+		next := re.ReplaceAllString(text, "$1$2$3")
+		if next == text {
+			return text
+		}
+		text = next
+	}
 }
 
 // run is the length of the run of c that s starts with.

@@ -381,6 +381,8 @@ func TestAgentTextReachesTheStatusAsPlainProse(t *testing.T) {
 		{"- Reads `**/*.go` with `a_b_c`", "Reads **/*.go with a_b_c"},
 		{"1. Shows 5 * 3 = 15 for top_mem_view", "Shows 5 * 3 = 15 for top_mem_view"},
 		{"> Quoted ``code with ` tick``", "Quoted code with ` tick"},
+		{"*Moon* *phase* and __a__ __b__", "Moon phase and a b"},
+		{"**Moon** **phase** and ~~a~~ ~~b~~", "Moon phase and a b"},
 	}
 	var script []string
 	for _, c := range cases {

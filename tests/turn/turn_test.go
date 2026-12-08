@@ -388,6 +388,9 @@ func TestAgentTextReachesTheStatusAsPlainProse(t *testing.T) {
 		{"2 ** 10 = 1024 and 3 ** 2", "2 ** 10 = 1024 and 3 ** 2"},
 		{"Matches **/*.go files", "Matches **/*.go files"},
 		{"Edited src/**/*.ts", "Edited src/**/*.ts"},
+		{"Matches **/*.go and src/**/*.ts files", "Matches **/*.go and src/**/*.ts files"},
+		{"Copied src/*/a.go and lib/*/b.go", "Copied src/*/a.go and lib/*/b.go"},
+		{"**Note:** see *docs/* and **src/**", "Note: see docs/ and src/"},
 		{"Rules ____ and ~~~~ and ***bold italic***", "Rules ____ and ~~~~ and bold italic"},
 	}
 	var script []string

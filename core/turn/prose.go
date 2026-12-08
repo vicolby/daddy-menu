@@ -10,15 +10,16 @@ import (
 // The agent writes Markdown, and the status line is plain text, so prose keeps the agent's words and drops the syntax
 // around them. It covers what a short progress note uses: block markers at the start of a line (headings, list items,
 // quotes, code fences), code spans, links, and emphasis. Code span contents are kept verbatim, and markers that are not
-// emphasis, such as the * in 5 * 3 or the _ in top_mem, are left alone.
+// emphasis, such as the * in 5 * 3 or the _ in top_mem, are left alone. A star with a slash on its outer side, or an
+// opening star followed by a slash, is path or glob syntax, as in src/*/a.go or **/*.go, so it is not emphasis either.
 var (
 	blockMarker = regexp.MustCompile(`^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
 	fence       = regexp.MustCompile("^\\s*(?:```|~~~)")
 	link        = regexp.MustCompile(`!?\[([^\]]*)\]\([^)\s]*\)`)
-	strong      = regexp.MustCompile(`\*\*([^\s*](?:.*?[^\s*])??)\*\*`)
+	strong      = regexp.MustCompile(`(^|[^/])\*\*([^\s*/](?:.*?[^\s*])??)\*\*($|[^/])`)
 	strongLine  = regexp.MustCompile(`(^|[^\w])__([^\s_](?:.*?[^\s_])??)__($|[^\w])`)
 	strike      = regexp.MustCompile(`~~([^\s~](?:.*?[^\s~])??)~~`)
-	emphasis    = regexp.MustCompile(`(^|[^\w*])\*([^\s*](?:[^*]*?[^\s*])??)\*($|[^\w*])`)
+	emphasis    = regexp.MustCompile(`(^|[^\w*/])\*([^\s*/](?:[^*]*?[^\s*])??)\*($|[^\w*/])`)
 	hole        = regexp.MustCompile(holeStart + `\d+` + holeEnd)
 )
 
@@ -96,7 +97,7 @@ func inline(line string) string {
 // markup drops links and emphasis from text whose code spans are held out.
 func markup(text string) string {
 	text = link.ReplaceAllString(text, "$1")
-	text = strong.ReplaceAllString(text, "$1")
+	text = bounded(strong, text)
 	text = bounded(strongLine, text)
 	text = strike.ReplaceAllString(text, "$1")
 	return bounded(emphasis, text)

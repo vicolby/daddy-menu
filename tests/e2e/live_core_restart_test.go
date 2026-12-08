@@ -29,6 +29,7 @@ const (
 //	restarted    back, with the banner gone
 //	down         killed on every restart until the supervisor gives up, with the recovery text above the last tree
 func TestLiveCoreRestart(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
 	}
@@ -102,7 +103,7 @@ func TestLiveCoreRestart(t *testing.T) {
 				}
 				popover("close")
 				cmd.Process.Kill()
-				l.waitEnd(hangGuard)
+				l.waitEnd(hangGuard())
 				name := "log-" + run.last + "-" + appearance + ".txt"
 				if err := os.WriteFile(filepath.Join(evidence, name), []byte(strings.Join(l.seen, "\n")+"\n"), 0o644); err != nil {
 					t.Fatal(err)

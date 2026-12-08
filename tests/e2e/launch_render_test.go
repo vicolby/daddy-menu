@@ -18,6 +18,7 @@ import (
 
 // Exercise production startup, including seeding, real TinyGo builds, and transport.
 func TestCoreLaunchRendersAllWidgetsWithoutInputAndResendsOnRestart(t *testing.T) {
+	t.Parallel()
 	bin := startupCoreBinary(t)
 	home := shortTemp(t)
 	coldModuleCache(home)

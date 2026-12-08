@@ -6,6 +6,7 @@ import (
 )
 
 func TestLogsWaitForAllAcceptsEitherStartupOrder(t *testing.T) {
+	t.Parallel()
 	const failure = "core: launch render: unavailable"
 	const visibility = "core: popover visible=false"
 	patterns := []string{`^core: popover visible=false$`, `^core: launch render: `}

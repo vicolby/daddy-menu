@@ -61,7 +61,7 @@ func composerLine(d *driver) string {
 // waitComposer polls until the composer's line contains want.
 func waitComposer(t *testing.T, d *driver, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	line := ""
 	for time.Now().Before(deadline) {
 		if line = composerLine(d); strings.Contains(line, want) {
@@ -76,7 +76,7 @@ func waitComposer(t *testing.T, d *driver, want string) string {
 // waitFile blocks until the fake agent has created path.
 func waitFile(t *testing.T, path string) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(path); err == nil {
 			return
@@ -92,10 +92,10 @@ func startComposer(t *testing.T) *driver {
 	return startComposerIn(t, shortTemp(t))
 }
 
-// startComposerIn is startComposer with the given HOME.
-func startComposerIn(t *testing.T, home string) *driver {
+// startComposerIn is startComposer with the given HOME, and env added to the app's environment.
+func startComposerIn(t *testing.T, home string, env ...string) *driver {
 	t.Helper()
-	_, l, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t))
+	_, l, d := startDriverIn(t, home, append([]string{fakeAgentEnv + "=" + fakeAgent(t)}, env...)...)
 	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
 	l.waitFor(`^core: popover visible=false$`)
 	if reply := d.do("open-popover"); reply != "ok" {
@@ -105,6 +105,7 @@ func startComposerIn(t *testing.T, home string) *driver {
 }
 
 func TestTheComposerSubmitsATurnAndShowsItRunAndChangeTheWorkspace(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	scratch := shortTemp(t)
 	started, release := filepath.Join(scratch, "started"), filepath.Join(scratch, "release")
@@ -152,6 +153,7 @@ func TestTheComposerSubmitsATurnAndShowsItRunAndChangeTheWorkspace(t *testing.T)
 }
 
 func TestTheComposerSaysSoWhenATurnChangedNothing(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	d.do("type text Looked around and found nothing to do")
 	if reply := d.do("submit"); reply != "ok sent" {
@@ -172,6 +174,7 @@ func TestTheComposerSaysSoWhenATurnChangedNothing(t *testing.T) {
 }
 
 func TestTheComposerShowsASanitizedReasonWhenATurnFails(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	d := startComposerIn(t, home)
 	// The agent's error names a file under the person's home directory, which the core must not pass on.
@@ -201,6 +204,7 @@ func TestTheComposerShowsASanitizedReasonWhenATurnFails(t *testing.T) {
 }
 
 func TestTheComposerReportsASubmitTheCoreWillNotStart(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	d.do("type write NOTES.md hello")
 	d.do("submit")
@@ -217,6 +221,7 @@ func TestTheComposerReportsASubmitTheCoreWillNotStart(t *testing.T) {
 }
 
 func TestTheComposerEditsLikeATextFieldAndTakesAnInputMethodsText(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	for _, step := range []struct{ command, want string }{
 		{"type add a clock", `text="add a clock" caret=11 selection=11,11`},
@@ -241,6 +246,7 @@ func TestTheComposerEditsLikeATextFieldAndTakesAnInputMethodsText(t *testing.T) 
 // TestReleaseCoreIgnoresTheFakeAgent checks that a core built without the devtrigger tag runs turns with the real agent
 // whatever DM_FAKE_AGENT says, so the scripted agent cannot be reached outside a development build.
 func TestReleaseCoreIgnoresTheFakeAgent(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "")
 	home := shortTemp(t)
 	marker := filepath.Join(shortTemp(t), "ran")
@@ -289,6 +295,7 @@ func composerFieldHeight(t *testing.T, d *driver) float64 {
 }
 
 func TestTheComposerWrapsAndGrowsThenScrollsAtSixLines(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	initial := composerFieldHeight(t, d)
 	d.do("type " + strings.Repeat("a", 70))
@@ -310,6 +317,7 @@ func TestTheComposerWrapsAndGrowsThenScrollsAtSixLines(t *testing.T) {
 }
 
 func TestTheComposerPreservesPastedLinesAndLineBreakThenSubmitsUnchanged(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	path := filepath.Join(shortTemp(t), "prompt")
 	text := "  prompt " + path + "\r\ntext first\u2028soft line\u2029paragraph\rmore text\n\ntext second  "
@@ -340,6 +348,7 @@ func TestTheComposerPreservesPastedLinesAndLineBreakThenSubmitsUnchanged(t *test
 }
 
 func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	d := startComposerIn(t, home)
 	scratch := shortTemp(t)
@@ -403,6 +412,7 @@ func TestStopCancelsTheAgentAndLeavesPartialWidgetChangesUndoable(t *testing.T) 
 }
 
 func TestTheCappedComposerCanScrollWithoutMovingTheCaret(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	text := "first line\n" + strings.Repeat("middle line\n", 12) + "last line"
 	d.do("paste " + strconv.Quote(text))
@@ -425,6 +435,7 @@ func TestTheCappedComposerCanScrollWithoutMovingTheCaret(t *testing.T) {
 }
 
 func TestComposerArrowKeysNavigateAndSelectVisualLines(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	d.do("paste " + strconv.Quote("first\nsecond\nthird"))
 	d.do("selector moveUp:")
@@ -442,6 +453,7 @@ func TestComposerArrowKeysNavigateAndSelectVisualLines(t *testing.T) {
 }
 
 func TestComposerWrappingKeepsGraphemesWhole(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	first := strings.Repeat("a", 44) + " \u0301"
 	d.do("paste " + strconv.Quote(first+"z"))
@@ -468,7 +480,8 @@ func TestComposerWrappingKeepsGraphemesWhole(t *testing.T) {
 }
 
 func TestNativeComposerReturnKeys(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "odin", "run", "./testdata/composer-native", "-vet", "-strict-style", "-out:"+filepath.Join(t.TempDir(), "composer-native"))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -477,6 +490,7 @@ func TestNativeComposerReturnKeys(t *testing.T) {
 }
 
 func TestComposerLineCommandsKeepUnrelatedLines(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	d.do("paste " + strconv.Quote("abc\ndef"))
 	d.do("selector deleteToBeginningOfLine:")
@@ -495,6 +509,7 @@ func TestComposerLineCommandsKeepUnrelatedLines(t *testing.T) {
 }
 
 func TestComposerMaximumPasteRemainsResponsive(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	start := time.Now()
 	if reply := d.do("paste " + strconv.Quote(strings.Repeat("a\n", 32768))); reply != "ok" {
@@ -510,6 +525,7 @@ func TestComposerMaximumPasteRemainsResponsive(t *testing.T) {
 }
 
 func TestComposerWordCommandsRespectMultilineSeparators(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	for _, separator := range []string{"\n", "\r\n", "\r", "\t", "\u2028", "\u2029"} {
 		text := "abc" + separator + "def"
@@ -545,6 +561,7 @@ func TestComposerWordCommandsRespectMultilineSeparators(t *testing.T) {
 }
 
 func TestComposerRetainedBreaksAgreeAcrossLayoutAndParagraphCommands(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	initial := composerFieldHeight(t, d)
 	for _, separator := range []string{"\r", "\n", "\r\n", "\u2028", "\u2029"} {

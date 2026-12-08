@@ -23,6 +23,7 @@ func composerIdle(t *testing.T, d *driver) {
 }
 
 func TestTypingPastingAndCompositionWhileASelectIsOpenDoNotReachTheComposer(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	sel := formNode(t, d, abi.KindSelect, 0)
 	if got := d.do("click " + formWidget + " " + sel); got != "ok" {
@@ -68,6 +69,7 @@ func TestTypingPastingAndCompositionWhileASelectIsOpenDoNotReachTheComposer(t *t
 }
 
 func TestWheelingOutsideASelectClosesItAndRepaints(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	sel := formNode(t, d, abi.KindSelect, 0)
 	d.do("click " + formWidget + " " + sel)
@@ -94,6 +96,7 @@ func TestWheelingOutsideASelectClosesItAndRepaints(t *testing.T) {
 }
 
 func TestEnterOnAnUndrawnSelectOptionDoesNotChooseIt(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	options := make([]string, 20)
 	for i := range options {

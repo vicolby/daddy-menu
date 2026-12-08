@@ -41,6 +41,7 @@ func counterV2(version string) string {
 }
 
 func TestSavingAWidgetSourceSwapsRendersAndDeliversShownOnAFreshInstance(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounterV1)
 	reg := r.start()
@@ -61,6 +62,7 @@ func TestSavingAWidgetSourceSwapsRendersAndDeliversShownOnAFreshInstance(t *test
 }
 
 func TestASwapOfOneWidgetLeavesTheOthersAlone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modOneV1)
 	r.install(modTwoV1)
@@ -75,6 +77,7 @@ func TestASwapOfOneWidgetLeavesTheOthersAlone(t *testing.T) {
 }
 
 func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounterV1)
 	reg := r.start()
@@ -122,6 +125,7 @@ func TestABrokenEditKeepsTheOldInstanceServingWithTheSanitizedErrorOnItsCard(t *
 }
 
 func TestAFailedEditThenAnotherFailureReplacesTheNoticeAndOneFixClearsIt(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounterV1)
 	reg := r.start()
@@ -145,6 +149,7 @@ func TestAFailedEditThenAnotherFailureReplacesTheNoticeAndOneFixClearsIt(t *test
 }
 
 func TestAnEditThatBuildsButCannotRenderKeepsTheOldInstanceServing(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounterV1)
 	reg := r.start()
@@ -159,6 +164,7 @@ func TestAnEditThatBuildsButCannotRenderKeepsTheOldInstanceServing(t *testing.T)
 }
 
 func TestAWidgetWhoseFirstBuildFailedGetsItsTreeOnceTheSourceIsFixed(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.extension("late", brokenSource)
 	reg := r.start()
@@ -174,6 +180,7 @@ func TestAWidgetWhoseFirstBuildFailedGetsItsTreeOnceTheSourceIsFixed(t *testing.
 }
 
 func TestAWidgetWithNoOldInstanceGetsTheErrorCardWhenItsEditFails(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.extension("late", brokenSource)
 	reg := r.start()
@@ -187,6 +194,7 @@ func TestAWidgetWithNoOldInstanceGetsTheErrorCardWhenItsEditFails(t *testing.T) 
 }
 
 func TestANewExtensionDirectoryBecomesAWidgetThatIsShown(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounterV1)
 	reg := r.start()
@@ -206,6 +214,7 @@ func TestANewExtensionDirectoryBecomesAWidgetThatIsShown(t *testing.T) {
 }
 
 func TestADeletedExtensionDirectoryRemovesItsWidget(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounterV1)
 	reg := r.start()
@@ -227,6 +236,7 @@ func TestADeletedExtensionDirectoryRemovesItsWidget(t *testing.T) {
 }
 
 func TestAChangeToAnExtensionThatIsNotRunningIsIgnored(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -236,6 +246,7 @@ func TestAChangeToAnExtensionThatIsNotRunningIsIgnored(t *testing.T) {
 }
 
 func TestSwapAfterCloseFails(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	reg.Close()
@@ -258,6 +269,7 @@ func (r *rig) swapQuiet(reg *registry.Registry, mods ...watcher.Module) {
 }
 
 func TestSwappingTheServerModuleDeliversShownSoTheViewFetchesThroughTheNewCode(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFeed)
 	reg := r.start()
@@ -271,6 +283,7 @@ func TestSwappingTheServerModuleDeliversShownSoTheViewFetchesThroughTheNewCode(t
 }
 
 func TestABrokenServerEditKeepsTheOldServerServingAndTheErrorOnTheWidgetsCard(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFeed)
 	reg := r.start()
@@ -306,6 +319,7 @@ func TestABrokenServerEditKeepsTheOldServerServingAndTheErrorOnTheWidgetsCard(t 
 }
 
 func TestSwappingAServerThatNeverRanBuildsBeforeTheNextInvoke(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	// The view has no shown fetch here, so the server is only instantiated by a press.
 	r.install(modFeedNoShown)
@@ -321,6 +335,7 @@ func TestSwappingAServerThatNeverRanBuildsBeforeTheNextInvoke(t *testing.T) {
 }
 
 func TestABrokenEditToANeverRunServerShowsTheSanitizedErrorOnSave(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFeedNoShown)
 	reg := r.start()
@@ -450,6 +465,7 @@ func TestCancelingAServerSwapStopsCompilationAndKeepsTheOldView(t *testing.T) {
 }
 
 func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	releaseOld := sync.OnceFunc(func() { close(release) })
@@ -525,6 +541,7 @@ func TestASwapAndFirstInvokeShareTheServerCompilation(t *testing.T) {
 }
 
 func TestASharedEditDoesNotInventAServerForAViewOnlyWidget(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFeedValue)
 	reg := r.start()
@@ -537,6 +554,7 @@ func TestASharedEditDoesNotInventAServerForAViewOnlyWidget(t *testing.T) {
 }
 
 func TestNewWidgetsValidateTheirServersBeforeShown(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, reason string
 		module       moduleFixture
@@ -581,6 +599,7 @@ func TestNewWidgetsValidateTheirServersBeforeShown(t *testing.T) {
 }
 
 func TestAnUnlistedNewWidgetValidatesItsServerDuringReconciliation(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -599,6 +618,7 @@ func TestAnUnlistedNewWidgetValidatesItsServerDuringReconciliation(t *testing.T)
 }
 
 func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		start      moduleFixture
@@ -673,6 +693,7 @@ func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
 }
 
 func TestServerNoticesUpdateWhileTheViewShowsAnErrorCard(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFeed)
 	reg := r.start()

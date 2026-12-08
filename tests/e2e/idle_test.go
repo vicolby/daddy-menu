@@ -88,7 +88,7 @@ func startIdleApp(t *testing.T, extra ...string) *idleApp {
 // waitTrees polls until the core has delivered a real tree for each widget.
 func (a *idleApp) waitTrees(widgets ...string) {
 	a.t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		summary := strings.Join(a.d.query("tree-summary"), "\n")
 		ready := true
@@ -109,7 +109,7 @@ func (a *idleApp) waitTrees(widgets ...string) {
 func (a *idleApp) waitFixtureAnswer() {
 	a.t.Helper()
 	const want = "answer=hello from server to popover #1"
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	got := ""
 	for time.Now().Before(deadline) {
 		if got = textWithPrefix(a.t, a.d, idleFixture, "answer="); got == want {
@@ -221,6 +221,7 @@ func (a *idleApp) requireIdle(stage string) {
 }
 
 func TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses(t *testing.T) {
+	t.Parallel()
 	app := startIdleApp(t)
 	d := app.d
 
@@ -264,7 +265,7 @@ func TestTheAppIsIdleAfterLaunchAfterATurnAndAfterThePopoverCloses(t *testing.T)
 // waitShellCounter polls until the shell's counter reaches at least want.
 func waitShellCounter(t *testing.T, app *idleApp, name string, want int) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	got := 0
 	for time.Now().Before(deadline) {
 		if got = app.snapshot().counters[name]; got >= want {
@@ -278,6 +279,7 @@ func waitShellCounter(t *testing.T, app *idleApp, name string, want int) {
 // A polling timer in either process is exactly what the idle test exists to catch, so each runs once with one injected
 // into a test build of that process and the idle check must report it.
 func TestTheIdleCheckCatchesAPollingTimerInEitherProcess(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ process, env string }{{"shell", shellPollEnv}, {"core", corePollEnv}} {
 		t.Run(c.process, func(t *testing.T) {
 			app := startIdleApp(t, c.env+"=10")
@@ -294,6 +296,7 @@ func TestTheIdleCheckCatchesAPollingTimerInEitherProcess(t *testing.T) {
 // A release core serves no counters and runs no polling timer whatever the environment says, so neither dev hook
 // can be reached outside a development build.
 func TestReleaseCoreIgnoresTheCountersAndPollHooks(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "")
 	counters := filepath.Join(shortTemp(t), "c")
 	_, _, client, _ := startStartupCore(t, bin, shortTemp(t), coreCountersEnv+"="+counters, corePollEnv+"=1")

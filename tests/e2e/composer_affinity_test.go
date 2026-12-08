@@ -10,6 +10,7 @@ import (
 // edit is rejected. The fixed 7-point advance gives 46 characters on the first
 // row of the 360-point driver. A downstream jump would paint at (18, 27).
 func TestComposerStationaryEditsKeepTheClickedWrapRow(t *testing.T) {
+	t.Parallel()
 	for _, edit := range []struct {
 		name, command   string
 		size, remaining int
@@ -50,6 +51,7 @@ func TestComposerStationaryEditsKeepTheClickedWrapRow(t *testing.T) {
 }
 
 func TestComposerUpCrossesShortWrappedRowsAndTheScrollEdge(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	d.do("paste " + strconv.Quote(strings.Repeat("a", 40)+" "+strings.Repeat("b", 10)+" "+strings.Repeat("c", 40)))
 	for _, caret := range []string{"52", "40"} {

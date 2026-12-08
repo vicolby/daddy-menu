@@ -86,6 +86,7 @@ func states(t *testing.T, msgs []any, id string) []string {
 }
 
 func TestLaunchDeliversShownOnceAfterTheFirstRender(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounter)
 	r.start()
@@ -98,6 +99,7 @@ func TestLaunchDeliversShownOnceAfterTheFirstRender(t *testing.T) {
 }
 
 func TestPressReachesOnEventAndTheNewTreeIsSent(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounter)
 	reg := r.start()
@@ -116,6 +118,7 @@ func TestPressReachesOnEventAndTheNewTreeIsSent(t *testing.T) {
 }
 
 func TestEventThatChangesNothingSendsNothing(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounter)
 	reg := r.start()
@@ -130,6 +133,7 @@ func TestEventThatChangesNothingSendsNothing(t *testing.T) {
 }
 
 func TestInputForAnUnknownOrTextOnlyWidgetIsIgnored(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modPlain)
 	reg := r.start()
@@ -146,6 +150,7 @@ func TestInputForAnUnknownOrTextOnlyWidgetIsIgnored(t *testing.T) {
 }
 
 func TestShownIsDeliveredOnEveryPopoverOpen(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounter)
 	r.install(modPlain)
@@ -167,6 +172,7 @@ func TestShownIsDeliveredOnEveryPopoverOpen(t *testing.T) {
 }
 
 func TestNewWidgetGetsShownAfterItsFirstRender(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounter)
 	reg := r.start()
@@ -189,6 +195,7 @@ func TestNewWidgetGetsShownAfterItsFirstRender(t *testing.T) {
 }
 
 func TestCutOffViewIgnoresInputUntilShownThenGetsAFreshInstance(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounter)
 	reg := r.start()
@@ -223,6 +230,7 @@ func TestCutOffViewIgnoresInputUntilShownThenGetsAFreshInstance(t *testing.T) {
 }
 
 func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modCounter)
 	reg := r.start()
@@ -265,6 +273,7 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 }
 
 func TestLaunchSettlementsProgressIndependently(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modAlphaCounter)
 	r.install(modBetaCounter)
@@ -595,7 +604,19 @@ exec %q "$@"
 	}
 }
 
+// Each round waits out a hard deadline, so the 32 rounds race on 8 registries side by side, 4 rounds each. Every round
+// after a registry's first races against a widget recovered by shown.
 func TestSyncRacingWithCutOffDoesNotRestartTheWidget(t *testing.T) {
+	t.Parallel()
+	for i := range 8 {
+		t.Run(fmt.Sprint("registry-", i), func(t *testing.T) {
+			t.Parallel()
+			testSyncRacingWithCutOff(t, 4)
+		})
+	}
+}
+
+func testSyncRacingWithCutOff(t *testing.T, rounds int) {
 	r := newRig(t)
 	r.install(modCounter)
 	var mu sync.Mutex
@@ -608,7 +629,7 @@ func TestSyncRacingWithCutOffDoesNotRestartTheWidget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	for round := 0; round < 32; round++ {
+	for round := range rounds {
 		mu.Lock()
 		messages = nil
 		mu.Unlock()
@@ -654,6 +675,7 @@ func TestSyncRacingWithCutOffDoesNotRestartTheWidget(t *testing.T) {
 }
 
 func TestPendingDeliveriesCannotResurrectARemovedWidget(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []abi.EventKind{abi.EventPress, abi.EventShown} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
 			r := newRig(t)

@@ -344,9 +344,23 @@ esac
 	if err := os.WriteFile(filepath.Join(bin, "hdiutil"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The backoff between tries is recorded rather than slept, so the test checks the schedule without waiting it out.
+	if err := os.WriteFile(filepath.Join(bin, "sleep"), []byte("#!/bin/sh\necho \"$1\" >> \"$DMG_SLEEPS\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("DMG_ATTEMPTS", filepath.Join(dir, "n"))
+	t.Setenv("DMG_SLEEPS", filepath.Join(dir, "sleeps"))
 	dmg := filepath.Join(dir, "out.dmg")
+	assertBackoff := func() {
+		t.Helper()
+		if sleeps, err := os.ReadFile(filepath.Join(dir, "sleeps")); err != nil || string(sleeps) != "2\n4\n6\n" {
+			t.Fatalf("backoff = %q, err=%v; want 2, 4, and 6 seconds between the four tries", sleeps, err)
+		}
+		if err := os.Remove(filepath.Join(dir, "sleeps")); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	t.Setenv("FAILS", "3")
 	out := mustRun(t, "release/make-dmg.sh", app, "Daddy Menu", dmg)
@@ -359,6 +373,7 @@ esac
 	if attempts, err := os.ReadFile(filepath.Join(dir, "n")); err != nil || string(attempts) != "4\n" {
 		t.Fatalf("create attempts = %q, err=%v; want recovery on attempt 4", attempts, err)
 	}
+	assertBackoff()
 
 	if err := os.Remove(filepath.Join(dir, "n")); err != nil {
 		t.Fatal(err)
@@ -371,6 +386,7 @@ esac
 	if attempts, err := os.ReadFile(filepath.Join(dir, "n")); err != nil || string(attempts) != "4\n" {
 		t.Fatalf("create attempts = %q, err=%v; want the fixed budget of 4", attempts, err)
 	}
+	assertBackoff()
 }
 
 func TestVerificationDetachesRejectedImages(t *testing.T) {

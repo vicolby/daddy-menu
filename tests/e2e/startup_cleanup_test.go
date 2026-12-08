@@ -12,6 +12,7 @@ import (
 )
 
 func TestStartupCleanupLetsTheCoreCancelItsBuild(t *testing.T) {
+	t.Parallel()
 	tinygo, err := exec.LookPath("tinygo")
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +60,7 @@ exec "$DM_REAL_TINYGO" "$@"
 			if err != nil {
 				t.Fatal(err)
 			}
-		case <-time.After(hangGuard):
+		case <-time.After(hangGuard()):
 			t.Fatal("build never reached the barrier")
 		}
 	})

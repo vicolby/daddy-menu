@@ -38,6 +38,7 @@ func imageLines(t *testing.T, lines []string) []imageLine {
 // An image node's bytes are decoded by the real shell, drawn into its box with the fit and mask the widget asked for, and
 // a picture that is not an image is drawn as a placeholder plate, through the real shell, core, and Wasm module.
 func TestImageNodeIsDecodedByTheShellAndDrawnWithItsFitAndMask(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "imagecard")
 	_, l, d := startDriverIn(t, home)
@@ -46,7 +47,7 @@ func TestImageNodeIsDecodedByTheShellAndDrawnWithItsFitAndMask(t *testing.T) {
 
 	var lines []string
 	var images []imageLine
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for len(images) < 2 && time.Now().Before(deadline) {
 		lines = drawLines(t, d)
 		images = imageLines(t, lines)

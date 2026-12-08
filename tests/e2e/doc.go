@@ -11,6 +11,13 @@
 // first build, vendored dependencies, seeding itself) calls coldModuleCache(home) before it launches, and the core builds
 // from scratch.
 //
+// # Parallel tests
+//
+// Every test runs with t.Parallel, each against its own HOME and app processes, because most of a test is waiting on
+// the app. A test therefore never changes the test process's environment or working directory: what one launch needs,
+// such as holdFirstWatchedServerBuild's TinyGo wrapper, goes to that launch as env. Shared setup (the bundle, the
+// prebuilt modules, the guards) is built once and guarded for concurrent use.
+//
 // # Scheduling on loaded runners
 //
 // Functional tests use devtrigger builds with DM_TEST_WASM_DEADLINE to give

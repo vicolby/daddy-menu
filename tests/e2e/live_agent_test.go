@@ -28,10 +28,11 @@ const livePumpGuard = 2 * time.Minute
 // server action must build and appear with the server's answer, and Undo must remove it again.
 // Run it with DADDY_MENU_TEST_LIVE_AGENT=1 and -timeout 25m on a machine where `claude` is signed in.
 func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(liveAgentEnv) == "" {
 		t.Skipf("set %s=1 to run the real Claude Code CLI", liveAgentEnv)
 	}
-	budget := hangGuard + liveTurnGuard + 3*livePumpGuard
+	budget := hangGuard() + liveTurnGuard + 3*livePumpGuard
 	if deadline, ok := t.Deadline(); ok {
 		if left := time.Until(deadline); left < budget {
 			t.Fatalf("the test deadline is %s away, sooner than the %s this run may wait; pass -timeout 25m", left, budget)
@@ -132,7 +133,7 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 		}
 	}
 
-	pump(hangGuard, func(any) bool { return slices.Contains(ui.widgets, "starter") && ui.trees["starter"] != nil })
+	pump(hangGuard(), func(any) bool { return slices.Contains(ui.widgets, "starter") && ui.trees["starter"] != nil })
 	if err := client.Send(wire.Visibility{Visible: true}); err != nil {
 		t.Fatal(err)
 	}

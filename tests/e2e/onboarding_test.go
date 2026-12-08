@@ -3,6 +3,7 @@ package e2e_test
 import "testing"
 
 func TestFreshOnboardingDescribesTheAlreadyOpenComposer(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	waitForStarter(t, d)
 	requireDrawn(t, d, "Ask for a widget")
@@ -21,6 +22,7 @@ func TestFreshOnboardingDescribesTheAlreadyOpenComposer(t *testing.T) {
 
 // Issue 72: onboarding belongs to an empty workspace, not below a person's widgets.
 func TestOnboardingDisappearsAfterAKeptWidgetAndStaysGoneOnRelaunch(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	t.Run("fresh then kept", func(t *testing.T) {
 		d := startComposerIn(t, home)

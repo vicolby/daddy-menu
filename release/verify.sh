@@ -80,11 +80,12 @@ grep -Fq "Identifier=$BUNDLE_ID.core" <<<"$CORE_SIG" || fail "the core signature
 # under a minimal environment with only the bundle on PATH, and report the pinned versions.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 pinned() { awk -v n="$1" '$1 == n {print $3}' "$ROOT/toolchain/pins.txt"; }
+MACHO=$("$(dirname "$0")/macho.sh" "$TOOLS")
 while IFS= read -r exe; do
   test "$(lipo -archs "$exe")" = "arm64" || fail "$exe is $(lipo -archs "$exe"), want arm64"
   codesign --verify --strict "$exe" 2>/dev/null || fail "$exe is not validly signed"
-done < <(find "$TOOLS" -type f -exec file -N {} + | sed -En 's/^(.*): Mach-O .*(executable|dynamically linked shared library).*/\1/p')
-if find "$TOOLS" -type f -exec file -N {} + | grep -q "Mach-O.*x86_64"; then fail "the bundled toolchain holds an x86_64 binary"; fi
+done < <(sed -En 's/^(.*): Mach-O .*(executable|dynamically linked shared library).*/\1/p' <<<"$MACHO")
+if grep -q "Mach-O.*x86_64" <<<"$MACHO"; then fail "the bundled toolchain holds an x86_64 binary"; fi
 TOOL_PATH="$TOOLS/tinygo/bin:$TOOLS/go/bin:$TOOLS/binaryen/bin:/usr/bin:/bin"
 TOOL_HOME="$WORK/toolhome"
 mkdir -p "$TOOL_HOME"

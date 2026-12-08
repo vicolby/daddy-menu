@@ -19,6 +19,7 @@ import (
 // wrong behavior is the core compiling anyway, or drawing a module whose source no longer matches the cache.
 
 func TestSeededHomeDrawsTheStarterFromThePrebuiltModule(t *testing.T) {
+	t.Parallel()
 	logPath, env := tinygoShim(t)
 	home := shortTemp(t)
 	_, l, d := startDriverIn(t, home, env...)
@@ -48,6 +49,7 @@ func TestSeededHomeDrawsTheStarterFromThePrebuiltModule(t *testing.T) {
 }
 
 func TestColdHomesCompileIntoTheSharedCompilerCache(t *testing.T) {
+	t.Parallel()
 	var resolved []string
 	var targets []string
 	for range 2 {
@@ -101,6 +103,7 @@ func TestColdHomesCompileIntoTheSharedCompilerCache(t *testing.T) {
 }
 
 func TestAChangedModuleIsCompiledInsteadOfTheSeededOne(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	dir := installUserView(t, home, "label", "Original label")
 	prepareHome(t, append(os.Environ(), "HOME="+home))
@@ -148,6 +151,7 @@ func TestAChangedModuleIsCompiledInsteadOfTheSeededOne(t *testing.T) {
 }
 
 func TestAnUncompilableModuleIsLeftForTheCore(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	workspace := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
 	set, err := seed.Defaults()
@@ -403,6 +407,7 @@ func cacheEntries(t *testing.T, dir string) int {
 // A launch path that runs before any other test has built the bundle must still share the run's compiler cache, not a
 // directory relative to the working tree. Run alone with -run to cover the case where nothing built the bundle first.
 func TestPrepareHomeSharesTheRunsCompilerCacheWhenItRunsFirst(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	prepareHome(t, []string{"HOME=" + home})
 	target, err := os.Readlink(filepath.Join(home, "Library", "Caches"))
@@ -422,6 +427,7 @@ func TestPrepareHomeSharesTheRunsCompilerCacheWhenItRunsFirst(t *testing.T) {
 // The stand-in sits in the checkout's build directory, outside the process temp directory. The oracle is that tree:
 // afterwards it still holds only the marker file. A wrong prepareHome adds .daddy-menu/cache/modules or Library/Caches.
 func TestPrepareHomeLeavesANonTempHomeUntouched(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs(filepath.Join("..", "..", "build"))
 	if err != nil {
 		t.Fatal(err)

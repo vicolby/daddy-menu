@@ -385,6 +385,10 @@ func TestAgentTextReachesTheStatusAsPlainProse(t *testing.T) {
 		{"**Moon** **phase** and ~~a~~ ~~b~~", "Moon phase and a b"},
 		{"See [`prose.go`](core/turn/prose.go), **`weather/`** and *`x`*", "See prose.go, weather/ and x"},
 		{"Keeps `[*a*](_b_)` and `**`", "Keeps [*a*](_b_) and **"},
+		{"2 ** 10 = 1024 and 3 ** 2", "2 ** 10 = 1024 and 3 ** 2"},
+		{"Matches **/*.go files", "Matches **/*.go files"},
+		{"Edited src/**/*.ts", "Edited src/**/*.ts"},
+		{"Rules ____ and ~~~~ and ***bold italic***", "Rules ____ and ~~~~ and bold italic"},
 	}
 	var script []string
 	for _, c := range cases {

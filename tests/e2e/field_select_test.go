@@ -3,6 +3,8 @@ package e2e_test
 import (
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -248,9 +250,13 @@ func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.
 		t.Fatalf("an open list is not idle: %s", strings.Join(v, "; "))
 	}
 
+	d.do("selector cancelOperation:")
 	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
 	d.do("key select-all")
 	d.do("compose y")
+	if got := d.query("field"); len(got) == 0 {
+		t.Fatal("the field does not have the keyboard")
+	}
 	sent := len(eventLines(d, "input "))
 	d.do("close-popover")
 	if got := d.query("field"); len(got) != 0 {
@@ -260,13 +266,59 @@ func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.
 		t.Fatalf("closing the popover sent the composition (%d messages, was %d)", got, sent)
 	}
 	d.do("open-popover")
+	if line := d.query("composer")[0]; !strings.Contains(line, `text=""`) {
+		t.Fatalf("the field's composition reached the composer: %s", line)
+	}
+
+	d.do("click " + formWidget + " " + formNode(t, d, abi.KindSelect, 0))
+	if got := d.query("menu"); len(got) != 3 {
+		t.Fatalf("the list did not open: %q", got)
+	}
+	choices := len(eventLines(d, "choose "))
+	d.do("close-popover")
+	d.do("open-popover")
 	if got := d.query("menu"); len(got) != 0 {
 		t.Fatalf("the list came back open: %q", got)
 	}
-	if line := d.query("composer")[0]; !strings.Contains(line, "text=\"\"") {
-		t.Logf("composer %s", line)
+	if got := len(eventLines(d, "choose ")); got != choices {
+		t.Fatalf("closing the popover chose an option (%d messages, was %d)", got, choices)
 	}
-	_ = fmt.Sprint
+}
+
+// An open list takes Enter even while a turn runs and the composer refuses edits, as a person's key binding does.
+func TestEnterChoosesFromAnOpenListWhileATurnRuns(t *testing.T) {
+	home := shortTemp(t)
+	installFixture(t, home, "form")
+	_, l, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t))
+	l.waitFor(`shell: connected to core`)
+	d.do("open-popover")
+	waitForm(t, d, "name=Ada city= theme=Light events=0")
+	scratch := shortTemp(t)
+	started, release := filepath.Join(scratch, "started"), filepath.Join(scratch, "release")
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o644) })
+	if got := d.do("type signal " + started + " ; wait " + release); got != "ok" {
+		t.Fatal(got)
+	}
+	if got := d.do("submit"); got != "ok sent" {
+		t.Fatal(got)
+	}
+	waitFile(t, started)
+	waitComposer(t, d, "state=running")
+	if got := d.do("key newline"); got != "ok ignored" {
+		t.Fatalf("Enter edited the composer under a running turn: %s", got)
+	}
+
+	d.do("click " + formWidget + " " + formNode(t, d, abi.KindSelect, 0))
+	if got := d.do("key move-down"); got != "ok" {
+		t.Fatal(got)
+	}
+	if got := d.do("key newline"); got != "ok" {
+		t.Fatalf("Enter on an open list during a turn: %s", got)
+	}
+	if got := d.query("menu"); len(got) != 0 {
+		t.Fatalf("Enter left the list open: %q", got)
+	}
+	waitForm(t, d, "theme=Dark events=1")
 }
 
 func TestALongSelectKeepsEveryOptionReachable(t *testing.T) {

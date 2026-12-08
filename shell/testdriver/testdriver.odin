@@ -597,7 +597,7 @@ press_key :: proc(d: ^Driver, args: string, allocator := context.allocator) -> R
 		if spelled != name {
 			continue
 		}
-		if retained.focused_edit(&d.store) == nil && command != .Submit && !composer.editable(&d.composer) && is_edit(command) {
+		if !retained.menu_open(&d.store) && retained.focused_edit(&d.store) == nil && command != .Submit && !composer.editable(&d.composer) && is_edit(command) {
 			return {head = "ok ignored"}
 		}
 		textroute.command(route(d), command)

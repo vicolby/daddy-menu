@@ -23,6 +23,7 @@ func glyphRow(frame, text string) (float64, bool) {
 }
 
 func TestWheelingOverTheWidgetsScrollsATallColumnIntoView(t *testing.T) {
+	t.Parallel()
 	_, _, d := startDriver(t)
 	waitForStarter(t, d)
 	rows := make([]view.Node, 30)
@@ -65,6 +66,7 @@ func TestWheelingOverTheWidgetsScrollsATallColumnIntoView(t *testing.T) {
 }
 
 func TestAWidgetATurnCreatesScrollsIntoViewWhenTheColumnIsScrolledPastIt(t *testing.T) {
+	t.Parallel()
 	d := startComposerIn(t, shortTemp(t))
 	rows := make([]view.Node, 30)
 	for i := range rows {

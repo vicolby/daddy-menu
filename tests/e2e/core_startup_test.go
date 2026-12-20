@@ -56,7 +56,7 @@ func startStartupCore(t *testing.T, bin, home string, env ...string) (*exec.Cmd,
 		case <-done:
 			// Some tests deliberately kill the core or provoke a protocol error.
 			// They own the exit-status assertion; cleanup only waits for reaping.
-		case <-time.After(hangGuard):
+		case <-time.After(hangGuard()):
 			cmd.Process.Kill()
 			<-done
 			t.Error("core did not exit after closing its wire")
@@ -91,7 +91,7 @@ func startupReceive(t *testing.T, client *wireclient.Client) any {
 			t.Fatal(r.err)
 		}
 		return r.msg
-	case <-time.After(hangGuard):
+	case <-time.After(hangGuard()):
 		client.Close()
 		<-done
 		t.Fatal("core did not send a launch message")
@@ -100,6 +100,7 @@ func startupReceive(t *testing.T, client *wireclient.Client) any {
 }
 
 func TestCoreStartupKeepsWireAfterLocalFailure(t *testing.T) {
+	t.Parallel()
 	bin := startupCoreBinary(t)
 	for _, blocked := range []string{"state", "workspace"} {
 		t.Run(blocked, func(t *testing.T) {
@@ -135,6 +136,7 @@ func TestCoreStartupKeepsWireAfterLocalFailure(t *testing.T) {
 }
 
 func TestCoreStartupCancelsBuildsWhenWireEnds(t *testing.T) {
+	t.Parallel()
 	bin := startupCoreBinary(t)
 	tinygo, err := exec.LookPath("tinygo")
 	if err != nil {
@@ -173,7 +175,7 @@ exec "$DM_REAL_TINYGO" "$@"
 				}
 				ticker := time.NewTicker(10 * time.Millisecond)
 				defer ticker.Stop()
-				guard := time.After(hangGuard)
+				guard := time.After(hangGuard())
 				for pid == 0 {
 					data, err := os.ReadFile(started)
 					if err == nil {
@@ -226,6 +228,7 @@ exec "$DM_REAL_TINYGO" "$@"
 }
 
 func TestCoreStartupRendersStarterWhileHandlingInput(t *testing.T) {
+	t.Parallel()
 	cmd, l, client, _ := startStartupCore(t, startupCoreBinary(t), shortTemp(t))
 	if err := client.Send(wire.Visibility{Visible: true}); err != nil {
 		t.Fatal(err)

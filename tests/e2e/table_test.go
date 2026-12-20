@@ -16,13 +16,14 @@ const (
 // width, text follows its column's alignment and truncation, the header is set in the title style, and a hairline in the
 // card border color sits on the top edge of every row but the first.
 func TestTableLaysOutColumnsAndSeparatesRows(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "tablecard")
 	_, l, d := startDriverIn(t, home)
 	l.waitFor(`shell: connected to core`)
 	d.do("open-popover")
 	var lines []string
-	for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(hangGuard()); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if lines = drawLines(t, d); strings.Contains(strings.Join(lines, "\n"), `"Seats"`) {
 			break
 		}

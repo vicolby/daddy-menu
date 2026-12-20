@@ -43,7 +43,7 @@ func textWithPrefix(t *testing.T, d *driver, widget, prefix string) string {
 // waitCounter polls until the counter's status line is want.
 func waitCounter(t *testing.T, d *driver, want string) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	got := ""
 	for time.Now().Before(deadline) {
 		if got = counterText(t, d); got == want {
@@ -89,6 +89,7 @@ func click(t *testing.T, d *driver, label string) {
 // This test drives the real shell, the real core, and a Wasm view module through the test driver: a click on a kit
 // button reaches on_event, and the re-rendered tree comes back and is drawn.
 func TestAClickReachesOnEventAndTheNewTreeIsDrawn(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "counter")
 	_, l, d := startDriverIn(t, home)
@@ -108,7 +109,7 @@ func TestAClickReachesOnEventAndTheNewTreeIsDrawn(t *testing.T) {
 	if got := counterOf(t, d, "core_messages") - before; got != 1 {
 		t.Fatalf("a click took %d core messages, want one new tree", got)
 	}
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for counterOf(t, d, "painted_frames") == frames && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -118,6 +119,7 @@ func TestAClickReachesOnEventAndTheNewTreeIsDrawn(t *testing.T) {
 }
 
 func TestACutOffViewIgnoresInputAndIsReinstantiatedOnTheNextShown(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "counter")
 	_, l, d := startDriverIn(t, home)
@@ -131,7 +133,7 @@ func TestACutOffViewIgnoresInputAndIsReinstantiatedOnTheNextShown(t *testing.T) 
 
 	click(t, d, "Hang")
 	l.waitFor(`^registry: counter: on_event stopped responding`)
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for !containsLine(d.query("tree-summary counter"), "host=Stopped_Responding") && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}

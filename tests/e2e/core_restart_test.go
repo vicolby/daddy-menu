@@ -17,7 +17,7 @@ const coreRestartBackoff = "DM_TEST_BACKOFF_MS=1500,600000"
 // waitCoreState polls the driver until the shell's view of the core is want.
 func waitCoreState(t *testing.T, d *driver, want string) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if d.do("core-state") == "ok "+want {
 			return
@@ -43,7 +43,7 @@ func killCore(t *testing.T, l *logs) int {
 // waitDrawn polls the draw list until it holds want, and returns it.
 func waitDrawn(t *testing.T, d *driver, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if list := drawn(d); drawListContains(list, want) {
 			return list
@@ -85,6 +85,7 @@ func drawListContains(list, want string) bool {
 func drawn(d *driver) string { return strings.Join(d.query("draw-list"), "\n") }
 
 func TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t, coreRestartBackoff)
 	waitForStarter(t, d)
 	tree, err := view.Finish(view.Card("Build", view.Text("passing")))
@@ -120,6 +121,7 @@ func TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState(t *testing.T) {
 }
 
 func TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t, "DM_TEST_BACKOFF_MS=300,600000")
 	waitForStarter(t, d)
 	stale, err := view.Finish(view.Card("Stale", view.Text("stale starter")))
@@ -154,6 +156,7 @@ func TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState(t *t
 }
 
 func TestACoreThatKeepsDyingEndsDownWithHowToRecover(t *testing.T) {
+	t.Parallel()
 	cmd, l, d := startDriver(t, "DM_TEST_BACKOFF_MS=10,80")
 	waitForStarter(t, d)
 	d.do("open-popover")

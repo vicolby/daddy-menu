@@ -117,7 +117,7 @@ func installServerProbe(t *testing.T, home, id, view, server string) string {
 
 func waitProbe(t *testing.T, d *driver, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	got := ""
 	for time.Now().Before(deadline) {
 		got = textWithPrefix(t, d, "probe", "probe ")
@@ -167,7 +167,7 @@ func startProbe(t *testing.T, home string) (*logs, *driver) {
 	cmd, l, d := startDriverIn(t, home)
 	t.Cleanup(func() {
 		cmd.Process.Kill()
-		l.waitEnd(hangGuard)
+		l.waitEnd(hangGuard())
 		t.Logf("product log:\n%s", strings.Join(l.seen, "\n"))
 	})
 	l.waitFor(`shell: connected to core`)
@@ -183,6 +183,7 @@ func probeDrawing(t *testing.T, d *driver, want string) {
 }
 
 func TestServerRoutingOrderingAndResponsiveViewThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installServerProbe(t, home, "backend", probeView("", "", "", ""), serverProbeServer)
 	installServerProbe(t, home, "probe", probeView("", `
@@ -204,6 +205,7 @@ func TestServerRoutingOrderingAndResponsiveViewThroughShell(t *testing.T) {
 }
 
 func TestServerDeadlineFailsQueueAndNextInvokeRecoversThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installServerProbe(t, home, "probe", probeView("", `
 		if step == 1 { ctx.Invoke("count", nil) }
@@ -230,6 +232,7 @@ func TestServerDeadlineFailsQueueAndNextInvokeRecoversThroughShell(t *testing.T)
 }
 
 func TestServerTrapFailsQueueAndNextInvokeRecoversThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installServerProbe(t, home, "probe", probeView("", `
 		if step == 1 { ctx.Invoke("panic", nil); ctx.Invoke("echo", nil); ctx.Invoke("echo", nil) } else { ctx.Invoke("count", nil) }
@@ -243,6 +246,7 @@ func TestServerTrapFailsQueueAndNextInvokeRecoversThroughShell(t *testing.T) {
 }
 
 func TestIllegalViewInvokesAreStoppedThroughShell(t *testing.T) {
+	t.Parallel()
 	for _, export := range []string{"render", "on_message"} {
 		t.Run(export, func(t *testing.T) {
 			home := shortTemp(t)
@@ -263,6 +267,7 @@ func TestIllegalViewInvokesAreStoppedThroughShell(t *testing.T) {
 }
 
 func TestClosedViewDiscardsServerResultThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installServerProbe(t, home, "probe", probeView(`ctx.Invoke("echo", []byte("shown"))`, `ctx.Invoke("slow", nil)`, "", ""), serverProbeServer)
 	l, d := startProbe(t, home)
@@ -282,6 +287,7 @@ func TestClosedViewDiscardsServerResultThroughShell(t *testing.T) {
 }
 
 func TestRemovedExtensionStopsServerQueueThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	backend := installServerProbe(t, home, "backend", probeView("", "", "", ""), serverProbeServer)
 	installServerProbe(t, home, "probe", probeView("", `ctx.InvokeExtension("backend", "hang", nil); ctx.InvokeExtension("backend", "echo", nil); ctx.InvokeExtension("backend", "count", nil)`, "", ""), "")
@@ -298,7 +304,7 @@ func TestRemovedExtensionStopsServerQueueThroughShell(t *testing.T) {
 	d.do("open-popover")
 	t.Cleanup(func() {
 		cmd.Process.Kill()
-		l.waitEnd(hangGuard)
+		l.waitEnd(hangGuard())
 		t.Logf("product log:\n%s", strings.Join(l.seen, "\n"))
 	})
 	pressProbe(t, d, "Run")
@@ -320,6 +326,7 @@ func TestRemovedExtensionStopsServerQueueThroughShell(t *testing.T) {
 }
 
 func TestServerFailuresAreVisibleAndSanitizedThroughShell(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, press, server, want, drawn string
 	}{
@@ -348,6 +355,7 @@ func TestServerFailuresAreVisibleAndSanitizedThroughShell(t *testing.T) {
 }
 
 func TestServerLogAndClockThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installServerProbe(t, home, "probe", probeView("", `ctx.Invoke("now", nil)`, "", ""), serverProbeServer)
 	l, d := startProbe(t, home)
@@ -363,6 +371,7 @@ func TestServerLogAndClockThroughShell(t *testing.T) {
 }
 
 func TestModuleImportTablesStaySeparateThroughShell(t *testing.T) {
+	t.Parallel()
 	t.Run("view-cannot-import-server-clock", func(t *testing.T) {
 		home := shortTemp(t)
 		source := strings.Replace(serverProbeView, `"fmt"`, `"fmt"; "github.com/vicolby/daddy-menu/sdk/server"`, 1)
@@ -371,7 +380,7 @@ func TestModuleImportTablesStaySeparateThroughShell(t *testing.T) {
 		_, l, d := startDriverIn(t, home)
 		l.waitFor(`shell: connected to core`)
 		d.do("open-popover")
-		deadline := time.Now().Add(hangGuard)
+		deadline := time.Now().Add(hangGuard())
 		reason := ""
 		for time.Now().Before(deadline) {
 			reason = textWithPrefix(t, d, "probe", "Could not start")
@@ -402,6 +411,7 @@ func forbidden(ep, en, ap, an, ip, n uint32) uint32
 }
 
 func TestLiveServerResultAfterPopoverOpens(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
 	}
@@ -432,7 +442,7 @@ func TestLiveServerResultAfterPopoverOpens(t *testing.T) {
 	popover("capture", filepath.Join(evidence, "server-result-reopen.png"))
 	popover("close")
 	cmd.Process.Kill()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := os.WriteFile(filepath.Join(evidence, "server-native.log"), []byte(strings.Join(l.seen, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

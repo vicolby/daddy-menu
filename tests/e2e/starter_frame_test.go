@@ -26,7 +26,7 @@ func counterOf(t *testing.T, d *driver, name string) int {
 // waitForStarter polls until the core has delivered the starter widget's real tree, while the popover stays closed.
 func waitForStarter(t *testing.T, d *driver) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		for _, line := range d.query("tree-summary") {
 			if strings.Contains(line, "widget=starter ") && strings.Contains(line, "host=nil") {
@@ -48,6 +48,7 @@ func dropCoreWidgets(t *testing.T, d *driver) {
 }
 
 func TestTheFirstFrameAfterOpenHasTheStarterAndNeededNoCoreMessage(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
 	waitForStarter(t, d)
@@ -74,6 +75,7 @@ func TestTheFirstFrameAfterOpenHasTheStarterAndNeededNoCoreMessage(t *testing.T)
 }
 
 func TestTheShellDrawsHostStatesInAWidgetsPlace(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
 	waitForStarter(t, d)

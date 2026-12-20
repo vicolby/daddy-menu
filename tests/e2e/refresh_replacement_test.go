@@ -30,6 +30,7 @@ func installExistingRefreshCard(t *testing.T, home string) {
 // An existing usage card must lose its full-width text button and gain the
 // requested secondary-colored refresh icon. This rejects a capability-only change.
 func TestExistingRefreshControlBecomesCardCornerIcon(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installExistingRefreshCard(t, home)
 	_, _, d := startDriverIn(t, home)
@@ -75,6 +76,7 @@ func TestExistingRefreshControlBecomesCardCornerIcon(t *testing.T) {
 // Captures the real native popover for the newly authored and existing controls.
 // This uses only a disposable HOME and never changes the desktop appearance.
 func TestLiveRefreshCardAppearance(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 for the real native popover")
 	}
@@ -113,7 +115,7 @@ func TestLiveRefreshCardAppearance(t *testing.T) {
 			}
 			popover("close")
 			cmd.Process.Kill()
-			l.waitEnd(hangGuard)
+			l.waitEnd(hangGuard())
 			if err := os.WriteFile(filepath.Join(evidence, name+"-native-log.txt"), []byte(strings.Join(l.seen, "\n")+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}

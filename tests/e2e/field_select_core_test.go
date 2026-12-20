@@ -31,6 +31,7 @@ func formState(t *testing.T, raw []byte) string {
 // Input the shell sends for a field edit and a select choice reaches the widget as an input or change event that
 // carries the value, and the widget's next tree shows it. A press keeps arriving as a press.
 func TestFieldEditAndSelectChoiceReachTheWidgetWithTheirValue(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "devtrigger")
 	home := shortTemp(t)
 	installFixture(t, home, "form")

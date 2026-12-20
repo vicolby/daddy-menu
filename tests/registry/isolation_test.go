@@ -92,6 +92,7 @@ func waitFor(t *testing.T, what string, ch <-chan struct{}) {
 // A hung shown handler in one widget must not delay a sibling's first tree, nor the launch render's return, so the
 // sibling takes input at once.
 func TestHungShownHandlerDoesNotDelayASiblingAtLaunch(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modHung)
 	r.install(modSibling)
@@ -165,6 +166,7 @@ func TestHungShownHandlerDoesNotDelayASiblingAtLaunch(t *testing.T) {
 // A later Sync runs a new hung widget beside a new healthy one without holding the registry for either: the healthy
 // tree arrives, a running widget keeps taking input and visibility, and another Sync is not blocked behind it.
 func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modRunning)
 	g := newGate(r, "hung")
@@ -229,6 +231,7 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 // A canceled context does not end Settle before the in-flight shown tails finish, and the next Sync still publishes
 // a new widget.
 func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modHung)
 	g := newGate(r, "hung")

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -20,8 +22,17 @@ import (
 
 var (
 	fixtureDir string
-	buildOnce  sync.Map
+	// testdataDir is absolute, so tests that change the working directory cannot move it.
+	testdataDir string
+	// fixtures holds every testdata module, built together on first use, or why it did not build.
+	fixtures     map[string]builtFixture
+	fixturesOnce sync.Once
 )
+
+type builtFixture struct {
+	wasm []byte
+	err  error
+}
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "exthost-fixtures-")
@@ -29,31 +40,65 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	fixtureDir = dir
+	if testdataDir, err = filepath.Abs("testdata"); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
 
-// fixture builds testdata/<name> the way the builder builds a module, once per test run.
+// buildFixtures builds every module under testdata the way the builder builds one. The builds are independent, so they
+// run side by side instead of one at a time inside the tests that first use them.
+func buildFixtures() map[string]builtFixture {
+	built := map[string]builtFixture{}
+	entries, err := os.ReadDir(testdataDir)
+	if err != nil {
+		panic(err)
+	}
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		sem = make(chan struct{}, runtime.GOMAXPROCS(0))
+	)
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			out := filepath.Join(fixtureDir, name+".wasm")
+			var f builtFixture
+			cmd := exec.Command("tinygo", "build", "-target=wasip1", "-buildmode=c-shared", "-no-debug", "-o", out, ".")
+			cmd.Dir = filepath.Join(testdataDir, name)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				f.err = fmt.Errorf("tinygo build %s: %v\n%s", name, err, output)
+			} else if f.wasm, err = os.ReadFile(out); err != nil {
+				f.err = err
+			}
+			mu.Lock()
+			built[name] = f
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return built
+}
+
+// fixture is a private copy of the module built from testdata/<name>.
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
-	once, _ := buildOnce.LoadOrStore(name, &sync.Once{})
-	out := filepath.Join(fixtureDir, name+".wasm")
-	var buildErr error
-	once.(*sync.Once).Do(func() {
-		cmd := exec.Command("tinygo", "build", "-target=wasip1", "-buildmode=c-shared", "-no-debug", "-o", out, "./testdata/"+name)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			buildErr = errors.New(string(output))
-		}
-	})
-	if buildErr != nil {
-		t.Fatalf("tinygo build %s: %v", name, buildErr)
+	fixturesOnce.Do(func() { fixtures = buildFixtures() })
+	built, ok := fixtures[name]
+	if !ok {
+		t.Fatalf("no fixture testdata/%s", name)
 	}
-	wasm, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatalf("fixture %s was not built: %v", name, err)
+	if built.err != nil {
+		t.Fatal(built.err)
 	}
-	return wasm
+	return bytes.Clone(built.wasm)
 }
 
 // logSink collects extension log output.

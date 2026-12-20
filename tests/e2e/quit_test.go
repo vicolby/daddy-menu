@@ -11,6 +11,7 @@ import (
 
 // A stopped core cannot observe the closed wire. Quit must kill and reap it after the grace period.
 func TestQuitStopsAnUnresponsiveCore(t *testing.T) {
+	t.Parallel()
 	cmd, l, d := startDriver(t)
 	pid := corePID(t, l)
 	waitForStarter(t, d)
@@ -44,6 +45,7 @@ func TestQuitStopsAnUnresponsiveCore(t *testing.T) {
 }
 
 func TestQuitPreservesRunningAndPendingChangesUntilResolved(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"keep", "undo"} {
 		t.Run(action, func(t *testing.T) {
 			home := shortTemp(t)
@@ -87,7 +89,7 @@ func TestQuitPreservesRunningAndPendingChangesUntilResolved(t *testing.T) {
 			if reply := d.do("quit"); reply != "ok" {
 				t.Fatalf("Quit after %s: %q", action, reply)
 			}
-			l.waitEnd(hangGuard)
+			l.waitEnd(hangGuard())
 			if err := cmd.Wait(); err != nil {
 				t.Fatalf("shell exit: %v", err)
 			}

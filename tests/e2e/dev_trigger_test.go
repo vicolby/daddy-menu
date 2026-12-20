@@ -101,6 +101,7 @@ func treesOf(t *testing.T, client *wireclient.Client, widgets ...string) {
 // The dev core announces every widget without a tree until SIGUSR1, then cuts the fixture off on SIGUSR2 and lets it
 // recover on the next one, all through the real core and its wire.
 func TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "devtrigger")
 	home := shortTemp(t)
 	installHostDemo(t, home)
@@ -129,6 +130,7 @@ func TestDevTriggerHoldsTreesAndCutsOffAWidgetOnSignals(t *testing.T) {
 // A re-render that stops or removes a widget while its launch tree is still held must not have that tree restored on
 // release. A later render of a stopped widget is held again and does go out.
 func TestDevTriggerDropsHeldTreeBeforeRelease(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "devtrigger")
 	t.Run("stopped", func(t *testing.T) {
 		cmd, l, client, _ := startHeld(t, bin)
@@ -205,6 +207,7 @@ func signal(t *testing.T, cmd *exec.Cmd, sig syscall.Signal) {
 
 // A core built without the tag ignores the variable and sends the widget tree right after the widget list.
 func TestReleaseCoreIgnoresTheDevTrigger(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "")
 	home := shortTemp(t)
 	installHostDemo(t, home)

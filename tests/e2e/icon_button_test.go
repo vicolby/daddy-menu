@@ -104,7 +104,7 @@ func iconButtonNode(t *testing.T, d *driver, widget string) abi.Node {
 
 func waitText(t *testing.T, d *driver, want string) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if strings.Contains(textWithPrefix(t, d, "refreshcard", "presses"), want) {
 			return
@@ -117,6 +117,7 @@ func waitText(t *testing.T, d *driver, want string) {
 // A widget's refresh icon button is painted at the top right corner of its card in the secondary color, shows a pressed
 // state, and activates only on release inside, through the real shell, core, and Wasm module.
 func TestRefreshIconButtonSitsAtTheCardCornerAndActivatesOnRelease(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "refreshcard")
 	_, l, d := startDriverIn(t, home)
@@ -212,6 +213,7 @@ func TestRefreshIconButtonSitsAtTheCardCornerAndActivatesOnRelease(t *testing.T)
 // refresh icon and vertically centered with it, without the word "Updated", through the real shell, core, and Wasm module.
 // Pressing refresh moves it, and it stays beside the icon.
 func TestCardTimeSitsLeftOfTheRefreshIconAtTheTopRight(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "refreshcard")
 	_, l, d := startDriverIn(t, home)

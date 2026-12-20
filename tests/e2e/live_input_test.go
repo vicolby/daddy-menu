@@ -20,6 +20,7 @@ const addButtonX, addButtonY = 180.0, 70.0
 // an unlocked desktop and Accessibility and event-posting access. Run with DM_NATIVE_UI_TEST=1. DM_LIVE_EVIDENCE names
 // the directory that keeps the screenshots and the log; it defaults to a temporary one that is removed.
 func TestLiveClickPressesAKitButton(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
 	}
@@ -76,7 +77,7 @@ func TestLiveClickPressesAKitButton(t *testing.T) {
 	popover("close")
 	l.waitFor(`^core: popover visible=false$`)
 	cmd.Process.Kill()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := os.WriteFile(filepath.Join(evidence, "log.txt"), []byte(strings.Join(l.seen, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

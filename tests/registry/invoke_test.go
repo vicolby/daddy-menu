@@ -234,6 +234,7 @@ func (r *rig) waitStopped(id string) []any {
 func press(handler uint32) abi.Event { return abi.Event{Kind: abi.EventPress, Handler: handler} }
 
 func TestShownInvokeResultArrivesThroughOnMessageThenRender(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFetcher)
 	r.start()
@@ -243,6 +244,7 @@ func TestShownInvokeResultArrivesThroughOnMessageThenRender(t *testing.T) {
 }
 
 func TestPressInvokesAndTheAnswerIsRenderedInPlace(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFetcher)
 	reg := r.start()
@@ -255,6 +257,7 @@ func TestPressInvokesAndTheAnswerIsRenderedInPlace(t *testing.T) {
 }
 
 func TestServerRunsOnItsOwnInstanceSoItsViewStillRenders(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFetcher)
 	reg := r.start()
@@ -281,6 +284,7 @@ func TestServerRunsOnItsOwnInstanceSoItsViewStillRenders(t *testing.T) {
 }
 
 func TestCutOffServerFailsQueuedInvokesAndTheNextInvokeReinstantiates(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFetcher)
 	reg := r.start()
@@ -316,6 +320,7 @@ func TestCutOffServerFailsQueuedInvokesAndTheNextInvokeReinstantiates(t *testing
 // The panic traps at once on a warm server, so it is the first call to finish while its own view is still delivering
 // the batch: the invokes behind it must already be queued to fail with it.
 func TestFastCutOffFailsTheRestOfItsBatchAndTheNextInvokeReinstantiates(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFetcher)
 	reg := r.start()
@@ -335,6 +340,7 @@ func TestFastCutOffFailsTheRestOfItsBatchAndTheNextInvokeReinstantiates(t *testi
 }
 
 func TestBusySharedServerFailsTheWholeBatchOnCutOff(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFirst)
 	r.install(modBatch)
@@ -395,6 +401,7 @@ func TestBusySharedServerFailsTheWholeBatchOnCutOff(t *testing.T) {
 // A handler may keep the payload of a press for its next render, though the host frees the event's memory when
 // on_event returns and reuses it for the next call.
 func TestAViewKeepsAPressPayloadAcrossLaterEvents(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modFetcher)
 	reg := r.start()

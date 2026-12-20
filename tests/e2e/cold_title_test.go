@@ -12,6 +12,7 @@ import (
 // Delay the first real build past the former title lookup deadline: a slug-only
 // result must not become permanent when the titled widget eventually appears.
 func TestColdFirstWidgetUsesItsDisplayTitleInPendingAndKeptRows(t *testing.T) {
+	t.Parallel()
 	tinygo, err := exec.LookPath("tinygo")
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +35,7 @@ exec "$DM_REAL_TINYGO" "$@"
 		"DM_REAL_TINYGO="+tinygo)
 	t.Cleanup(func() {
 		cmd.Process.Kill()
-		l.waitEnd(hangGuard)
+		l.waitEnd(hangGuard())
 	})
 	l.waitFor(`shell: connected to core`)
 	d.do("open-popover")

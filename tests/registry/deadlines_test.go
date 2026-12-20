@@ -14,6 +14,7 @@ import (
 // deadline policy is checked in tests/exthost. Overrides must reach the real
 // Wasm runtime and must still reject invalid limits.
 func TestRegistryDeadlineOverridesAreValidatedAndEnforced(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		hard    time.Duration

@@ -636,6 +636,7 @@ var moduleFixtures = []moduleFixture{
 }
 
 func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modZuluLast)
 	r.install(modAlphaFirst)
@@ -661,6 +662,7 @@ func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
 }
 
 func TestBuildFailureIsAnErrorCardWithSanitizedReason(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modGood)
 	r.extension("broken", brokenSource)
@@ -684,6 +686,7 @@ func TestBuildFailureIsAnErrorCardWithSanitizedReason(t *testing.T) {
 }
 
 func TestInstantiateFailureIsAnErrorCard(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	// A module that builds but has no render export cannot render.
 	r.install(modMute)
@@ -697,6 +700,7 @@ func TestInstantiateFailureIsAnErrorCard(t *testing.T) {
 }
 
 func TestRestartResendsEveryTree(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modAlphaFirst)
 	r.install(modBetaSecond)
@@ -720,6 +724,7 @@ func TestRestartResendsEveryTree(t *testing.T) {
 }
 
 func TestUnchangedTreeIsNotResent(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modAlphaOne)
 	r.install(modBetaTwo)
@@ -739,6 +744,7 @@ func TestUnchangedTreeIsNotResent(t *testing.T) {
 }
 
 func TestUnchangedErrorCardIsNotResent(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.extension("broken", brokenSource)
 	reg := r.start()
@@ -755,6 +761,7 @@ func TestUnchangedErrorCardIsNotResent(t *testing.T) {
 }
 
 func TestMissingAndEmptyWorkspaceSendOnlyOneEmptyList(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if err := os.RemoveAll(r.workspace); err != nil {
 		t.Fatal(err)
@@ -778,6 +785,7 @@ func TestMissingAndEmptyWorkspaceSendOnlyOneEmptyList(t *testing.T) {
 }
 
 func TestRemovalIsReported(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modAlphaOne)
 	r.install(modBetaTwo)
@@ -975,6 +983,7 @@ func render(ptr, n uint32) uint64 { panic("no") }
 `
 
 func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextShown(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modSpinner)
 	reg := r.start()
@@ -1007,6 +1016,7 @@ func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextShown(t *testing.T) 
 }
 
 func TestWidgetThatTrapsAtLaunchIsReportedStopped(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.install(modTrap)
 	r.start()

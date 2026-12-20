@@ -51,6 +51,8 @@ func TestDefaultHTTPBodyCapThroughWasm(t *testing.T) {
 func TestDefaultHTTPTimeoutThroughWasm(t *testing.T) {
 	for _, phase := range []string{"headers", "body"} {
 		t.Run(phase, func(t *testing.T) {
+			// Each phase waits out the whole default timeout against its own origin and host, so they wait together.
+			t.Parallel()
 			closed := make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if phase == "body" {

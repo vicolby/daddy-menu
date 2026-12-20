@@ -25,6 +25,7 @@ func requireNativeQuitDesktop(t *testing.T) {
 }
 
 func TestLiveQuitMenuAndShortcutPreserveUnresolvedChanges(t *testing.T) {
+	t.Parallel()
 	requireNativeQuitDesktop(t)
 	for _, input := range []string{"menu-quit", "cmd-q"} {
 		t.Run(input, func(t *testing.T) {
@@ -70,6 +71,7 @@ func TestLiveQuitMenuAndShortcutPreserveUnresolvedChanges(t *testing.T) {
 }
 
 func TestLiveQuitMenuAndShortcutEndBothProcesses(t *testing.T) {
+	t.Parallel()
 	requireNativeQuitDesktop(t)
 	for _, input := range []string{"menu-quit", "cmd-q"} {
 		t.Run(input, func(t *testing.T) {
@@ -81,7 +83,7 @@ func TestLiveQuitMenuAndShortcutEndBothProcesses(t *testing.T) {
 					t.Fatalf("live-popover %s: %v\n%s", command, err, out)
 				}
 			}
-			l.waitEnd(hangGuard)
+			l.waitEnd(hangGuard())
 			if err := cmd.Wait(); err != nil {
 				t.Fatalf("shell exit: %v", err)
 			}

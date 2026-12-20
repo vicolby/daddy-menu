@@ -102,7 +102,7 @@ release-bundle: check-toolchain
 	@bundle=$$(cd "$(RELEASE_BUNDLE)" && pwd) && cd core && MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) go build -trimpath -o "$$bundle/Contents/MacOS/core" ./cmd/core
 	@odin build shell $(ODIN_VET) -minimum-os-version:$(MACOS_MIN) -out:"$(RELEASE_BUNDLE)/Contents/MacOS/shell"
 	@$(TOOLCHAIN) bundle "$(RELEASE_BUNDLE)/Contents/Resources/toolchain"
-	@find "$(RELEASE_BUNDLE)/Contents/Resources/toolchain" -type f -exec file -N {} + | sed -En 's/^(.*): Mach-O .*(executable|dynamically linked shared library).*/\1/p' | while IFS= read -r f; do codesign --force --sign - "$$f" || exit 1; done
+	@release/macho.sh "$(RELEASE_BUNDLE)/Contents/Resources/toolchain" | sed -En 's/^(.*): Mach-O .*(executable|dynamically linked shared library).*/\1/p' | while IFS= read -r f; do codesign --force --sign - "$$f" || exit 1; done
 	@codesign --force --sign - --identifier $(RELEASE_ID).core "$(RELEASE_BUNDLE)/Contents/MacOS/core"
 	@codesign --force --sign - --identifier $(RELEASE_ID) "$(RELEASE_BUNDLE)"
 

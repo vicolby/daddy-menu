@@ -11,6 +11,7 @@ import (
 // The scheduling allowance belongs to the development core. A release must
 // enforce its normal limits even when it inherits test environment variables.
 func TestWasmSchedulingAllowanceIsDevelopmentOnly(t *testing.T) {
+	t.Parallel()
 	for _, tags := range []string{"devtrigger", ""} {
 		t.Run("tags="+tags, func(t *testing.T) {
 			_, logs, client, _ := startStartupCore(t, buildCore(t, tags), shortTemp(t), "DM_TEST_WASM_DEADLINE=1ns")
@@ -55,6 +56,7 @@ func TestWasmSchedulingAllowanceIsDevelopmentOnly(t *testing.T) {
 }
 
 func TestInvalidWasmSchedulingAllowancesDoNotPreventStartup(t *testing.T) {
+	t.Parallel()
 	bin := buildCore(t, "devtrigger")
 	for _, value := range []string{"invalid", "0s", "-1s"} {
 		t.Run(value, func(t *testing.T) {

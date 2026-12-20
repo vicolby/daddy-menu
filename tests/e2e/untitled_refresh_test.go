@@ -14,11 +14,12 @@ import (
 // for the 24-point target plus its two 6-point insets. A progress row across
 // the card and a long row sibling independently challenge those contracts.
 func TestUntitledRefreshCardsKeepFlowClearAndContainTheirIcon(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "untitledrefresh")
 	_, _, d := startDriverIn(t, home)
 	d.do("open-popover")
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for textWithPrefix(t, d, "untitledrefresh", "presses") == "" && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -74,7 +75,7 @@ func TestUntitledRefreshCardsKeepFlowClearAndContainTheirIcon(t *testing.T) {
 	if got := d.do("click " + target); got != "ok" {
 		t.Fatal(got)
 	}
-	deadline = time.Now().Add(hangGuard)
+	deadline = time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if textWithPrefix(t, d, "untitledrefresh", "presses") == "presses=1" {
 			t.Logf("first flow row y=%v, icon bottom=%v; squeezed card width=%v; refresh returned presses=1", tracks[0].y, cards[0].y+iconBoxInset+iconBoxSize, cards[1].w)
@@ -86,6 +87,7 @@ func TestUntitledRefreshCardsKeepFlowClearAndContainTheirIcon(t *testing.T) {
 }
 
 func TestLiveUntitledRefreshCardsAppearance(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 for the native popover")
 	}
@@ -104,7 +106,7 @@ func TestLiveUntitledRefreshCardsAppearance(t *testing.T) {
 		}
 	}
 	cmd.Process.Kill()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := os.WriteFile(filepath.Join(evidence, "untitled-refresh-native-log.txt"), []byte(strings.Join(l.seen, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

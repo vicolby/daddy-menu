@@ -17,6 +17,7 @@ import (
 // serving state, effective dependencies determine swaps, and a cut-off fails old
 // queued requests while the replacement's shown request survives.
 func TestWatchedInstantiationFailureAndFirstBuildRecoveryThroughShell(t *testing.T) {
+	t.Parallel()
 	r := startWatched(t, "watched")
 	pressServerWidget(t, r.d, "watched", "Count")
 	waitWidget(t, r.d, "watched", "watch ", "presses=1")
@@ -33,6 +34,7 @@ func TestWatchedInstantiationFailureAndFirstBuildRecoveryThroughShell(t *testing
 }
 
 func TestWatchedRelativeAndVendoredDependenciesThroughShell(t *testing.T) {
+	t.Parallel()
 	for _, vendored := range []bool{false, true} {
 		t.Run(fmt.Sprintf("vendor=%t", vendored), func(t *testing.T) {
 			home := shortTemp(t)
@@ -82,6 +84,7 @@ func TestWatchedRelativeAndVendoredDependenciesThroughShell(t *testing.T) {
 }
 
 func TestWatchedServerCutOffFailsOldQueueButPreservesReplacementShownThroughShell(t *testing.T) {
+	t.Parallel()
 	started, release := make(chan struct{}), make(chan struct{})
 	once := sync.OnceFunc(func() { close(release) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +105,7 @@ func TestWatchedServerCutOffFailsOldQueueButPreservesReplacementShownThroughShel
 	pressProbe(t, d, "Run")
 	select {
 	case <-started:
-	case <-time.After(hangGuard):
+	case <-time.After(hangGuard()):
 		t.Fatal("old action did not reach local HTTP")
 	}
 	writeSource(t, filepath.Join(dir, "server/main.go"), strings.Replace(serverProbeServer, `[]byte("echo:")`, `[]byte("new:")`, 1))
@@ -117,12 +120,12 @@ func TestWatchedServerCutOffFailsOldQueueButPreservesReplacementShownThroughShel
 	probeDrawing(t, d, "probe clicks=4")
 }
 
-func startBoundaryProbe(t *testing.T, home string) (*logs, *driver) {
+func startBoundaryProbe(t *testing.T, home string, env ...string) (*logs, *driver) {
 	t.Helper()
-	cmd, l, d := startDriverIn(t, home)
+	cmd, l, d := startDriverIn(t, home, env...)
 	t.Cleanup(func() {
 		cmd.Process.Kill()
-		l.waitEnd(hangGuard)
+		l.waitEnd(hangGuard())
 		t.Logf("product log:\n%s", strings.Join(l.seen, "\n"))
 	})
 	l.waitFor(`shell: connected to core`)
@@ -133,15 +136,14 @@ func startBoundaryProbe(t *testing.T, home string) (*logs, *driver) {
 
 // The compiler is the real TinyGo executable. This boundary wrapper only holds
 // its first server compilation, making overlapping user actions deterministic.
-func holdFirstWatchedServerBuild(t *testing.T) (wait, release func(), builds string) {
+// env puts the wrapper in front of TinyGo for an app launched with it.
+func holdFirstWatchedServerBuild(t *testing.T) (wait, release func(), builds string, env []string) {
 	t.Helper()
 	real, err := exec.LookPath("tinygo")
 	if err != nil {
 		t.Fatal(err)
 	}
 	gate, bin := t.TempDir(), t.TempDir()
-	t.Setenv("DM_WATCH_REAL_TINYGO", real)
-	t.Setenv("DM_WATCH_GATE", gate)
 	wrapper := `#!/bin/sh
 if [ "$1" = build ]; then
  case "$PWD" in
@@ -159,12 +161,12 @@ exec "$DM_WATCH_REAL_TINYGO" "$@"
 	if err := os.WriteFile(filepath.Join(bin, "tinygo"), []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env = []string{"DM_WATCH_REAL_TINYGO=" + real, "DM_WATCH_GATE=" + gate, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 	release = func() { writeSource(t, filepath.Join(gate, "release"), "") }
 	t.Cleanup(release)
 	wait = func() {
 		t.Helper()
-		deadline := time.Now().Add(hangGuard)
+		deadline := time.Now().Add(hangGuard())
 		for {
 			if _, err := os.Stat(filepath.Join(gate, "started")); err == nil {
 				return
@@ -175,21 +177,22 @@ exec "$DM_WATCH_REAL_TINYGO" "$@"
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	return wait, release, filepath.Join(gate, "builds")
+	return wait, release, filepath.Join(gate, "builds"), env
 }
 
 func TestWatchedFirstServerBuildSharesCompilationAndQuitCancelsIt(t *testing.T) {
+	t.Parallel()
 	for _, quit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("quit=%t", quit), func(t *testing.T) {
-			wait, release, builds := holdFirstWatchedServerBuild(t)
+			wait, release, builds, buildEnv := holdFirstWatchedServerBuild(t)
 			home := shortTemp(t)
 			coldModuleCache(home)
 			source := probeView(`clicks++; if clicks > 2 {ctx.Invoke("echo", []byte("shown"))}`, `ctx.Invoke("echo", []byte("press"))`, "", "")
 			dir := installServerProbe(t, home, "probe", source, serverProbeServer)
-			cmd, l, d := startDriverIn(t, home)
+			cmd, l, d := startDriverIn(t, home, buildEnv...)
 			t.Cleanup(func() {
 				cmd.Process.Kill()
-				l.waitEnd(hangGuard)
+				l.waitEnd(hangGuard())
 				t.Logf("product log:\n%s", strings.Join(l.seen, "\n"))
 			})
 			l.waitFor(`shell: connected to core`)
@@ -233,9 +236,10 @@ func assertOneCompilation(t *testing.T, path string) {
 }
 
 func TestWatchedObsoleteFirstBuildCannotReplaceOrFailTheNewServer(t *testing.T) {
+	t.Parallel()
 	for _, broken := range []bool{false, true} {
 		t.Run(fmt.Sprintf("broken=%t", broken), func(t *testing.T) {
-			wait, release, _ := holdFirstWatchedServerBuild(t)
+			wait, release, _, buildEnv := holdFirstWatchedServerBuild(t)
 			home := shortTemp(t)
 			coldModuleCache(home)
 			source := probeView(`clicks++; if clicks > 2 {ctx.Invoke("echo", []byte("shown"))}`, `ctx.Invoke("echo", []byte("press"))`, "", "")
@@ -244,7 +248,7 @@ func TestWatchedObsoleteFirstBuildCannotReplaceOrFailTheNewServer(t *testing.T) 
 				server = brokenWatched
 			}
 			dir := installServerProbe(t, home, "probe", source, server)
-			_, d := startBoundaryProbe(t, home)
+			_, d := startBoundaryProbe(t, home, buildEnv...)
 			waitProbe(t, d, "probe clicks=2 msgs=")
 			pressProbe(t, d, "Run")
 			wait()

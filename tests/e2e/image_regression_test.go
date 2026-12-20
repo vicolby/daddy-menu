@@ -48,6 +48,7 @@ func putImageTree(t *testing.T, d *driver, root view.Node) string {
 // The SDK contract gives an image its requested box, proportionally constrained
 // by its parent. A 40-point previous frame must never cap an 80-point update.
 func TestImageLiveResizeAcrossContainers(t *testing.T) {
+	t.Parallel()
 	_, _, d := startDriver(t)
 	d.do("open-popover")
 	data := imageFixture(t, "logo.png")
@@ -94,6 +95,7 @@ func TestImageLiveResizeAcrossContainers(t *testing.T) {
 // unsupported, corrupt, or oversized sources. An image with no bytes is rejected.
 // EXIF 5-8 swap display axes.
 func TestImageLiveOrientationAndRejectedSources(t *testing.T) {
+	t.Parallel()
 	_, _, d := startDriver(t)
 	d.do("open-popover")
 	var evidence strings.Builder
@@ -163,6 +165,7 @@ func TestImageLiveOrientationAndRejectedSources(t *testing.T) {
 // A real turn creates an image-only widget, Keep removes its New mark, then
 // editing it shows Edited; Undo restores the source and clears the mark.
 func TestImageOnlyWidgetLiveKeepUndoBadges(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	d := startComposerIn(t, home)
 	src := fmt.Sprintf(`package main
@@ -225,6 +228,7 @@ func render(ptr, n uint32) uint64 {
 }
 
 func TestImageNativePopoverEvidence(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("native UI opt-in")
 	}
@@ -246,6 +250,6 @@ func TestImageNativePopoverEvidence(t *testing.T) {
 		}
 	}
 	cmd.Process.Kill()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	imageEvidence(t, "image-native-log", strings.Join(l.seen, "\n"))
 }

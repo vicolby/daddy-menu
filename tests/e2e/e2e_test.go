@@ -25,16 +25,33 @@ import (
 	"github.com/vicolby/daddy-menu/tests/wireclient"
 )
 
-// hangGuard only fails a test that would otherwise hang; no test waits for it to pass.
-var hangGuard = 60 * time.Second
+// guards holds the allowances that grow with the builds measured during the run. Tests read them while other tests
+// are still building, so they are only reached through hangGuard, wasmCallGuard, and allowBuildTime.
+var guards = struct {
+	sync.Mutex
+	hang, wasmCall time.Duration
+}{hang: 60 * time.Second, wasmCall: time.Second}
 
-// Functional tests exercise state transitions, not the machine's frame rate.
+// hangGuard only fails a test that would otherwise hang; no test waits for it to pass.
+func hangGuard() time.Duration {
+	guards.Lock()
+	defer guards.Unlock()
+	return guards.hang
+}
+
+// wasmCallGuard is the Wasm call allowance. Functional tests exercise state transitions, not the machine's frame rate.
 // The development core gets scheduling headroom; release limits stay unchanged.
-var wasmCallGuard = time.Second
+func wasmCallGuard() time.Duration {
+	guards.Lock()
+	defer guards.Unlock()
+	return guards.wasmCall
+}
 
 func allowBuildTime(elapsed time.Duration) {
-	hangGuard = max(hangGuard, 30*elapsed)
-	wasmCallGuard = max(wasmCallGuard, elapsed/10)
+	guards.Lock()
+	defer guards.Unlock()
+	guards.hang = max(guards.hang, 30*elapsed)
+	guards.wasmCall = max(guards.wasmCall, elapsed/10)
 }
 
 var (
@@ -121,7 +138,7 @@ func capture(t *testing.T, cmd *exec.Cmd) (*logs, func()) {
 func (l *logs) waitFor(pattern string) []string {
 	l.t.Helper()
 	re := regexp.MustCompile(pattern)
-	guard := time.After(hangGuard)
+	guard := time.After(hangGuard())
 	for {
 		select {
 		case line, open := <-l.lines:
@@ -215,6 +232,7 @@ func startShell(t *testing.T, dir string, env ...string) (*exec.Cmd, *logs) {
 }
 
 func TestCoreExitsWhenTheClientCloses(t *testing.T) {
+	t.Parallel()
 	cmd, l, path := startCore(t)
 	client, err := wireclient.Dial(path)
 	if err != nil {
@@ -231,7 +249,7 @@ func TestCoreExitsWhenTheClientCloses(t *testing.T) {
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
 	}
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("core exit: %v", err)
 	}
@@ -241,6 +259,7 @@ func TestCoreExitsWhenTheClientCloses(t *testing.T) {
 }
 
 func TestCoreLogsEachVisibilityChange(t *testing.T) {
+	t.Parallel()
 	_, l, path := startCore(t)
 	client, err := wireclient.Dial(path)
 	if err != nil {
@@ -259,6 +278,7 @@ func TestCoreLogsEachVisibilityChange(t *testing.T) {
 }
 
 func TestCoreRefusesAMajorMismatch(t *testing.T) {
+	t.Parallel()
 	cmd, l, path := startCore(t)
 	client, err := wireclient.Dial(path)
 	if err != nil {
@@ -273,7 +293,7 @@ func TestCoreRefusesAMajorMismatch(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	l.waitFor(`protocol mismatch: core speaks 1\.0, shell speaks 2\.0`)
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	var exit *exec.ExitError
 	if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("core exit: %v", err)
@@ -281,6 +301,7 @@ func TestCoreRefusesAMajorMismatch(t *testing.T) {
 }
 
 func TestCoreRefusesASecondConnection(t *testing.T) {
+	t.Parallel()
 	_, _, path := startCore(t)
 	client, err := wireclient.Dial(path)
 	if err != nil {
@@ -296,6 +317,7 @@ func TestCoreRefusesASecondConnection(t *testing.T) {
 }
 
 func TestCoreRejectsAMissingSocketFlag(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command(filepath.Join(binaries(t), "core")).CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 2 {
@@ -307,6 +329,7 @@ func TestCoreRejectsAMissingSocketFlag(t *testing.T) {
 }
 
 func TestShellStartsTheCoreAndTheCoreExitsWhenTheShellIsKilled(t *testing.T) {
+	t.Parallel()
 	cmd, l := startShell(t, binaries(t))
 	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
 	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
@@ -321,6 +344,7 @@ func TestShellStartsTheCoreAndTheCoreExitsWhenTheShellIsKilled(t *testing.T) {
 }
 
 func TestCoreExitsWhenTheShellIsKilledBeforeConnecting(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(shortTemp(t), "DaddyMenu.app", "Contents", "MacOS")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -359,6 +383,7 @@ func TestCoreExitsWhenTheShellIsKilledBeforeConnecting(t *testing.T) {
 }
 
 func TestCoreExitsWhenTheLifetimePipeCloses(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"accept", "handshake", "connected"} {
 		t.Run(stage, func(t *testing.T) {
 			path := filepath.Join(shortTemp(t), "s")
@@ -409,6 +434,7 @@ func TestCoreExitsWhenTheLifetimePipeCloses(t *testing.T) {
 }
 
 func TestShellRestartsAKilledCoreAndReportsIt(t *testing.T) {
+	t.Parallel()
 	_, l := startShell(t, binaries(t))
 	m := l.waitFor(`shell: connected to core pid=(\d+)`)
 	pid, err := strconv.Atoi(m[1])
@@ -464,6 +490,7 @@ func backoffDelay(attempt int, initial, cap time.Duration) (delay time.Duration,
 }
 
 func TestRestartAttemptAndBackoffFollowTheSupervisorSchedule(t *testing.T) {
+	t.Parallel()
 	// A fresh supervisor's first death is attempt 1. One logged death means the next kill is attempt 2.
 	if got := restartAttempt(nil); got != 1 {
 		t.Fatalf("fresh attempt = %d", got)
@@ -497,6 +524,7 @@ func TestRestartAttemptAndBackoffFollowTheSupervisorSchedule(t *testing.T) {
 }
 
 func TestShellRefusesAMismatchedCore(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(shortTemp(t), "DaddyMenu.app", "Contents", "MacOS")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -534,6 +562,7 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 }
 
 func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	coldModuleCache(home)
 	ws := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
@@ -580,6 +609,7 @@ func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
 }
 
 func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
+	t.Parallel()
 	for _, blocked := range []string{"state", "workspace"} {
 		t.Run(blocked, func(t *testing.T) {
 			home := shortTemp(t)
@@ -701,7 +731,7 @@ func (d *driver) do(command string) string {
 			d.t.Fatalf("no reply to %q: %v", command, d.replies.Err())
 		}
 		return line
-	case <-time.After(hangGuard):
+	case <-time.After(hangGuard()):
 		d.t.Fatalf("no reply to %q", command)
 	}
 	return ""
@@ -726,6 +756,7 @@ func (d *driver) query(command string) []string {
 }
 
 func TestTheBundleTellsTheCoreEachTimeThePopoverOpensAndCloses(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core pid=\d+, negotiated protocol 1\.0`)
 	l.waitFor(`^core: popover visible=false$`)
@@ -741,6 +772,7 @@ func TestTheBundleTellsTheCoreEachTimeThePopoverOpensAndCloses(t *testing.T) {
 }
 
 func TestTheBundleSendsNothingWhenThePopoverIsAlreadyInPlace(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`^core: popover visible=false$`)
 	for _, command := range []string{"close-popover", "open-popover", "open-popover", "close-popover"} {
@@ -750,7 +782,7 @@ func TestTheBundleSendsNothingWhenThePopoverIsAlreadyInPlace(t *testing.T) {
 	}
 	l.waitFor(`^core: popover visible=false$`)
 	d.stdin.Close()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	var changes []string
 	for _, line := range l.seen {
 		if strings.HasPrefix(line, "core: popover visible=") {
@@ -764,6 +796,7 @@ func TestTheBundleSendsNothingWhenThePopoverIsAlreadyInPlace(t *testing.T) {
 }
 
 func TestTheTestDriverRejectsAnUnknownCommand(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
 	if reply := d.do("explode"); reply != `error: unknown command "explode"` {
@@ -775,10 +808,11 @@ func TestTheTestDriverRejectsAnUnknownCommand(t *testing.T) {
 }
 
 func TestTheTestDriverEndsTheShellAndTheCoreWhenStdinCloses(t *testing.T) {
+	t.Parallel()
 	cmd, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
 	d.stdin.Close()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("shell exit: %v", err)
 	}
@@ -788,6 +822,7 @@ func TestTheTestDriverEndsTheShellAndTheCoreWhenStdinCloses(t *testing.T) {
 }
 
 func TestTheTestDriverRetainsLargeTrees(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
 	tree, err := view.Finish(view.Text(strings.Repeat("x", 40*1024)))
@@ -807,12 +842,13 @@ func TestTheTestDriverRetainsLargeTrees(t *testing.T) {
 }
 
 func TestTheTestDriverReportsInputErrors(t *testing.T) {
+	t.Parallel()
 	input, err := os.Open(".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(binaries(t), "shell"), "--test-driver")
 	cmd.Env = append(os.Environ(), "TMPDIR="+shortTemp(t), "HOME="+shortTemp(t))
@@ -828,6 +864,7 @@ func TestTheTestDriverReportsInputErrors(t *testing.T) {
 }
 
 func TestTheReleaseShellHasNoTestDriver(t *testing.T) {
+	t.Parallel()
 	out := filepath.Join(shortTemp(t), "shell")
 	build := exec.Command("odin", "build", filepath.Join("..", "..", "shell"), "-out:"+out)
 	if output, err := build.CombinedOutput(); err != nil {
@@ -843,7 +880,8 @@ func TestTheReleaseShellHasNoTestDriver(t *testing.T) {
 }
 
 func TestPlatformWindowLifecycle(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "odin", "run", "./testdata/platform", "-vet", "-strict-style", "-out:"+filepath.Join(t.TempDir(), "platform"))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -854,17 +892,18 @@ func TestPlatformWindowLifecycle(t *testing.T) {
 // This test clicks the real menu bar and requires an unlocked desktop plus
 // Accessibility and event-posting access. Run with DM_NATIVE_UI_TEST=1.
 func TestNativeTrayClickClosesPopover(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 to drive real menu-bar clicks")
 	}
 	cmd, l := startShell(t, binaries(t))
 	l.waitFor(`^core: popover visible=false$`)
-	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard())
 	defer cancel()
 	drive := exec.CommandContext(ctx, "swift", "./testdata/tray-click.swift", strconv.Itoa(cmd.Process.Pid))
 	out, driveErr := drive.CombinedOutput()
 	cmd.Process.Kill()
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if driveErr != nil {
 		t.Fatalf("native tray clicks: %v\n%s\n%s", driveErr, out, strings.Join(l.seen, "\n"))
 	}
@@ -897,6 +936,7 @@ func containsLine(lines []string, pattern string) bool {
 }
 
 func TestTheTestDriverKeepsTreesWhileClosedAndDrawsThemOnOpen(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
 	dropCoreWidgets(t, d)
@@ -958,6 +998,7 @@ func TestTheTestDriverKeepsTreesWhileClosedAndDrawsThemOnOpen(t *testing.T) {
 }
 
 func TestTheTestDriverRasterizesNoGlyphWhenThePopoverReopens(t *testing.T) {
+	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
 	dropCoreWidgets(t, d)
@@ -1009,7 +1050,7 @@ func TestTheTestDriverRasterizesNoGlyphWhenThePopoverReopens(t *testing.T) {
 
 // processGone reports whether no process has pid, waiting for the kernel to reap it.
 func processGone(pid int) bool {
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
 			return true
@@ -1030,13 +1071,14 @@ func corePID(t *testing.T, l *logs) int {
 }
 
 func TestQuitEndsTheShellAndTheCoreWithNoOrphan(t *testing.T) {
+	t.Parallel()
 	cmd, l, d := startDriver(t)
 	pid := corePID(t, l)
 	waitForStarter(t, d)
 	if reply := d.do("quit"); reply != "ok" {
 		t.Fatalf("quit answered %q", reply)
 	}
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the shell did not exit cleanly: %v", err)
 	}
@@ -1050,6 +1092,7 @@ func TestQuitEndsTheShellAndTheCoreWithNoOrphan(t *testing.T) {
 }
 
 func TestQuitWhileTheCoreIsRestartingStartsNoNewCore(t *testing.T) {
+	t.Parallel()
 	cmd, l, d := startDriver(t, coreRestartBackoff)
 	waitForStarter(t, d)
 	killCore(t, l)
@@ -1057,7 +1100,7 @@ func TestQuitWhileTheCoreIsRestartingStartsNoNewCore(t *testing.T) {
 	if reply := d.do("quit"); reply != "ok" {
 		t.Fatalf("quit answered %q", reply)
 	}
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the shell did not exit cleanly: %v", err)
 	}
@@ -1075,6 +1118,7 @@ func TestQuitWhileTheCoreIsRestartingStartsNoNewCore(t *testing.T) {
 }
 
 func TestQuitWorksWhenTheCoreIsDown(t *testing.T) {
+	t.Parallel()
 	cmd, l, d := startDriver(t, "DM_TEST_BACKOFF_MS=10,80")
 	waitForStarter(t, d)
 	for {
@@ -1087,7 +1131,7 @@ func TestQuitWorksWhenTheCoreIsDown(t *testing.T) {
 	if reply := d.do("quit"); reply != "ok" {
 		t.Fatalf("quit answered %q", reply)
 	}
-	l.waitEnd(hangGuard)
+	l.waitEnd(hangGuard())
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("the shell did not exit cleanly: %v", err)
 	}

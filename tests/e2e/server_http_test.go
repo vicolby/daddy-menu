@@ -31,6 +31,7 @@ func init() {
 // A server action makes HTTP requests from the real core: the answer reaches the widget, the 17th request of a call is
 // an explicit limit error, and the credential the module sent never reaches the shell.
 func TestServerActionHTTPThroughShell(t *testing.T) {
+	t.Parallel()
 	var served, authorized atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		served.Add(1)

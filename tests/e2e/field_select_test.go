@@ -43,7 +43,7 @@ func formNode(t *testing.T, d *driver, kind abi.NodeKind, nth int) string {
 
 func waitForm(t *testing.T, d *driver, want string) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	got := ""
 	for time.Now().Before(deadline) {
 		if got = textWithPrefix(t, d, formWidget, "name="); strings.Contains(got, want) {
@@ -87,6 +87,7 @@ func eventLines(d *driver, prefix string) []string {
 // A click gives a field the keyboard in place of the composer, and every edit reaches the widget as the field's whole
 // text, through the real shell, core and Wasm module. The widget's answer shows it was received.
 func TestAFieldTakesTheKeyboardAndTheWidgetReceivesEachEdit(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	name := formNode(t, d, abi.KindField, 0)
 	if got := d.do("click " + formWidget + " " + name); got != "ok" {
@@ -122,6 +123,7 @@ func TestAFieldTakesTheKeyboardAndTheWidgetReceivesEachEdit(t *testing.T) {
 }
 
 func TestAnEmptyFieldShowsItsPlaceholder(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	placeholder, ok := glyphRun(t, drawLines(t, d), "City")
 	if !ok || placeholder.fill != "Text_Secondary" {
@@ -138,6 +140,7 @@ func TestAnEmptyFieldShowsItsPlaceholder(t *testing.T) {
 
 // A composition in progress is shown but is not text the widget has, until the input method commits it.
 func TestACompositionInAFieldReachesTheWidgetOnlyWhenCommitted(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
 	d.do("key select-all")
@@ -166,6 +169,7 @@ func TestACompositionInAFieldReachesTheWidgetOnlyWhenCommitted(t *testing.T) {
 
 // A click in the composer takes the keyboard back, and a composition in progress in the field is committed first.
 func TestClickingTheComposerTakesTheKeyboardBackFromAField(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	d.do("click " + formWidget + " " + formNode(t, d, abi.KindField, 0))
 	d.do("compose z")
@@ -183,6 +187,7 @@ func TestClickingTheComposerTakesTheKeyboardBackFromAField(t *testing.T) {
 // A select opens a list of its options under it, a click on an option sends the choice and closes the list, and the
 // widget's next tree shows it.
 func TestASelectOpensItsOptionsAndAChoiceReachesTheWidget(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	sel := formNode(t, d, abi.KindSelect, 0)
 	d.do("click " + formWidget + " " + sel)
@@ -223,6 +228,7 @@ func TestASelectOpensItsOptionsAndAChoiceReachesTheWidget(t *testing.T) {
 // A field and an open list cost nothing while nothing happens, and closing the popover ends both without telling the
 // widget anything.
 func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "form")
 	counters := shortTemp(t) + "/c"
@@ -287,6 +293,7 @@ func TestAFocusedFieldAndAnOpenListAreIdleAndEndWhenThePopoverCloses(t *testing.
 
 // An open list takes Enter even while a turn runs and the composer refuses edits, as a person's key binding does.
 func TestEnterChoosesFromAnOpenListWhileATurnRuns(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "form")
 	_, l, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t))
@@ -322,6 +329,7 @@ func TestEnterChoosesFromAnOpenListWhileATurnRuns(t *testing.T) {
 }
 
 func TestALongSelectKeepsEveryOptionReachable(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	options := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"}
 	tree, err := view.Finish(view.Card("Long form", view.Text(strings.Repeat("row\n", 6)), view.Select("0", options, 3, []byte("s"))))
@@ -349,6 +357,7 @@ func TestALongSelectKeepsEveryOptionReachable(t *testing.T) {
 }
 
 func TestPendingFieldEditsSurviveBlurAndReopen(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "form")
 	_, l, d := startDriverIn(t, home)
@@ -386,6 +395,7 @@ func TestPendingFieldEditsSurviveBlurAndReopen(t *testing.T) {
 // A field value that still contains a line break or a tab is drawn as one line of spaces before anyone focuses it,
 // and so is a placeholder. The shell contract is the same conversion an edit applies.
 func TestAnUnfocusedFieldDrawsBreaksAndTabsAsSpaces(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	tree, err := view.Finish(view.Card("Form",
 		view.Field("Ada\nLovelace", "Name", 1, []byte("n")),
@@ -414,6 +424,7 @@ func TestAnUnfocusedFieldDrawsBreaksAndTabsAsSpaces(t *testing.T) {
 
 // After a long value scrolls to keep the caret visible, blurring the field shows the start of that value again.
 func TestABlurredFieldDrawsALongValueFromTheStart(t *testing.T) {
+	t.Parallel()
 	d, _ := startForm(t)
 	name := formNode(t, d, abi.KindField, 0)
 	city := formNode(t, d, abi.KindField, 1)
@@ -444,6 +455,7 @@ func TestABlurredFieldDrawsALongValueFromTheStart(t *testing.T) {
 }
 
 func TestMovingASelectClosesItsPaintedMenu(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installFixture(t, home, "form")
 	installFixture(t, home, "counter")

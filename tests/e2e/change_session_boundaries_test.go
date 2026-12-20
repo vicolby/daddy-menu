@@ -37,6 +37,7 @@ func askForBuiltClock(t *testing.T, d *driver) {
 // Issues 73-75 require current display titles, meaningful decided verbs, and a
 // slug fallback. A renamed or recreated widget must not retain an older title.
 func TestChangeSessionRenamedRemovedAndRecreatedWidgetTitles(t *testing.T) {
+	t.Parallel()
 	d := startComposer(t)
 	askForBuiltClock(t, d)
 	recordChangeSession(t, d, "created-pending")
@@ -93,6 +94,7 @@ func TestChangeSessionRenamedRemovedAndRecreatedWidgetTitles(t *testing.T) {
 
 // Issue 73 clears unsuccessful-turn status after either successful decision.
 func TestChangeSessionKeepClearsFailedAndStoppedStatus(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"failed", "stopped"} {
 		t.Run(outcome, func(t *testing.T) {
 			d := startComposer(t)
@@ -128,6 +130,7 @@ func TestChangeSessionKeepClearsFailedAndStoppedStatus(t *testing.T) {
 // Issue 74 marks source edits even when their rendered tree is identical, and
 // keeps known membership when a moved HEAD makes the final diff unavailable.
 func TestChangeSessionMarksUnchangedTreeAndRetainsMarksWhenHeadMoves(t *testing.T) {
+	t.Parallel()
 	d, workspace, _ := trackedWorkspace(t)
 	askForBuiltClock(t, d)
 	d.do("press keep")

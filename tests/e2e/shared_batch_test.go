@@ -7,6 +7,7 @@ import (
 )
 
 func TestBusySharedServerCutOffThroughShell(t *testing.T) {
+	t.Parallel()
 	home := shortTemp(t)
 	installServerProbe(t, home, "backend", probeView("", "", "", ""),
 		strings.Replace(serverProbeServer, "time.Sleep(300*time.Millisecond); ", "", 1))
@@ -20,7 +21,7 @@ func TestBusySharedServerCutOffThroughShell(t *testing.T) {
 	`, "", ""), "")
 	l, d := startProbe(t, home)
 	// Widgets finish their initial builds independently; probe being ready says nothing about first.
-	deadline := time.Now().Add(hangGuard)
+	deadline := time.Now().Add(hangGuard())
 	for textWithPrefix(t, d, "first", "probe ") == "" {
 		if time.Now().After(deadline) {
 			t.Fatal("the first caller never rendered")

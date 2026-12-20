@@ -49,6 +49,7 @@ func lastCard(t *testing.T, msgs []any, id string) []string {
 }
 
 func TestABuildFailureOfANewWidgetDuringATurnShowsOnlyBuilding(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -83,6 +84,7 @@ func TestABuildFailureOfANewWidgetDuringATurnShowsOnlyBuilding(t *testing.T) {
 }
 
 func TestABuildFailureOfAnEditedWidgetDuringATurnKeepsItsCardAndSaysBuilding(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.widget("edited", "edited v1")
 	reg := r.start()
@@ -99,6 +101,7 @@ func TestABuildFailureOfAnEditedWidgetDuringATurnKeepsItsCardAndSaysBuilding(t *
 }
 
 func TestAFixOnDiskBeforeTheTurnEndsLeavesNoErrorEvenWithoutASwap(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -119,6 +122,7 @@ func TestAFixOnDiskBeforeTheTurnEndsLeavesNoErrorEvenWithoutASwap(t *testing.T) 
 }
 
 func TestABuildThatStillFailsWhenTheTurnEndsIsShownInPersonWordsWithExpandableDetail(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -155,6 +159,7 @@ func TestABuildThatStillFailsWhenTheTurnEndsIsShownInPersonWordsWithExpandableDe
 }
 
 func TestAStillFailingEditAfterTheTurnKeepsTheOldCardWithAReadableNotice(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.widget("edited", "edited v1")
 	reg := r.start()
@@ -175,6 +180,7 @@ func TestAStillFailingEditAfterTheTurnKeepsTheOldCardWithAReadableNotice(t *test
 }
 
 func TestAViewOnlyFailureWithProductionChangesKeepsServingTheOldView(t *testing.T) {
+	t.Parallel()
 	t.Log("Build-swap contract: a failed view edit keeps its serving instance, including when the session diff names both modules")
 	for _, server := range []string{"absent", "healthy"} {
 		t.Run(server, func(t *testing.T) {
@@ -223,6 +229,7 @@ func TestAViewOnlyFailureWithProductionChangesKeepsServingTheOldView(t *testing.
 }
 
 func TestAWidgetTheTurnDidNotTouchKeepsItsBuildErrorThroughTheTurn(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.extension("old", brokenSource)
 	r.widget("other", "other v1")
@@ -249,6 +256,7 @@ func TestAWidgetTheTurnDidNotTouchKeepsItsBuildErrorThroughTheTurn(t *testing.T)
 }
 
 func TestABuildFailureOutsideATurnIsStillShownAtOnce(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -267,6 +275,7 @@ func (r *rig) beginTurn(reg *registry.Registry) {
 }
 
 func TestACanceledTurnCannotEnterTheBuildingState(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -282,6 +291,7 @@ func TestACanceledTurnCannotEnterTheBuildingState(t *testing.T) {
 }
 
 func TestTurnServerBuildErrorsStayBehindHostDisclosure(t *testing.T) {
+	t.Parallel()
 	for _, cross := range []bool{false, true} {
 		t.Run(map[bool]string{false: "self", true: "cross-extension"}[cross], func(t *testing.T) {
 			r := newRig(t)
@@ -336,6 +346,7 @@ func TestTurnServerBuildErrorsStayBehindHostDisclosure(t *testing.T) {
 }
 
 func TestAHealthyTurnDoesNotMaskALaterUnrelatedBuildFailure(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -353,6 +364,7 @@ func TestAHealthyTurnDoesNotMaskALaterUnrelatedBuildFailure(t *testing.T) {
 }
 
 func TestAServerBuildFailureReachedByAPressBeforeTheWatcherReportsItIsHidden(t *testing.T) {
+	t.Parallel()
 	for _, cross := range []bool{false, true} {
 		name := "self"
 		if cross {
@@ -390,6 +402,7 @@ func TestAServerBuildFailureReachedByAPressBeforeTheWatcherReportsItIsHidden(t *
 }
 
 func TestAViewBuildFailureFoundBySyncDuringATurnIsHidden(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	reg := r.start()
 	r.drain()
@@ -414,6 +427,7 @@ func TestAViewBuildFailureFoundBySyncDuringATurnIsHidden(t *testing.T) {
 }
 
 func TestAnyServerBuildFailureDuringATurnIsHidden(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	r.extension("feed", fetcherNoShown())
 	r.server("feed", brokenSource)

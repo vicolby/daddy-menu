@@ -11,9 +11,11 @@ import (
 	"unicode/utf8"
 )
 
-// MaxLen bounds the text Clean returns, before its "..." marker.
+// MaxLen bounds the byte length of Clean's output, before its "..." marker.
 const MaxLen = 2000
 
+// A run of punctuation ends a path only when followed by whitespace or the end of the message;
+// otherwise it can continue a sibling name, as in "workspace[backup]/pkg".
 const boundary = `([/\s]|[:'"(),;!?\[\]{}<>|.` + "`" + `]+(?:\s|$)|$)`
 
 // homePaths returns the user's home directory and its resolved form, or nil when there is none worth rewriting.

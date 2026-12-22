@@ -299,15 +299,24 @@ func TestABurstOfWritesYieldsOneBuildPerModule(t *testing.T) {
 	before := countModules(t, cache)
 
 	// Every write is a different program, so a build of an intermediate one would leave its own module in the cache.
+	// The suite runs in parallel, so a write can be descheduled for longer than the debounce and legitimately split the burst.
+	// Each gap that long allows one more batch; with none, the burst must fold into exactly one.
+	const splitGap = 50 * time.Millisecond
+	allowed := 1
+	last := time.Now()
 	for i := 1; i <= 25; i++ {
 		writeSource(t, filepath.Join(dir, "view", "main.go"), watched(fmt.Sprintf("burst%d", i)))
+		if now := time.Now(); now.Sub(last) >= splitGap {
+			allowed++
+		}
 		time.Sleep(10 * time.Millisecond)
+		last = time.Now()
 	}
 	waitWidget(t, d, "watched", "watch ", "watch burst25 shown=1")
 	// Anything late would arrive after a quiet spell, so wait one out and then count.
 	time.Sleep(2 * time.Second)
-	if got := countModules(t, cache) - before; got != 1 {
-		t.Fatalf("a burst of 25 writes left %d new modules in the cache, want 1", got)
+	if got := countModules(t, cache) - before; got < 1 || got > allowed {
+		t.Fatalf("a burst of 25 writes left %d new modules in the cache, want 1 to %d", got, allowed)
 	}
 	changes := 0
 	for _, line := range logLines(r.l, 500*time.Millisecond) {
@@ -315,8 +324,8 @@ func TestABurstOfWritesYieldsOneBuildPerModule(t *testing.T) {
 			changes++
 		}
 	}
-	if changes != 1 {
-		t.Fatalf("the core reported %d batches for the burst, want 1; log:\n%s", changes, strings.Join(r.l.seen, "\n"))
+	if changes < 1 || changes > allowed {
+		t.Fatalf("the core reported %d batches for the burst, want 1 to %d; log:\n%s", changes, allowed, strings.Join(r.l.seen, "\n"))
 	}
 }
 

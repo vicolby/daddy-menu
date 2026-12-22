@@ -71,5 +71,8 @@ jobs:
           go clean -testcache
           make test
 
+      - name: Race detector
+        run: make test-race
+
       - name: Build
         run: make build

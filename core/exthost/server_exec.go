@@ -22,29 +22,14 @@ import (
 // execPATH is the PATH processes run with; caching follows ServerConfig.ExecPATH.
 func (h *Host) execPATH(ctx context.Context) string {
 	s := h.server
-	select {
-	case s.pathGate <- struct{}{}:
-		defer func() { <-s.pathGate }()
-	case <-ctx.Done():
-		return ""
-	}
-	if ctx.Err() != nil {
-		return ""
-	}
-	if s.pathReady {
-		return s.path
-	}
-	path := ""
-	if s.ExecPATH != nil {
-		path = s.ExecPATH()
-	}
-	if path == "" {
-		path = shellpath.Resolve(ctx, "")
-	}
-	if ctx.Err() == nil {
-		s.path, s.pathReady = path, true
-	}
-	return path
+	return s.path.Get(ctx, func(ctx context.Context) string {
+		if s.ExecPATH != nil {
+			if path := s.ExecPATH(); path != "" {
+				return path
+			}
+		}
+		return shellpath.Resolve(ctx, "")
+	})
 }
 
 // exec runs one process to its exit and returns the exec response. The process runs in its own process group, and the

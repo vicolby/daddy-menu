@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/vicolby/daddy-menu/core/sanitize"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -26,7 +27,7 @@ func shellErrorCardFrame(t *testing.T) string {
 // buildFailureFrame is the wire widget_tree fail sends when a widget cannot be built.
 func buildFailureFrame(t *testing.T) []byte {
 	t.Helper()
-	r := &Registry{sanitizer: newSanitizer("")}
+	r := &Registry{sanitizer: sanitize.New()}
 	o := r.fail(context.Background(), "Widget", "Build failed", errors.New("x"))
 	if len(o.tree) == 0 {
 		t.Fatal("build failure produced no tree")

@@ -2,7 +2,6 @@ package builder
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -49,25 +48,6 @@ func diagnostics(output []byte, exit *exec.ExitError) string {
 		kept = append(kept[:maxDiagnostics], fmt.Sprintf("(%d more lines)", more))
 	}
 	return strings.Join(kept, "\n")
-}
-
-// sanitize makes paths under the module directory relative to it and writes the home directory as ~,
-// so no absolute home path reaches the user.
-func sanitize(msg, dir string) string {
-	for _, d := range withResolved(dir) {
-		msg = strings.ReplaceAll(msg, d+string(filepath.Separator), "")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return msg
-	}
-	for _, h := range withResolved(home) {
-		if h == "" || h == string(filepath.Separator) {
-			continue
-		}
-		msg = regexp.MustCompile(regexp.QuoteMeta(h)+`([/\s:'"(),;`+"`"+`]|$)`).ReplaceAllString(msg, "~$1")
-	}
-	return msg
 }
 
 // withResolved returns path and, when it differs, its symlink-resolved form, longest first.

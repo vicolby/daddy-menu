@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/vicolby/daddy-menu/core/shellpath"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,14 +161,12 @@ type serverState struct {
 	ServerConfig
 	limits ServerLimits
 	bundle string
-	// path is the PATH processes run with.
-	path      string
-	pathReady bool
-	pathGate  chan struct{}
+	// path caches the PATH processes run with.
+	path *shellpath.Cache
 }
 
 func newServerState(c ServerConfig) *serverState {
-	s := &serverState{ServerConfig: c, limits: c.Limits.withDefaults(), bundle: c.AppBundle, pathGate: make(chan struct{}, 1)}
+	s := &serverState{ServerConfig: c, limits: c.Limits.withDefaults(), bundle: c.AppBundle, path: shellpath.NewCache()}
 	if s.bundle == "" {
 		s.bundle = defaultAppBundle()
 	}

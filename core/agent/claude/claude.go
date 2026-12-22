@@ -41,10 +41,8 @@ type Config struct {
 
 // Adapter drives the Claude Code CLI. Use New.
 type Adapter struct {
-	cfg       Config
-	path      string
-	pathReady bool
-	pathGate  chan struct{}
+	cfg  Config
+	path *shellpath.Cache
 }
 
 var _ agent.Agent = (*Adapter)(nil)
@@ -54,13 +52,8 @@ func New(cfg Config) *Adapter {
 	if cfg.Command == "" {
 		cfg.Command = runtimedeps.Claude.Command
 	}
-	if cfg.Shell == "" {
-		cfg.Shell = os.Getenv("SHELL")
-	}
-	if cfg.Shell == "" {
-		cfg.Shell = "/bin/zsh"
-	}
-	return &Adapter{cfg: cfg, pathGate: make(chan struct{}, 1)}
+	cfg.Shell = shellpath.Shell(cfg.Shell)
+	return &Adapter{cfg: cfg, path: shellpath.NewCache()}
 }
 
 // killDelay bounds how long Run waits for the process's pipes to close after it is killed.
@@ -177,23 +170,7 @@ func (a *Adapter) attempt(ctx context.Context, req agent.Request, updates func(a
 
 // searchPath is the PATH the CLI is looked up on and runs with.
 func (a *Adapter) searchPath(ctx context.Context) string {
-	select {
-	case a.pathGate <- struct{}{}:
-		defer func() { <-a.pathGate }()
-	case <-ctx.Done():
-		return ""
-	}
-	if ctx.Err() != nil {
-		return ""
-	}
-	if !a.pathReady {
-		path := shellpath.Resolve(ctx, a.cfg.Shell)
-		if ctx.Err() != nil {
-			return ""
-		}
-		a.path, a.pathReady = path, true
-	}
-	return a.path
+	return a.path.Get(ctx, func(ctx context.Context) string { return shellpath.Resolve(ctx, a.cfg.Shell) })
 }
 
 // lookupEnv is the CLI process's value for key before the adapter's own state variables: the adapter's Env, then the core's.

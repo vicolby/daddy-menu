@@ -6,8 +6,7 @@ package turn
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
+	"github.com/vicolby/daddy-menu/core/sanitize"
 	"strings"
 	"sync"
 	"unicode"
@@ -60,7 +59,7 @@ type Widgets interface {
 // Runner runs at most one turn at a time on one workspace.
 type Runner struct {
 	cfg   Config
-	clean sanitizer
+	clean *sanitize.Sanitizer
 	wg    sync.WaitGroup
 
 	mu        sync.Mutex
@@ -76,9 +75,7 @@ type Runner struct {
 
 // New returns a Runner with no turn running.
 func New(cfg Config) *Runner {
-	home, _ := os.UserHomeDir()
-	resolved, _ := filepath.EvalSymlinks(cfg.Workspace)
-	return &Runner{cfg: cfg, clean: newSanitizer(home, cfg.Workspace, resolved)}
+	return &Runner{cfg: cfg, clean: sanitize.New(cfg.Workspace)}
 }
 
 // Handle acts on a message from the shell and reports whether it was a turn message.
@@ -138,7 +135,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		r.mu.Lock()
 		r.running = false
 		r.cancel = nil
-		r.send(wire.TurnStatus{State: wire.TurnRefused, Detail: r.clean.clean(err.Error())})
+		r.send(wire.TurnStatus{State: wire.TurnRefused, Detail: r.clean.Clean(err.Error())})
 		r.mu.Unlock()
 		return
 	}
@@ -166,7 +163,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 			if u.Kind == agent.UpdateText {
 				text = prose(text)
 			}
-			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.clean(text)})
+			r.send(wire.TurnStatus{State: wire.TurnWorking, Detail: r.clean.Clean(text)})
 		})
 	}
 
@@ -185,7 +182,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 	case changesErr != nil:
 		// The session cannot say what changed, so the turn says nothing about it and leaves the user the choice.
 		result.Outcome = wire.OutcomeFailed
-		result.Detail = "could not read the changes: " + r.clean.clean(changesErr.Error())
+		result.Detail = "could not read the changes: " + r.clean.Clean(changesErr.Error())
 	case end.Reason != agent.StopCompleted:
 		result.Outcome = wire.OutcomeFailed
 		result.Detail = r.failureDetail(end)
@@ -210,7 +207,7 @@ func (r *Runner) run(ctx, agentCtx context.Context, text string) {
 		result.Outcome = wire.OutcomeStopped
 		result.Detail = ""
 		if changesErr != nil {
-			result.Detail = "could not read the changes: " + r.clean.clean(changesErr.Error())
+			result.Detail = "could not read the changes: " + r.clean.Clean(changesErr.Error())
 		}
 	}
 	result.CanKeep, result.CanUndo = open, open
@@ -282,7 +279,7 @@ func (r *Runner) stop() {
 // failureDetail is why a turn did not finish. The shell already labels it as failed, so a failure's own reason stands
 // alone, and only a refusal, or a failure with no reason, says so in words.
 func (r *Runner) failureDetail(end agent.End) string {
-	text := r.clean.clean(end.Error)
+	text := r.clean.Clean(end.Error)
 	switch {
 	case end.Reason == agent.StopRefused && text != "":
 		return "the agent refused the request: " + text
@@ -314,7 +311,7 @@ func (r *Runner) change(action uint8) {
 		}
 		result.Ok = err == nil
 		if err != nil {
-			result.Detail = r.clean.clean(err.Error())
+			result.Detail = r.clean.Clean(err.Error())
 		}
 		result.Open = sessionOpenAfter(session, err)
 		if !result.Open {

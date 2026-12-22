@@ -100,7 +100,7 @@ func (s *session) Changes() ([]changesession.Change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.completed {
-		return nil, refuseCompleted("report changes")
+		return nil, changesession.RefuseCompleted("report changes")
 	}
 	if err := s.checkHead("report changes"); err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func (s *session) Keep() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.completed {
-		return refuseCompleted("keep")
+		return changesession.RefuseCompleted("keep")
 	}
 	if err := s.checkHead("keep"); err != nil {
 		return err
@@ -156,7 +156,7 @@ func (s *session) Undo() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.completed {
-		return refuseCompleted("undo")
+		return changesession.RefuseCompleted("undo")
 	}
 	if err := s.checkHead("undo"); err != nil {
 		return err
@@ -176,10 +176,6 @@ func (s *session) Undo() error {
 	}
 	s.completed = true
 	return nil
-}
-
-func refuseCompleted(op string) error {
-	return changesession.Refuse(changesession.ReasonCompleted, fmt.Sprintf("cannot %s: change session already completed", op))
 }
 
 // checkHead refuses op when HEAD is not the commit recorded at Begin.

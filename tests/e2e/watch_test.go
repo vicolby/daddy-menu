@@ -303,14 +303,15 @@ func TestABurstOfWritesYieldsOneBuildPerModule(t *testing.T) {
 	// Each gap that long allows one more batch; with none, the burst must fold into exactly one.
 	const splitGap = 50 * time.Millisecond
 	allowed := 1
-	last := time.Now()
+	var last time.Time
 	for i := 1; i <= 25; i++ {
 		writeSource(t, filepath.Join(dir, "view", "main.go"), watched(fmt.Sprintf("burst%d", i)))
-		if now := time.Now(); now.Sub(last) >= splitGap {
+		now := time.Now()
+		if !last.IsZero() && now.Sub(last) >= splitGap {
 			allowed++
 		}
+		last = now
 		time.Sleep(10 * time.Millisecond)
-		last = time.Now()
 	}
 	waitWidget(t, d, "watched", "watch ", "watch burst25 shown=1")
 	// Anything late would arrive after a quiet spell, so wait one out and then count.

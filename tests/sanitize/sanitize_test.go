@@ -32,6 +32,43 @@ func TestASiblingThatSharesAPrefixIsLeftAlone(t *testing.T) {
 	}
 }
 
+func TestPunctuationInsideASiblingNameDoesNotEndAPath(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	ws := filepath.Join(root, "workspace")
+	state := filepath.Join(root, "state")
+	t.Setenv("HOME", home)
+	for name, s := range map[string]*sanitize.Sanitizer{
+		"New":         sanitize.New(ws, state),
+		"NewRelative": sanitize.NewRelative(ws, state),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for method, rewrite := range map[string]func(string) string{"Clean": s.Clean, "Paths": s.Paths} {
+				t.Run(method, func(t *testing.T) {
+					for _, dir := range []string{home, ws, state} {
+						for _, suffix := range []string{
+							"[backup]/pkg", "[backup]", "(backup)/pkg", "{backup}/pkg", "<backup>/pkg",
+							",backup/pkg", ";backup/pkg", ":backup/pkg", "'backup/pkg", "\"backup/pkg", "`backup/pkg",
+							"!backup/pkg", "?backup/pkg", "|backup/pkg", "]backup/pkg", "}backup/pkg", ">backup/pkg",
+							")backup/pkg", ".backup/pkg", "[!]/pkg", "!?/pkg", ".[backup]/pkg",
+						} {
+							in := "open " + dir + suffix + ": denied"
+							if got := rewrite(in); got != in {
+								t.Errorf("%s(%q) = %q, want unchanged sibling path", method, in, got)
+							}
+						}
+					}
+					in := "open " + ws + "/a.go and " + state + "/b.go and " + home + "/c.go"
+					want := "open a.go and b.go and ~/c.go"
+					if got := rewrite(in); got != want {
+						t.Errorf("%s(%q) = %q, want %q", method, in, got, want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestADirectoryInsideAnotherIsNotHalfRewritten(t *testing.T) {
 	outer := filepath.Join(t.TempDir(), "state")
 	inner := filepath.Join(outer, "ws")
@@ -97,8 +134,8 @@ func TestAControlCharacterAfterAPathDoesNotHideIt(t *testing.T) {
 		t.Skip("no home directory")
 	}
 	ws := filepath.Join(t.TempDir(), "ws")
-	got := sanitize.New(ws).Clean("at " + ws + "\x1b[0m and " + home + "\x07")
-	if strings.Contains(got, ws) || strings.Contains(got, home) {
-		t.Fatalf("absolute path survived: %q", got)
+	got := sanitize.New(ws).Clean("at " + ws + "\x1b: denied and " + home + "\x07")
+	if want := "at .: denied and ~"; got != want {
+		t.Fatalf("got %q want %q", got, want)
 	}
 }

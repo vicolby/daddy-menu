@@ -14,9 +14,7 @@ import (
 // MaxLen bounds the text Clean returns, before its "..." marker.
 const MaxLen = 2000
 
-// boundary is what may follow a path: a separator, space, or the punctuation and closing brackets that end a path in a
-// message, or a "." that ends a sentence (followed by space or the end). A "." inside a name, as in "ws.bak", is not one.
-const boundary = `([/\s:'"(),;!?\[\]{}<>|` + "`" + `]|\.(?:\s|$)|$)`
+const boundary = `([/\s]|[:'"(),;!?\[\]{}<>|.` + "`" + `]+(?:\s|$)|$)`
 
 // homePaths returns the user's home directory and its resolved form, or nil when there is none worth rewriting.
 func homePaths() []string {

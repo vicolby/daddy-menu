@@ -11,14 +11,52 @@ import (
 	"time"
 )
 
-func Resolve(ctx context.Context, shell string) string {
+// Shell returns shell, or when it is empty the user's $SHELL, or /bin/zsh when that is empty too.
+func Shell(shell string) string {
 	if shell == "" {
 		shell = os.Getenv("SHELL")
 	}
 	if shell == "" {
 		shell = "/bin/zsh"
 	}
-	return mergePATH(loginPATH(ctx, shell), os.Getenv("PATH"))
+	return shell
+}
+
+// Resolve returns the login shell's PATH merged with the process's own. An empty shell means Shell("").
+func Resolve(ctx context.Context, shell string) string {
+	return mergePATH(loginPATH(ctx, Shell(shell)), os.Getenv("PATH"))
+}
+
+// Cache holds the first PATH that completed before its caller's context ended. Use NewCache.
+type Cache struct {
+	gate  chan struct{}
+	path  string
+	ready bool
+}
+
+// NewCache returns an empty Cache.
+func NewCache() *Cache { return &Cache{gate: make(chan struct{}, 1)} }
+
+// Get returns the cached PATH, calling resolve for it when there is none yet. Callers are serialized, so resolve runs
+// once at a time, and a caller whose ctx ends while waiting or while resolving gets "" and caches nothing.
+func (c *Cache) Get(ctx context.Context, resolve func(context.Context) string) string {
+	select {
+	case c.gate <- struct{}{}:
+		defer func() { <-c.gate }()
+	case <-ctx.Done():
+		return ""
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	if !c.ready {
+		path := resolve(ctx)
+		if ctx.Err() != nil {
+			return ""
+		}
+		c.path, c.ready = path, true
+	}
+	return c.path
 }
 
 const (

@@ -790,6 +790,56 @@ func TestFailureTextIsSanitized(t *testing.T) {
 	}
 }
 
+// TestFailureTextLeavesASiblingOfHomeAlone feeds a path that merely shares the home directory's prefix through a failing turn.
+// Only a path that ends at the home directory's boundary becomes ~; the sibling must come through whole.
+func TestFailureTextLeavesASiblingOfHomeAlone(t *testing.T) {
+	r := newRig(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	sibling := home + "x/notes.txt"
+	got := r.turn("fail open " + sibling + ": denied; and " + home + "/y and " + r.workspace + "-other/z")
+	want := "open " + sibling + ": denied; and ~/y and " + r.workspace + "-other/z"
+	if got.Detail != want {
+		t.Fatalf("detail %q want %q", got.Detail, want)
+	}
+}
+
+func TestTurnTextLeavesPunctuationBearingSiblingsAlone(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "/" {
+		t.Skip("no home directory")
+	}
+	r := newRig(t)
+	text := "open " + home + "[backup]/notes.txt and " + r.workspace + "[backup]/pkg; using " + home + "/y and " + r.workspace + "/z"
+	want := "open " + home + "[backup]/notes.txt and " + r.workspace + "[backup]/pkg; using ~/y and z"
+	r.submit("tool "+text, "fail "+text)
+	if got := r.nextStatus(); got.State != wire.TurnAccepted {
+		t.Fatalf("first status %+v", got)
+	}
+	if got := r.nextStatus(); got.State != wire.TurnWorking || got.Detail != want {
+		t.Fatalf("working status %+v, want detail %q", got, want)
+	}
+	if got := r.result(); got.Outcome != wire.OutcomeFailed || got.Detail != want {
+		t.Fatalf("result %+v, want failed with detail %q", got, want)
+	}
+}
+
+// TestFailureTextRewritesPathsBeforeCutting puts a home path across the length bound.
+// The cut comes after the rewrite, so no half of the home path survives.
+func TestFailureTextRewritesPathsBeforeCutting(t *testing.T) {
+	r := newRig(t)
+	home, err := os.UserHomeDir()
+	if err != nil || len(home) < 4 {
+		t.Skip("no usable home directory")
+	}
+	got := r.turn("fail " + strings.Repeat("a", 1995) + " " + home + "/secret")
+	if strings.Contains(got.Detail, home[:len(home)/2]) {
+		t.Fatalf("detail carries part of the home path: %q", got.Detail[len(got.Detail)-40:])
+	}
+}
+
 func readPid(t *testing.T, path string) int {
 	t.Helper()
 	data, err := os.ReadFile(path)

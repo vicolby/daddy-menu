@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/vicolby/daddy-menu/core/sanitize"
 	"os"
 	"path/filepath"
 	"sync"
@@ -100,7 +101,7 @@ func (b *Builder) Build(ctx context.Context, dir string) (Module, error) {
 		if !errors.As(err, &be) {
 			be = &Error{Kind: Failed, Message: err.Error()}
 		}
-		return Module{}, &Error{Kind: be.Kind, Message: sanitize(be.Message, dir)}
+		return Module{}, &Error{Kind: be.Kind, Message: sanitize.NewRelative(dir).Paths(be.Message)}
 	}
 	return m, nil
 }

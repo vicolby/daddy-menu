@@ -92,7 +92,7 @@ func (s *session) Changes() ([]changesession.Change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.completed {
-		return nil, refuseCompleted("report changes")
+		return nil, changesession.RefuseCompleted("report changes")
 	}
 	paths, err := s.diff()
 	if err != nil {
@@ -105,7 +105,7 @@ func (s *session) Keep() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.completed {
-		return refuseCompleted("keep")
+		return changesession.RefuseCompleted("keep")
 	}
 	s.completed = true
 	if err := removeTree(s.snapshot); err != nil {
@@ -118,7 +118,7 @@ func (s *session) Undo() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.completed {
-		return refuseCompleted("undo")
+		return changesession.RefuseCompleted("undo")
 	}
 	if err := s.restore(); err != nil {
 		return fmt.Errorf("undo: %w", err)
@@ -135,10 +135,6 @@ func (s *session) Undo() error {
 		return fmt.Errorf("discard snapshot: %w", err)
 	}
 	return nil
-}
-
-func refuseCompleted(op string) error {
-	return changesession.Refuse(changesession.ReasonCompleted, fmt.Sprintf("cannot %s: change session already completed", op))
 }
 
 // diff compares the snapshot with the workspace on disk.

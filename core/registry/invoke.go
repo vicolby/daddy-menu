@@ -245,7 +245,7 @@ func (r *Registry) runCall(id string, w *widget, call invocation) {
 		}
 	case errors.As(err, &cut) && r.life.Err() == nil:
 		inst.Close(r.life)
-		r.logf("registry: %s: server: %s", id, r.sanitizer.clean(err.Error()))
+		r.logf("registry: %s: server: %s", id, r.sanitizer.Clean(err.Error()))
 		r.failMany(s, call, fmt.Sprintf("The server for %q stopped responding", id), epoch, inst)
 	case errors.As(err, &missing):
 		r.refuse(call, "the server module has no actions")
@@ -329,7 +329,7 @@ func (r *Registry) loadServer(ctx context.Context, id string, s *server, gen uin
 
 // reason is the sanitized text for err, also logged.
 func (r *Registry) reason(what, id string, err error) error {
-	text := r.sanitizer.clean(fmt.Sprintf("%s: %v", what, err))
+	text := r.sanitizer.Clean(fmt.Sprintf("%s: %v", what, err))
 	r.logf("registry: %s: server: %s", id, text)
 	return errors.New(text)
 }
@@ -363,7 +363,7 @@ func (r *Registry) failMany(s *server, call invocation, text string, epoch uint6
 
 // refuse answers call with a failure text, which is sanitized first.
 func (r *Registry) refuse(call invocation, text string) {
-	r.answer(call, abi.Message{ID: call.id, Status: abi.MessageError, Payload: []byte(r.sanitizer.clean(text))})
+	r.answer(call, abi.Message{ID: call.id, Status: abi.MessageError, Payload: []byte(r.sanitizer.Clean(text))})
 }
 
 // answer delivers m to the view instance that issued call through on_message and renders. A result whose issuing view

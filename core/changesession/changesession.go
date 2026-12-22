@@ -73,3 +73,8 @@ func Refuse(reason Reason, detail string) *RefusedError {
 }
 
 func (e *RefusedError) Error() string { return e.detail }
+
+// RefuseCompleted returns the refusal for op on a change session that already completed.
+func RefuseCompleted(op string) *RefusedError {
+	return Refuse(ReasonCompleted, fmt.Sprintf("cannot %s: change session already completed", op))
+}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/vicolby/daddy-menu/core/sanitize"
 	"io"
 	"os"
 	"path/filepath"
@@ -62,7 +63,7 @@ type Registry struct {
 	cfg       Config
 	builder   *builder.Builder
 	host      *exthost.Host
-	sanitizer sanitizer
+	sanitizer *sanitize.Sanitizer
 
 	// mu guards closed and widgets. A widget's own state is guarded by its mu, which is never taken before this one is
 	// released, so a slow call on one widget holds up nothing else.
@@ -143,7 +144,6 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 	if err != nil {
 		return nil, &UnavailableError{Err: err}
 	}
-	home, _ := os.UserHomeDir()
 	life, cancel := context.WithCancel(context.Background())
 	r := &Registry{
 		life:      life,
@@ -151,7 +151,7 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 		cfg:       cfg,
 		builder:   builder.New(cfg.StateDir),
 		host:      host,
-		sanitizer: newSanitizer(home, cfg.Workspace, resolved(cfg.Workspace), cfg.StateDir, resolved(cfg.StateDir)),
+		sanitizer: sanitize.New(cfg.Workspace, cfg.StateDir),
 		widgets:   map[string]*widget{},
 		titles:    map[string]string{},
 	}
@@ -160,14 +160,6 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 		return nil, err
 	}
 	return r, nil
-}
-
-func resolved(path string) string {
-	p, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return ""
-	}
-	return p
 }
 
 // Sync makes the registry match the workspace and sends what differs from the last send. It returns once every
@@ -656,7 +648,7 @@ func (r *Registry) recover(ctx context.Context, id string, inst *exthost.Instanc
 	inst.Close(ctx)
 	var cut *exthost.CutOff
 	if errors.As(err, &cut) && ctx.Err() == nil {
-		reason := r.sanitizer.clean(err.Error())
+		reason := r.sanitizer.Clean(err.Error())
 		if r.cfg.Log != nil {
 			fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, reason)
 		}
@@ -670,7 +662,7 @@ func (r *Registry) fail(ctx context.Context, id string, what string, err error) 
 	if ctx.Err() != nil {
 		return outcome{}
 	}
-	reason := r.sanitizer.clean(fmt.Sprintf("%s: %v", what, err))
+	reason := r.sanitizer.Clean(fmt.Sprintf("%s: %v", what, err))
 	if r.cfg.Log != nil {
 		fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, reason)
 	}
@@ -683,7 +675,7 @@ func (r *Registry) logExtension(id string) func(exthost.Stream, []byte) {
 		return nil
 	}
 	return func(_ exthost.Stream, p []byte) {
-		fmt.Fprintf(r.cfg.Log, "extension %s: %s\n", id, r.sanitizer.clean(string(p)))
+		fmt.Fprintf(r.cfg.Log, "extension %s: %s\n", id, r.sanitizer.Clean(string(p)))
 	}
 }
 

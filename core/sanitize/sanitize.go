@@ -14,8 +14,9 @@ import (
 // MaxLen bounds the text Clean returns, before its "..." marker.
 const MaxLen = 2000
 
-// boundary is what may follow a path: a separator or the punctuation and space that end a path in a message.
-const boundary = `([/\s:'"(),;` + "`" + `]|$)`
+// boundary is what may follow a path: a separator, space, or the punctuation and closing brackets that end a path in a
+// message, or a "." that ends a sentence (followed by space or the end). A "." inside a name, as in "ws.bak", is not one.
+const boundary = `([/\s:'"(),;!?\[\]{}<>|` + "`" + `]|\.(?:\s|$)|$)`
 
 // homePaths returns the user's home directory and its resolved form, or nil when there is none worth rewriting.
 func homePaths() []string {
@@ -90,17 +91,18 @@ func (s *Sanitizer) Paths(text string) string {
 	return text
 }
 
-// Clean rewrites the paths in text, then drops control characters other than newline and tab, trims space,
+// Clean drops control characters other than newline and tab, rewrites the paths in text, trims space,
 // and bounds the length. The length is cut after the rewrite, so a path is never left half rewritten.
 func (s *Sanitizer) Clean(text string) string {
 	text = strings.ToValidUTF8(text, "�")
-	text = s.Paths(text)
+	// Control characters go first, so one right after a path cannot hide that path's boundary.
 	text = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
 			return r
 		}
 		return -1
 	}, text)
+	text = s.Paths(text)
 	text = strings.TrimSpace(text)
 	if len(text) > MaxLen {
 		cut := MaxLen

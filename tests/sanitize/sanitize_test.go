@@ -68,3 +68,37 @@ func TestPathsChangesOnlyPaths(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestSentenceAndBracketPunctuationEndsAPath(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "/" {
+		t.Skip("no home directory")
+	}
+	ws := filepath.Join(t.TempDir(), "ws")
+	s := sanitize.New(ws)
+	for in, want := range map[string]string{
+		"wrote " + ws + ".":                      "wrote ..",
+		"wrote " + ws + ". Next":                 "wrote .. Next",
+		"is it " + home + "?":                    "is it ~?",
+		"done " + home + "!":                     "done ~!",
+		"[" + home + "] {" + ws + "}":            "[~] {.}",
+		"see " + ws + "/a.go.":                   "see a.go.",
+		"keep " + ws + ".bak and " + ws + ".txt": "keep " + ws + ".bak and " + ws + ".txt",
+	} {
+		if got := s.Clean(in); got != want {
+			t.Errorf("Clean(%q) = %q want %q", in, got, want)
+		}
+	}
+}
+
+func TestAControlCharacterAfterAPathDoesNotHideIt(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "/" {
+		t.Skip("no home directory")
+	}
+	ws := filepath.Join(t.TempDir(), "ws")
+	got := sanitize.New(ws).Clean("at " + ws + "\x1b[0m and " + home + "\x07")
+	if strings.Contains(got, ws) || strings.Contains(got, home) {
+		t.Fatalf("absolute path survived: %q", got)
+	}
+}

@@ -846,9 +846,13 @@ func TestMemoryFailureClassification(t *testing.T) {
 func TestPartialDeadlineTableKeepsOtherDefaults(t *testing.T) {
 	h, _ := newHost(t, exthost.Config{Deadlines: map[string]exthost.Deadline{exthost.Render: {Hard: time.Second}}})
 	in := load(t, h, "view")
-	if _, err := in.Call(context.Background(), exthost.OnEvent, []byte("tap")); err != nil {
-		t.Fatal(err)
+	// This export loops forever, so its cut-off proves the default was retained
+	// without requiring a normal event to finish within 50ms on a loaded race run.
+	_, err := in.Call(context.Background(), exthost.RenderSettings, nil)
+	if cut := asCutOff(t, err); cut.Reason != exthost.ReasonDeadline || cut.Limit != 50*time.Millisecond || cut.Dropped {
+		t.Fatalf("cut-off = %+v, want the default 50ms deadline", cut)
 	}
+	assertClosed(t, in)
 }
 
 func TestAlreadyCanceledCallLeavesInstanceServing(t *testing.T) {

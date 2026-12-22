@@ -16,7 +16,7 @@ Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain
 
 ## Commands
 
-`make build`, `make test`, `make lint`. The `Makefile` shows what each runs, and CI runs the same three.
+`make build`, `make test`, `make lint`. The `Makefile` shows what each runs; `.github/workflows/ci.yml` defines the CI checks.
 
 ## Hard rules
 

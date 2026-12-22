@@ -25,7 +25,7 @@ MACOS_MIN := 26.0
 RELEASE_BUNDLE ?= build/Daddy Menu.app
 RELEASE_DMG ?= build/Daddy-Menu-$(VERSION)-arm64.dmg
 
-.PHONY: setup check-toolchain build bundle release-bundle release-dmg verify-release test lint generate check-codegen
+.PHONY: setup check-toolchain build bundle release-bundle release-dmg verify-release test test-race lint generate check-codegen
 
 # Bare make lints. setup must be asked for by name.
 .DEFAULT_GOAL := lint
@@ -54,18 +54,28 @@ else
 endif
 	@$(MAKE) check-codegen
 
+# test runs every Go module and Odin package even after one fails, then fails if any did, so one flake never hides another language's result.
+TEST_FAILED := build/.test-failed
 test: check-toolchain
+	@mkdir -p build && rm -f $(TEST_FAILED)
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
-	@for d in $(GO_DIRS); do (cd $$d && go test -timeout 30m ./...) || exit 1; done
+	@for d in $(GO_DIRS); do (cd $$d && go test -timeout 30m ./...) || echo $$d >> $(TEST_FAILED); done
 endif
 ifeq ($(ODIN_PKGS),)
 	@echo "odin: no sources, skip"
 else
 	@mkdir -p build
-	@for p in $(ODIN_PKGS); do odin test $$p $(ODIN_VET) -out:build/test-$$(printf '%s' $$p | tr / -) || exit 1; done
+	@for p in $(ODIN_PKGS); do odin test $$p $(ODIN_VET) -out:build/test-$$(printf '%s' $$p | tr / -) || echo $$p >> $(TEST_FAILED); done
 endif
+	@if [ -s $(TEST_FAILED) ]; then echo "test: failed in:" >&2; sed 's/^/  /' $(TEST_FAILED) >&2; rm -f $(TEST_FAILED); exit 1; fi
+	@rm -f $(TEST_FAILED)
+
+# test-race runs the Go packages that own concurrency under the race detector. CI runs it after test.
+RACE_PKGS := ./registry/... ./turn/... ./exthost/... ./watcher/...
+test-race: check-toolchain
+	@(cd tests && go test -race -timeout 30m $(RACE_PKGS))
 
 build: check-toolchain
 ifeq ($(GO_DIRS),)

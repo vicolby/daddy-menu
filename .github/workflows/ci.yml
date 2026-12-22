@@ -1,4 +1,4 @@
-# Runs `make lint`, `make test`, and `make build` on Apple silicon, the platform the product ships on.
+# Runs on Apple silicon, the platform the product ships on. The steps below define the checks.
 #
 # Go, staticcheck, Odin, TinyGo, and Binaryen are pinned by exact version and sha256 in toolchain/pins.txt, which `make setup` installs. A missing tool fails the job; nothing is skipped.
 #
@@ -70,6 +70,9 @@ jobs:
           set -euo pipefail
           go clean -testcache
           make test
+
+      - name: Race detector
+        run: make test-race
 
       - name: Build
         run: make build

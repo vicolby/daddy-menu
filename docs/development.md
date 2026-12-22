@@ -62,5 +62,5 @@ Verification retries a busy detach before forcing it, including when the image's
 
 Manually dispatch the `Release` workflow in [`.github/workflows/release.yml`](../.github/workflows/release.yml), select `main`, and supply a version such as `0.0.1` without a leading `v`. It needs the `HOMEBREW_TAP_TOKEN` repository secret with push access to `vicolby/homebrew-tap`.
 For an unpublished version, any existing `v<version>` tag must resolve to the dispatched commit, and any existing draft must target that exact commit SHA; a mismatch stops publication.
-It runs the same lint and tests as CI, builds and verifies the DMG, publishes the GitHub release, checks the published asset's sha256, and writes `Casks/daddy-menu.rb` into the tap.
+The workflow validates the checkout, builds and verifies the DMG, publishes the GitHub release, checks the published asset's sha256, and writes `Casks/daddy-menu.rb` into the tap.
 Rerunning a published version downloads its existing DMG and updates the tap without rebuilding or replacing the release asset.

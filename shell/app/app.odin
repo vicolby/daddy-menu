@@ -231,8 +231,7 @@ edited :: proc(a: ^App) {
 	}
 }
 
-// text_client is the text input of the window as the platform's text input system sees it, which is the focused field
-// of a widget or else the composer.
+// text_client exposes route through the platform's text input interface.
 text_client :: proc(a: ^App) -> platform.Text_Client {
 	range_of :: proc(r: platform.Text_Range) -> textfield.Range {
 		return {r.start, r.end}

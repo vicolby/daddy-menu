@@ -5,108 +5,97 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// makeOutput runs make in the repository and returns what it prints.
-func makeOutput(t *testing.T, args ...string) string {
-	t.Helper()
-	repo, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("make", args...)
-	cmd.Dir = repo
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("make %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-	return string(out)
-}
-
-// makeVariable reads a simply expanded variable of the Makefile.
-func makeVariable(t *testing.T, name string) []string {
-	t.Helper()
-	for _, line := range strings.Split(makeOutput(t, "-pn"), "\n") {
-		if rest, ok := strings.CutPrefix(line, name+" := "); ok {
-			return strings.Fields(rest)
-		}
-	}
-	t.Fatalf("the Makefile does not define %s", name)
-	return nil
-}
-
-// A package that test-rest skips must have a job of its own and exist, and the race jobs must run RACE_PKGS between them, or tests would run nowhere.
 func TestCIJobsCoverEverySlowAndRacedPackage(t *testing.T) {
-	slow := makeVariable(t, "SLOW_TEST_PKGS")
-	if len(slow) == 0 {
-		t.Fatal("SLOW_TEST_PKGS is empty")
-	}
-	rest := makeOutput(t, "-n", "test-rest")
-	for _, pkg := range slow {
-		if _, err := os.Stat(filepath.Join("..", pkg)); err != nil {
-			t.Errorf("SLOW_TEST_PKGS names %s, which is not a package of the tests module", pkg)
-		}
-		if !strings.Contains(rest, "/tests/(") || !strings.Contains(rest, pkg) {
-			t.Errorf("make test-rest does not skip %s", pkg)
-		}
-	}
-	if strings.Contains(makeOutput(t, "-n", "test"), "/tests/(") {
-		t.Error("make test skips packages")
-	}
-
-	repo, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
 	cmd := exec.Command("ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load_file(ARGV[0]))", filepath.Join(".github", "workflows", "ci.yml"))
-	cmd.Dir = repo
+	cmd.Dir = filepath.Join("..", "..")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ci struct {
 		Jobs map[string]struct {
+			RunsOn   string `json:"runs-on"`
 			Strategy struct {
 				Matrix struct {
-					Include []struct{ Run string }
+					Include []struct{ ID, Run string }
 				}
+			}
+			Steps []struct {
+				Run string
 			}
 		}
 	}
 	if err := json.Unmarshal(out, &ci); err != nil {
 		t.Fatal(err)
 	}
-	var covered []string
-	commands := regexp.MustCompile(`make test-pkgs PKGS="?([^"\n]+)"?`)
-	for _, entry := range ci.Jobs["ci"].Strategy.Matrix.Include {
-		for _, m := range commands.FindAllStringSubmatch(entry.Run, -1) {
-			covered = append(covered, strings.Fields(m[1])...)
+	job := ci.Jobs["ci"]
+	if job.RunsOn != "macos-26" || len(job.Strategy.Matrix.Include) != 5 || len(ci.Jobs) != 2 {
+		t.Fatalf("want five macOS jobs and a gate, got %+v", ci.Jobs)
+	}
+	var covered, raced []string
+	counts := make(map[string]int)
+	for _, entry := range job.Strategy.Matrix.Include {
+		f := newMakeFixture(t)
+		for _, tool := range []string{"make", "staticcheck", "tinygo", "wasm-opt", "shellcheck"} {
+			f.recordTool(t, tool)
 		}
-		if strings.Contains(entry.Run, "make test-rest") {
-			covered = append(covered, "rest")
+		f.env = append(f.env, "PATH="+filepath.Join(f.dir, "bin")+":"+os.Getenv("PATH"), "GITHUB_PATH="+filepath.Join(f.dir, "github-path"))
+		for _, step := range job.Steps {
+			if step.Run == "" {
+				continue
+			}
+			script := strings.ReplaceAll(step.Run, "${{ matrix.run }}", entry.Run)
+			out, err := f.command("bash", "-e", "-o", "pipefail", "-c", script).CombinedOutput()
+			if err != nil {
+				t.Fatalf("CI job %s: %v\n%s", entry.ID, err, out)
+			}
+		}
+		for _, call := range f.calls(t) {
+			if len(call) < 2 || call[0] != "make" {
+				continue
+			}
+			counts[call[1]]++
+			values := make(map[string][]string)
+			for _, arg := range call[2:] {
+				name, value, ok := strings.Cut(arg, "=")
+				if !ok {
+					t.Fatalf("unexpected CI make argument: %q", arg)
+				}
+				values[name] = strings.Fields(value)
+			}
+			switch call[1] {
+			case "test-pkgs":
+				if len(values["PKGS"]) == 0 {
+					t.Fatal("CI test-pkgs did not select any packages")
+				}
+				covered = append(covered, values["PKGS"]...)
+			case "test-race":
+				if len(values["RACE_PKGS"]) == 0 {
+					t.Fatal("CI test-race did not select any packages")
+				}
+				raced = append(raced, values["RACE_PKGS"]...)
+			}
 		}
 	}
-	races := regexp.MustCompile(`make test-race RACE_PKGS="?([^"\n]+)"?`)
-	var raced []string
-	for _, entry := range ci.Jobs["ci"].Strategy.Matrix.Include {
-		for _, m := range races.FindAllStringSubmatch(entry.Run, -1) {
-			raced = append(raced, strings.Fields(m[1])...)
+	for target, want := range map[string]int{"lint": 1, "build": 1, "test-rest": 1, "test-pkgs": 2, "test-race": 2} {
+		if counts[target] != want {
+			t.Errorf("CI executed %s %d times, want %d", target, counts[target], want)
 		}
 	}
-	wantRaced := makeVariable(t, "RACE_PKGS")
-	slices.Sort(raced)
-	slices.Sort(wantRaced)
-	if !slices.Equal(raced, wantRaced) {
-		t.Errorf("the race jobs of ci.yml run %v, want RACE_PKGS %v", raced, wantRaced)
-	}
-	want := append(slices.Clone(slow), "rest")
-	slices.Sort(want)
-	slices.Sort(covered)
-	if !slices.Equal(covered, want) {
-		t.Errorf("ci.yml runs %v, want one job each for %v", covered, want)
+	for _, check := range []struct {
+		name string
+		got  []string
+	}{{"SLOW_TEST_PKGS", covered}, {"RACE_PKGS", raced}} {
+		want := makeVariable(t, check.name)
+		slices.Sort(want)
+		slices.Sort(check.got)
+		if len(want) == 0 || !slices.Equal(check.got, want) {
+			t.Errorf("CI executed %v, want %s %v", check.got, check.name, want)
+		}
 	}
 }

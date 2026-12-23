@@ -1,28 +1,24 @@
 package makefile_test
 
 import (
-	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestDefaultGoal(t *testing.T) {
-	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	f := newMakeFixture(t)
+	writeFixture(t, f.dir, "probe.mk", "lint:\n\t@echo lint\nsetup:\n\t@echo setup\n", 0644)
+	out, err := f.command("make", "-s", "-f", "Makefile", "-f", "probe.mk").Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("bare make: %v\n%s", err, out)
 	}
-	cmd := exec.Command("make", "-n")
-	cmd.Dir = repo
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("make -n: %v\n%s", err, out)
+	if got := strings.TrimSpace(string(out)); got != "lint" {
+		t.Fatalf("bare make selected %q, want lint", got)
 	}
-	text := string(out)
-	if strings.Contains(text, "toolchain.sh install") {
-		t.Fatalf("bare make installs the toolchain:\n%s", text)
-	}
-	if !strings.Contains(text, "gofmt -l") {
-		t.Fatalf("bare make does not lint:\n%s", text)
+	for _, call := range f.calls(t) {
+		if slices.Equal(call, []string{"toolchain", "install"}) {
+			t.Fatal("bare make installed the toolchain")
+		}
 	}
 }

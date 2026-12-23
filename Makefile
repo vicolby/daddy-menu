@@ -66,7 +66,10 @@ test: check-toolchain
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
-	@for d in $(GO_DIRS); do (cd $$d && go test -timeout 30m $$(go list ./... | grep -Ev '$(TEST_SKIP)')) || echo $$d >> $(TEST_FAILED); done
+	@for d in $(GO_DIRS); do (cd $$d && \
+		pkgs=$$(go list ./...) && \
+		pkgs=$$(printf '%s\n' "$$pkgs" | awk -v skip='$(TEST_SKIP)' 'NF && $$0 !~ skip') && \
+		{ [ -z "$$pkgs" ] || go test -timeout 30m $$pkgs; }) || echo $$d >> $(TEST_FAILED); done
 endif
 ifeq ($(ODIN_PKGS),)
 	@echo "odin: no sources, skip"

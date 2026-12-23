@@ -26,7 +26,6 @@ import (
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 func main() {}
-var out []byte
 var messages []string
 var step, clicks int
 //go:wasmimport dm_view invoke
@@ -36,6 +35,7 @@ func illegal() {
 	rawInvoke(0, 0, uint32(uintptr(unsafe.Pointer(unsafe.StringData(a)))), uint32(len(a)), 0, 0)
 }
 func init() {
+	widget.Render(render)
 	widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
 		if ev.Kind == view.EventShown { SHOWN; return }
 		if ev.Handler == 1 { step++; PRESS }
@@ -49,15 +49,11 @@ func init() {
 		}
 	})
 }
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
+func render() view.Node {
 	RENDER
-	tree, err := view.Finish(view.Card("Server probe",
+	return view.Card("Server probe",
 		view.Text(fmt.Sprintf("probe clicks=%d msgs=%s", clicks, strings.Join(messages, "|"))),
-		view.Row(view.Button("Run", 1, nil), view.Button("Ping", 2, nil), view.Button("Stop view", 3, nil))))
-	if err != nil { panic(err) }
-	out = tree
-	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+		view.Row(view.Button("Run", 1, nil), view.Button("Ping", 2, nil), view.Button("Stop view", 3, nil)))
 }
 `
 

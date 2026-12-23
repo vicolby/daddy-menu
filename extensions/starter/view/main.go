@@ -2,12 +2,13 @@
 package main
 
 import (
-	"unsafe"
-
 	"github.com/vicolby/daddy-menu/sdk/view"
+	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 
 func main() {}
+
+func init() { widget.Render(Render) }
 
 // Render describes the starter card.
 func Render() view.Node {
@@ -15,17 +16,4 @@ func Render() view.Node {
 		view.Text("Describe the widget you want in plain English."),
 		view.Text("The agent builds it in your workspace, and you can keep it or undo it."),
 	)
-}
-
-var out []byte
-
-//lint:ignore U1000 Called through the TinyGo Wasm export, not by native Go code.
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
-	tree, err := view.Finish(Render())
-	if err != nil {
-		panic(err)
-	}
-	out = tree
-	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
 }

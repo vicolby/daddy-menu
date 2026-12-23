@@ -20,7 +20,6 @@ const fetcherSource = `package main
 import (
 	"fmt"
 	"strings"
-	"unsafe"
 
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
@@ -29,13 +28,13 @@ import (
 func main() {}
 
 var (
-	out    []byte
 	clicks int
 	msgs   []string
 	kept   []byte
 )
 
 func init() {
+	widget.Render(render)
 	widget.OnEvent(onEvent)
 	widget.OnMessage(onMessage)
 }
@@ -78,14 +77,8 @@ func onMessage(m widget.Message) {
 	msgs = append(msgs, "ok:"+string(m.Output))
 }
 
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
-	tree, err := view.Finish(view.Column(view.Text(fmt.Sprintf("clicks=%d msgs=%s kept=%s", clicks, strings.Join(msgs, "|"), kept))))
-	if err != nil {
-		panic(err)
-	}
-	out = tree
-	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+func render() view.Node {
+	return view.Column(view.Text(fmt.Sprintf("clicks=%d msgs=%s kept=%s", clicks, strings.Join(msgs, "|"), kept)))
 }
 `
 
@@ -139,15 +132,16 @@ func fetcherCaller() string {
 }
 
 func fetcherRenderPanic() string {
-	return strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { panic(\"render failed\") }", 1)
+	return strings.Replace(fetcherSource, "func render() view.Node {", "func render() view.Node { if clicks > 0 { panic(\"render failed\") }", 1)
 }
 
 func fetcherMessagePanic() string {
 	return strings.Replace(fetcherSource, "func onMessage(m widget.Message) {", "func onMessage(m widget.Message) { if clicks > 0 { panic(\"message failed\") }", 1)
 }
 
-func fetcherRenderZero() string {
-	return strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { return 0 }", 1)
+// fetcherRenderInvalid renders, after a click, a tree that Finish accepts and the host's decoder refuses: an image with no bytes.
+func fetcherRenderInvalid() string {
+	return strings.Replace(fetcherSource, "func render() view.Node {", "func render() view.Node { if clicks > 0 { return view.Image(\"empty\", nil, 1, 1, 0, 0) }", 1)
 }
 
 func fetcherCountQueued() string {
@@ -155,6 +149,20 @@ func fetcherCountQueued() string {
 		`ctx.Invoke("echo", []byte("queued1"))`, `ctx.Invoke("count", nil)`,
 		`ctx.Invoke("echo", []byte("queued2"))`, `ctx.Invoke("count", nil)`,
 	).Replace(fetcherSource)
+}
+
+// TestFetcherVariantsChangeTheSource fails at once when a variant's replacement no longer matches the fetcher source,
+// which would otherwise leave a failure test waiting on a view that never fails.
+func TestFetcherVariantsChangeTheSource(t *testing.T) {
+	for name, variant := range map[string]string{
+		"no shown": fetcherNoShown(), "count shown": fetcherCountShown(), "fail shown": fetcherFailShown(),
+		"caller": fetcherCaller(), "render panic": fetcherRenderPanic(), "message panic": fetcherMessagePanic(),
+		"render invalid": fetcherRenderInvalid(), "count queued": fetcherCountQueued(),
+	} {
+		if variant == fetcherSource {
+			t.Errorf("%s: the replacement matched nothing", name)
+		}
+	}
 }
 
 func fetcherServerHang() string {

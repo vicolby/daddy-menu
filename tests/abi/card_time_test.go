@@ -24,7 +24,7 @@ func timeOf(t *testing.T, root view.Node) (string, abi.Tree) {
 
 // A card's update time is a prop of the card itself, so it takes no node and no room in the card's flow.
 func TestCardCarriesItsTimeAsAProp(t *testing.T) {
-	got, tree := timeOf(t, view.Card("Usage", view.Text("body"), view.Button("Refresh", 3, nil)).Time("10:16"))
+	got, tree := timeOf(t, view.Card("Usage", view.Text("body"), view.IconButton(abi.IconRefresh, "Refresh", 3, nil)).Time("10:16"))
 	if got != "10:16" {
 		t.Fatalf("time %q", got)
 	}
@@ -37,7 +37,7 @@ func TestCardCarriesItsTimeAsAProp(t *testing.T) {
 }
 
 func TestCardTimeChangesTheCardHashAndSurvivesTheIconButton(t *testing.T) {
-	card := view.Card("Usage", view.Button("Refresh", 3, nil))
+	card := view.Card("Usage", view.IconButton(abi.IconRefresh, "Refresh", 3, nil))
 	plain := finish(t, card)
 	timed := finish(t, card.Time("10:16"))
 	later := finish(t, card.Time("10:17"))
@@ -48,7 +48,7 @@ func TestCardTimeChangesTheCardHashAndSurvivesTheIconButton(t *testing.T) {
 		t.Fatal("the time is not part of the card hash")
 	}
 	// The refresh button keeps its place and contract beside the time.
-	got, tree := timeOf(t, view.Card("Usage", view.Button("Refresh", 3, []byte("p"))).Time("10:16"))
+	got, tree := timeOf(t, view.Card("Usage", view.IconButton(abi.IconRefresh, "Refresh", 3, []byte("p"))).Time("10:16"))
 	if got != "10:16" || tree.Nodes[1].Kind != abi.KindIconButton {
 		t.Fatalf("time %q, child kind %v", got, tree.Nodes[1].Kind)
 	}
@@ -63,7 +63,7 @@ func TestOnlyACardTakesATime(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if _, err := view.Finish(view.Card("Usage", view.Button("Refresh", 3, nil)).Time("a\xffb")); err != nil {
+	if _, err := view.Finish(view.Card("Usage", view.IconButton(abi.IconRefresh, "Refresh", 3, nil)).Time("a\xffb")); err != nil {
 		t.Fatalf("invalid UTF-8 is the decoder's to refuse, like other text: %v", err)
 	}
 }
@@ -72,8 +72,8 @@ func TestCardTimeRequiresADirectIconButton(t *testing.T) {
 	for name, card := range map[string]view.Node{
 		"empty":       view.Card("Usage"),
 		"body":        view.Card("Usage", view.Text("body")),
-		"text button": view.Card("Usage", view.Button("Reload", 3, nil)),
-		"nested icon": view.Card("Usage", view.Card("Nested", view.Button("Refresh", 3, nil))),
+		"text button": view.Card("Usage", view.Button("Refresh", 3, nil)),
+		"nested icon": view.Card("Usage", view.Card("Nested", view.IconButton(abi.IconRefresh, "Refresh", 3, nil))),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := view.Finish(card.Time("10:16")); !errors.Is(err, view.ErrInvalidTime) {
@@ -82,8 +82,8 @@ func TestCardTimeRequiresADirectIconButton(t *testing.T) {
 		})
 	}
 	for name, card := range map[string]view.Node{
-		"converted first": view.Card("Usage", view.Button("Refresh", 3, nil), view.Text("body")),
-		"explicit last":   view.Card("Usage", view.Text("body"), view.IconButton(abi.IconRefresh, "Reload", 3, nil)),
+		"explicit first": view.Card("Usage", view.IconButton(abi.IconRefresh, "Refresh", 3, nil), view.Text("body")),
+		"explicit last":  view.Card("Usage", view.Text("body"), view.IconButton(abi.IconRefresh, "Reload", 3, nil)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, _ := timeOf(t, card.Time("10:16")); got != "10:16" {
@@ -93,7 +93,7 @@ func TestCardTimeRequiresADirectIconButton(t *testing.T) {
 	}
 	if _, err := view.Finish(view.Column(
 		view.Card("Timed").Time("10:16"),
-		view.Card("Other", view.Button("Refresh", 3, nil)),
+		view.Card("Other", view.IconButton(abi.IconRefresh, "Refresh", 3, nil)),
 	)); !errors.Is(err, view.ErrInvalidTime) {
 		t.Fatalf("sibling icon: got %v, want ErrInvalidTime", err)
 	}

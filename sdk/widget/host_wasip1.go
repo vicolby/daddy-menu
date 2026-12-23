@@ -27,6 +27,12 @@ func bytesPtr(b []byte) uint32 {
 
 // The exports are literals because wasmexport takes no constant; the host's ABI names are in sdk/abi.
 
+//go:wasmexport render
+func exportRender(ptr, n uint32) uint64 {
+	out = renderTree()
+	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+}
+
 //go:wasmexport on_event
 func exportOnEvent(ptr, n uint32) uint64 {
 	handleEvent(unsafe.Slice((*byte)(unsafe.Pointer(uintptr(ptr))), n))

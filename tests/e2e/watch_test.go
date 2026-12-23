@@ -19,25 +19,20 @@ import (
 const watchedView = `package main
 import (
 	"fmt"
-	"unsafe"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 func main() {}
-var out []byte
 var shown, presses int
 func init() {
+	widget.Render(render)
 	widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
 		if ev.Kind == view.EventShown { shown++; return }
 		presses++
 	})
 }
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
-	tree, err := view.Finish(view.Card("Watched", view.Text(fmt.Sprintf("watch VERSION shown=%d presses=%d", shown, presses)), view.Button("Count", 1, nil)))
-	if err != nil { panic(err) }
-	out = tree
-	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+func render() view.Node {
+	return view.Card("Watched", view.Text(fmt.Sprintf("watch VERSION shown=%d presses=%d", shown, presses)), view.Button("Count", 1, nil))
 }
 `
 

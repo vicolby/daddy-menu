@@ -361,6 +361,7 @@ target_class :: proc() -> ObjC.Class {
 	cls := ObjC.objc_allocateClassPair(ObjC.objc_lookUpClass("NSObject"), "DMPlatformTarget", 0)
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("trayClicked:"), auto_cast tray_clicked, "v@:@")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("quitSelected:"), auto_cast quit_selected, "v@:@")
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("showMenu:"), auto_cast show_menu_selected, "v@:@")
 	ObjC.class_addMethod(cls, ObjC.sel_registerName("displayLinkTick:"), auto_cast display_link_tick, "v@:@")
 	ObjC.objc_registerClassPair(cls)
 	return cls
@@ -412,14 +413,20 @@ show_menu :: proc() {
 }
 
 // tray_show_menu is the accessibility Show Menu action, which opens the menu a right-click opens. The menu opens on the
-// next turn of the main queue, so the action answers before the menu's tracking loop starts.
+// next turn of the main run loop, so the action answers before the menu's tracking loop starts. A run-loop timer, not
+// the main queue, opens it: the main queue runs nothing else while one of its blocks is in the tracking loop, and post
+// must keep delivering while the menu is open.
 @(private = "file")
 tray_show_menu :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> NS.BOOL {
 	context = state.ctx
-	post(nil, proc(_: rawptr) {
-		show_menu()
-	})
+	msg_send(nil, state.target, "performSelector:withObject:afterDelay:", ObjC.sel_registerName("showMenu:"), rawptr(nil), f64(0))
 	return true
+}
+
+@(private = "file")
+show_menu_selected :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
+	context = state.ctx
+	show_menu()
 }
 
 @(private = "file")

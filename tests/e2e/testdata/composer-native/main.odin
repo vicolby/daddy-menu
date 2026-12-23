@@ -13,6 +13,21 @@ import "../../../../shell/textfield"
 
 msg_send :: intrinsics.objc_send
 
+foreign import carbon "system:Carbon.framework"
+foreign import core_foundation "system:CoreFoundation.framework"
+
+@(default_calling_convention = "c")
+foreign carbon {
+	kTISPropertyInputSourceID: rawptr
+	TISCopyCurrentASCIICapableKeyboardLayoutInputSource :: proc() -> rawptr ---
+	TISGetInputSourceProperty :: proc(source: rawptr, key: rawptr) -> rawptr ---
+}
+
+@(default_calling_convention = "c")
+foreign core_foundation {
+	CFRelease :: proc(object: rawptr) ---
+}
+
 @(objc_class = "NSNotificationCenter")
 Notification_Center :: struct { using _: NS.Object }
 @(objc_class = "CALayer")
@@ -77,6 +92,17 @@ command_key :: proc(view: ^NS.Object, code: u16, characters: string) -> bool {
 	return bool(msg_send(NS.BOOL, view, "performKeyEquivalent:", event))
 }
 
+// qwerty_latin_layout is whether the ASCII-capable layout a command-key press is read through is US or ABC, both QWERTY.
+qwerty_latin_layout :: proc() -> bool {
+	source := TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+	if source == nil {
+		return false
+	}
+	defer CFRelease(source)
+	id := (^NS.String)(TISGetInputSourceProperty(source, kTISPropertyInputSourceID))
+	return id != nil && (bool(msg_send(NS.BOOL, id, "isEqualToString:", NS.AT("com.apple.keylayout.US"))) || bool(msg_send(NS.BOOL, id, "isEqualToString:", NS.AT("com.apple.keylayout.ABC"))))
+}
+
 exercise_keys :: proc() {
 	platform.show()
 	app := NS.Application.sharedApplication()
@@ -88,17 +114,23 @@ exercise_keys :: proc() {
 		if candidate != nil && bool(msg_send(NS.BOOL, candidate, "isKindOfClass:", ObjC.objc_lookUpClass("DMTextView"))) { view = candidate }
 	}
 	assert(view != nil)
-	// Cmd+Q, Cmd+A and Cmd+C under a Latin layout, then under Russian, which makes "й", "ф" and "с" of the same keys.
-	// The shortcut is the key's Latin character either way, as the menu's Cmd+Q and every Mac app's are.
-	for press in ([?]struct {
-			code:       u16,
-			characters: string,
-		}{{12, "q"}, {0, "a"}, {8, "c"}, {12, "й"}, {0, "ф"}, {8, "с"}}) {
-		assert(command_key(view, press.code, press.characters))
+	Press :: struct {
+		code:       u16,
+		characters: string,
+		shortcut:   string,
 	}
-	assert(len(shortcuts) == 6)
-	for key, i in ([?]string{"q", "a", "c", "q", "a", "c"}) {
-		assert(shortcuts[i] == key)
+	// Cmd+Q, Cmd+A and Cmd+C under a Latin layout name their own characters.
+	presses: [dynamic]Press
+	append(&presses, Press{12, "q", "q"}, Press{0, "a", "a"}, Press{8, "c", "c"})
+	// Russian ЙЦУКЕН types "й", "ф" and "с" on the keys QWERTY types "q", "a" and "c" on. The shortcut is the key's Latin
+	// character, as the menu's Cmd+Q and every Mac app's are, so it is known only when the Latin layout is QWERTY.
+	if qwerty_latin_layout() {
+		append(&presses, Press{12, "й", "q"}, Press{0, "ф", "a"}, Press{8, "с", "c"})
+	}
+	for press in presses {
+		clear(&shortcuts)
+		assert(command_key(view, press.code, press.characters))
+		assert(len(shortcuts) == 1 && shortcuts[0] == press.shortcut)
 	}
 	for code in ([?]u16{36, 76}) {
 		composer.init(&c, {send = proc(_: rawptr, text: string) -> bool { sent = strings.clone(text); return true }})

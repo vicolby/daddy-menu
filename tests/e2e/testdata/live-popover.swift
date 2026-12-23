@@ -75,9 +75,12 @@ func trayButton() -> AXUIElement {
     return button
 }
 
-// trayTarget is the center of the tray button once it is the mouse target there. An automatically hidden menu bar
-// leaves the button off the screen, so a click at its accessible position lands on whatever is under the menu bar.
-func trayTarget(_ button: AXUIElement) -> CGPoint {
+func trayClick() {
+    let button = trayButton()
+    // The accessibility action also works when another menu-bar surface covers the button's mouse target.
+    if AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
+        return
+    }
     guard let position = attribute(button, kAXPositionAttribute),
           let size = attribute(button, kAXSizeAttribute) else {
         fail("No accessible tray button for shell pid \(pid)")
@@ -91,6 +94,7 @@ func trayTarget(_ button: AXUIElement) -> CGPoint {
     let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
     // Reveal an automatically hidden menu bar without changing system preferences.
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: point.x, y: 0), mouseButton: .left)!.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 1)
     let hitDeadline = Date().addingTimeInterval(5)
     while true {
         var hit: AXUIElement?
@@ -105,16 +109,6 @@ func trayTarget(_ button: AXUIElement) -> CGPoint {
     }
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.2)
-    return point
-}
-
-func trayClick() {
-    let button = trayButton()
-    // The accessibility action also works when another menu-bar surface covers the button's mouse target.
-    if AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
-        return
-    }
-    let point = trayTarget(button)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.05)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)

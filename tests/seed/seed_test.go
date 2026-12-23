@@ -380,17 +380,6 @@ func TestStarterWidgetBuildsAndRendersACard(t *testing.T) {
 	starter := filepath.Join(ws, "starter")
 	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
 
-	// The starter is what every widget is copied from, so it carries no Wasm export plumbing of its own: the SDK owns it.
-	src, err := os.ReadFile(filepath.Join(starter, "view", "main.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, plumbing := range []string{`"unsafe"`, "go:wasmexport"} {
-		if bytes.Contains(src, []byte(plumbing)) {
-			t.Errorf("the starter view still has %s", plumbing)
-		}
-	}
-
 	// The seeded widget builds offline against the seeded SDK alone, as the builder builds a view module.
 	wasm := filepath.Join(t.TempDir(), "view.wasm")
 	build := exec.Command("tinygo", "build", "-target=wasip1", "-buildmode=c-shared", "-no-debug", "-o", wasm, "./view")

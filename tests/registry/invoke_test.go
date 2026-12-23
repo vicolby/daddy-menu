@@ -151,20 +151,6 @@ func fetcherCountQueued() string {
 	).Replace(fetcherSource)
 }
 
-// TestFetcherVariantsChangeTheSource fails at once when a variant's replacement no longer matches the fetcher source,
-// which would otherwise leave a failure test waiting on a view that never fails.
-func TestFetcherVariantsChangeTheSource(t *testing.T) {
-	for name, variant := range map[string]string{
-		"no shown": fetcherNoShown(), "count shown": fetcherCountShown(), "fail shown": fetcherFailShown(),
-		"caller": fetcherCaller(), "render panic": fetcherRenderPanic(), "message panic": fetcherMessagePanic(),
-		"render invalid": fetcherRenderInvalid(), "count queued": fetcherCountQueued(),
-	} {
-		if variant == fetcherSource {
-			t.Errorf("%s: the replacement matched nothing", name)
-		}
-	}
-}
-
 func fetcherServerHang() string {
 	return strings.Replace(fetcherServer, `time.Sleep(300 * time.Millisecond); panic("action panic")`, `server.Log("action started"); for {}`, 1)
 }

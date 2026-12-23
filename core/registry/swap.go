@@ -22,8 +22,15 @@ type changed struct{ view, server bool }
 // instantiated beside the instance that serves, and only a module that builds, instantiates, and (for a view) renders
 // replaces it: the new instance starts with fresh state, the old one is closed, and the widget's tree is sent and the
 // widget receives shown, so it fetches its data through the new code.
-// Failure presentation and instance retention follow Build and load in ARCHITECTURE.md, including EndTurn's
-// retirement of views that received a transient reply from their own server.
+// A failed build, instantiation, or first view render keeps the serving instance and attaches a sanitized notice to
+// its card. With no serving view, a failure produces an error card; a cut-off produces wire.WidgetStopped instead.
+// Server notices survive view failures and recovery until a successful server swap clears them.
+// EndTurn rebuilds the views of affected servers to retire transient Building results. If a serving view successfully
+// received a neutral Building reply from its own server through on_message and its final rebuild fails, that failure
+// replaces the instance, even if the server has been repaired. Replacing the view clears its record of that reply.
+// A view-only failure or a server-swap notice alone keeps the working view with a notice. Already-answered
+// cross-extension callers retain their neutral result until their next invocation or view replacement; EndTurn does
+// not revise past answers. A neutral reply delivered after the turn ends becomes the plain failure sentence instead.
 // A module that is not named is left alone, and so is a module of an extension that is not running.
 func (r *Registry) Swap(ctx context.Context, modules []watcher.Module) error {
 	r.trackBuilds(modules)

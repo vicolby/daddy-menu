@@ -5,9 +5,10 @@
 // files and directories git does not record.
 //
 // Every top-level directory of the workspace is a widget folder, the layout included, except sdk and starter. The SDK and
-// the starter are owned by the host, which reseeds them on every launch, so they are no widgets: Changes does not report it, Keep does not record it, and
-// Undo does not touch it. Build artifacts and the workspace-root .git are excluded too. The workspace's own top-level files, such as its instructions file, are not
-// widgets and have no repository. Begin reads them into memory, and the session reports and restores them from that copy.
+// the starter are owned by the host, which reseeds them on every launch, so they are no widgets: Changes does not report
+// them, Keep does not record them, and Undo does not touch them. Build artifacts and the workspace-root .git are excluded
+// too. The workspace's own top-level files, such as its instructions file, are not widgets and have no repository. Begin
+// reads them into memory, and the session reports and restores them from that copy.
 //
 // Every command runs against one folder through GIT_DIR and GIT_WORK_TREE, with no user or system configuration, hooks,
 // filters, or signing, and a fixed commit identity. Commands name the host's artifact exclusions themselves, and Begin

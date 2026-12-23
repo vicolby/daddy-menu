@@ -375,15 +375,15 @@ func TestAMovedRepositoryRefusesKeepAndUndoUntilHeadIsBack(t *testing.T) {
 func TestAHandEditBeforeATurnIsNotTheTurnsChangeAndSurvivesUndo(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
-	d := startComposerIn(t, home)
+	d := startComposerWithMovedFolder(t, home)
 	clock := filepath.Join(workspaceOf(home), "clock")
-	notes := filepath.Join(workspaceOf(home), "starter", "NOTES.md")
+	notes := filepath.Join(workspaceOf(home), movedFolder, "NOTES.md")
 	if err := os.WriteFile(notes, []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	line := askForTheClock(t, d, "")
-	if strings.Contains(line, "NOTES") || strings.Contains(line, "starter") {
+	if strings.Contains(line, "NOTES") || strings.Contains(line, movedFolder) {
 		t.Fatalf("the bar reports a hand edit made before the turn: %q", line)
 	}
 	if reply := d.do("press undo"); reply != "ok sent" {

@@ -145,8 +145,8 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 }
 
 // Sync makes the registry match the workspace and sends what differs from the last send. It returns once every
-// widget's tree for this sync has been sent; the shown event a new widget receives after its first tree is delivered on
-// the widget's own queue, so a slow or hung handler delays that widget alone. Settle waits for those deliveries.
+// widget's tree for this sync has been sent; shown delivery follows the lifecycle in ARCHITECTURE.md under Extensions.
+// Those deliveries run on the widget's own queue, so a slow or hung handler delays that widget alone. Settle waits for them.
 // The registry-wide lock is held only to reconcile the widget set, never across a build or an extension call.
 // A removed extension is reported with wire.WidgetRemoved, a changed widget list with wire.WidgetList,
 // a widget whose instance was cut off with wire.WidgetStopped, and a widget whose tree has the same root hash as the

@@ -82,7 +82,8 @@ func TestLiveHostStates(t *testing.T) {
 			if err := syscall.Kill(core, syscall.SIGUSR1); err != nil {
 				t.Fatal(err)
 			}
-			l.waitFor(`^core: dev trigger: released 2 held trees`)
+			// The fixture is the only widget: the starter runs only while the workspace has no user widget.
+			l.waitFor(`^core: dev trigger: released 1 held trees err=<nil>$`)
 			shot("2-loaded")
 
 			if err := syscall.Kill(core, syscall.SIGUSR2); err != nil {

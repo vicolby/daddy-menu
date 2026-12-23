@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
-	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
+	"github.com/vicolby/daddy-menu/core/changesession/gitrepo"
 	"github.com/vicolby/daddy-menu/core/guidance"
 	"github.com/vicolby/daddy-menu/core/turn"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -34,7 +34,7 @@ func TestEveryTurnCarriesTheAgentPromptAndTheUsersTextUnchanged(t *testing.T) {
 	rec := recordingAgent{requests: make(chan agent.Request, 2)}
 	runner := turn.New(turn.Config{
 		Workspace: workspace,
-		Sessions:  snapshot.Adapter{Store: filepath.Join(scratch, "snapshots")},
+		Sessions:  gitrepo.Adapter{},
 		Agent:     rec,
 		Out:       discard{},
 	})
@@ -58,6 +58,7 @@ type editingAgent struct {
 	fail          *bool
 	turns         *int
 	stopAfterEdit *bool
+	renameWidget  *bool
 	edited        chan struct{}
 }
 
@@ -73,6 +74,11 @@ func (a editingAgent) Run(ctx context.Context, req agent.Request, _ func(agent.U
 	}
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(strings.Repeat("//\n", *a.turns)), 0o644); err != nil {
 		return agent.End{Reason: agent.StopFailed, Error: err.Error()}
+	}
+	if *a.renameWidget {
+		if err := os.Rename(filepath.Join(req.Workspace, "clock"), filepath.Join(req.Workspace, "timer")); err != nil {
+			return agent.End{Reason: agent.StopFailed, Error: err.Error()}
+		}
 	}
 	if *a.stopAfterEdit {
 		close(a.edited)
@@ -101,11 +107,11 @@ func newUndoRig(t *testing.T) *undoRig {
 	scratch := t.TempDir()
 	workspace := filepath.Join(scratch, "extensions")
 	writeFile(t, filepath.Join(workspace, "AGENTS.md"), "# workspace\n")
-	fail, stopAfterEdit, turns := false, false, 0
-	r := &undoRig{t: t, agent: editingAgent{requests: make(chan agent.Request, 8), fail: &fail, turns: &turns, stopAfterEdit: &stopAfterEdit, edited: make(chan struct{})}, out: recordingOut{msgs: make(chan any, 64)}}
+	fail, stopAfterEdit, renameWidget, turns := false, false, false, 0
+	r := &undoRig{t: t, agent: editingAgent{requests: make(chan agent.Request, 8), fail: &fail, turns: &turns, stopAfterEdit: &stopAfterEdit, renameWidget: &renameWidget, edited: make(chan struct{})}, out: recordingOut{msgs: make(chan any, 64)}}
 	r.runner = turn.New(turn.Config{
 		Workspace: workspace,
-		Sessions:  snapshot.Adapter{Store: filepath.Join(scratch, "snapshots")},
+		Sessions:  gitrepo.Adapter{},
 		Agent:     r.agent,
 		Out:       r.out,
 	})
@@ -150,6 +156,31 @@ func TestTheTurnAfterAnUndoTellsTheAgentItsChangesAreGone(t *testing.T) {
 	r.decide(wire.Keep{})
 	if got := r.turn("make it bigger"); got != guidance.Prompt() {
 		t.Fatalf("the turn after a keep has guidance %q, want the agent prompt alone", got)
+	}
+}
+
+// An Undo that cannot restore a widget the turn renamed still rewrites the rest of the workspace and ends the session,
+// so the next turn carries the same reminder as after an Undo that restored everything.
+func TestTheTurnAfterAnUndoThatCouldNotRestoreAWidgetCarriesTheReminder(t *testing.T) {
+	r := newUndoRig(t)
+	r.turn("show the time")
+	r.decide(wire.Keep{})
+	*r.agent.renameWidget = true
+	r.turn("rename the clock")
+	*r.agent.renameWidget = false
+	r.runner.Handle(context.Background(), wire.Undo{})
+	for {
+		res, ok := (<-r.out.msgs).(wire.ChangeActionResult)
+		if !ok {
+			continue
+		}
+		if res.Ok || res.Open || !strings.Contains(res.Detail, "clock") {
+			t.Fatalf("undo of a renamed widget: ok %v, open %v, detail %q, want a closed failure naming clock", res.Ok, res.Open, res.Detail)
+		}
+		break
+	}
+	if got := r.turn("show the date"); got != guidance.AfterUndo() {
+		t.Fatalf("the turn after an Undo that could not restore a widget has guidance %q, want the agent prompt and the undo note", got)
 	}
 }
 

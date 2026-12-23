@@ -16,8 +16,6 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/agent/fake"
-	"github.com/vicolby/daddy-menu/core/changesession"
-	"github.com/vicolby/daddy-menu/core/changesession/gitsession"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/hostcounters"
 	"github.com/vicolby/daddy-menu/core/registry"
@@ -32,11 +30,6 @@ const devTriggerEnv = "DM_DEV_TRIGGER"
 // devtrigger tag, so a test can run a turn without a model. The helper is the one the turn runner's tests use, and the
 // prompt is its script.
 const fakeAgentEnv = "DM_FAKE_AGENT"
-
-// changeSessionEnv set to "git" makes turns run in the tracked-source change session, with the workspace as the git
-// work tree, in a build made with the devtrigger tag. Retain gitsession behind this flag so tests can exercise the git
-// guards through the real shell and core until packaged or source-mode workspaces support tracked source.
-const changeSessionEnv = "DM_DEV_CHANGE_SESSION"
 
 // countersEnv names the Unix socket a build made with the devtrigger tag serves its host counters on, and pollEnv makes
 // it run a polling timer with that period in milliseconds. The shell's test driver reads the socket when it answers
@@ -81,16 +74,6 @@ func devAgent(real agent.Agent, stderr io.Writer) agent.Agent {
 	}
 	fmt.Fprintf(stderr, "core: dev agent: running turns with the scripted fake agent %s\n", command)
 	return fake.Adapter{Command: command}
-}
-
-// devSessions is the change session adapter a turn runs in: the git adapter when changeSessionEnv asks for it, and the
-// snapshot adapter otherwise. The release build has no such code.
-func devSessions(snapshot changesession.Adapter, stderr io.Writer) changesession.Adapter {
-	if os.Getenv(changeSessionEnv) != "git" {
-		return snapshot
-	}
-	fmt.Fprintf(stderr, "core: dev change session: running turns in the tracked-source (git) change session\n")
-	return gitsession.Adapter{}
 }
 
 // devTrigger wraps the registry's output to hold trees back, and returns the hook that arms the signals once the

@@ -33,10 +33,6 @@ func Dir(exe string, home string) (string, error) {
 // Workspace returns the extension workspace inside the runtime state directory dir.
 func Workspace(dir string) string { return filepath.Join(dir, "extensions") }
 
-// Snapshots returns where change sessions keep their snapshots inside the runtime state directory dir.
-// It sits beside the workspace, never inside it.
-func Snapshots(dir string) string { return filepath.Join(dir, "snapshots") }
-
 // Agent returns where the agent adapter called name keeps its CLI's own state inside the runtime state directory dir,
 // such as session transcripts. It sits beside the workspace, never inside it.
 func Agent(dir, name string) string { return filepath.Join(dir, "agents", name) }

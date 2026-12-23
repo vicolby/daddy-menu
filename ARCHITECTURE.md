@@ -140,8 +140,8 @@ The [registry's Swap contract](core/registry/swap.go) documents the swap itself.
   A turn does not edit the workspace until the launch render is done; Stop cancels that wait without starting the agent.
 - **Source is not trusted to be well-formed.**
   Symlinks in captured build trees are rejected, absolute local replacement targets are unsupported, and Go workspace mode and user Go configuration are disabled so they cannot redirect compiler inputs.
-- **Change sessions share one interface.**
-  Both implementations satisfy the [`Adapter` and `Session` interfaces](core/changesession/changesession.go); adapter-specific behavior is documented with the [snapshot](core/changesession/snapshot/snapshot.go) and [Git](core/changesession/gitsession/gitsession.go) implementations.
+- **Change sessions are git repositories the host owns.**
+  The [git adapter](core/changesession/gitrepo/gitrepo.go) implements the [`Adapter` and `Session` interfaces](core/changesession/changesession.go) with one git repository per widget folder, a `.git` inside the folder, run with no user git configuration; [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md) records why, and what git cannot restore.
 
 ## Rendering
 
@@ -220,12 +220,12 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **The Keep/Undo bar tells the truth.**
   The [bar](shell/changebar/changebar.odin) reports the change session's diff on disk, and it draws Undo whenever the core offers it; nothing in the shell hides it.
   A press disables the buttons until the answer.
-  `change_action_result.open` says whether the session can still be decided: a refusal with `open` true, such as the tracked-source guard after `HEAD` moved, puts the buttons back beside the reason, and any other answer closes the bar.
+  `change_action_result.open` says whether the session can still be decided: a refusal with `open` true, such as the change session's refusal after a folder repository's `HEAD` moved, puts the buttons back beside the reason, and any other answer closes the bar.
   A turn that changed nothing leaves no bar, and a core restart replaces the bar with a row saying the changes can no longer be decided here.
   Quit and a new turn both wait for the decision.
 - **Change marks follow the session.**
   While the agent runs, the registry publishes membership through `session_changes` before refreshing widgets, and the shell marks each created or changed widget "New - not kept yet" or "Edited - not kept yet".
-  Keep clears the marks; Undo clears them, removes newly created widgets, restores edited ones, and recreates removed ones.
+  Keep clears the marks; Undo clears them, removes newly created widgets, and restores edited ones. A widget folder the turn deleted, renamed, or replaced cannot be recreated, as [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md) records.
   If the final diff cannot be read, known marks remain while the session is open.
   The [retained store](shell/retained/store.odin) adds the badge to the drawn tree and keeps the core's source tree.
 
@@ -300,7 +300,7 @@ Calling rules, cancellation behavior, encodings, typed errors, and path protecti
 - The shell holds no credentials, runs no extension code, and parses wire messages as data with no scripting.
 - View modules have no privileged imports; their only route outward is `invoke`, answered with server-action results.
 - Server modules hold secrets in their own linear memory and the core; failure text crossing to the shell is sanitized by the core first.
-- Packaged runtime state lives under `~/.daddy-menu`: extensions, module and compilation caches, preferences, logs, snapshots, and agent sessions.
+- Packaged runtime state lives under `~/.daddy-menu`: extensions, module and compilation caches, preferences, logs, and agent sessions.
   None of it is written into the app bundle, which holds the shell, the core, and the read-only build toolchain in `Contents/Resources/toolchain`; toolchain provisioning follows [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
 
 ## Repository layout

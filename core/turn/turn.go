@@ -317,8 +317,9 @@ func (r *Runner) change(action uint8) {
 		if !result.Open {
 			r.mu.Lock()
 			r.pending = nil
-			// A successful Undo requires a reminder; Keep must preserve one still awaiting acknowledgment.
-			r.undone = r.undone || (action == wire.ActionUndo && err == nil)
+			// An Undo that ends the session has rewritten the workspace, even one that could not restore every folder, so it
+			// requires a reminder; Keep must preserve one still awaiting acknowledgment.
+			r.undone = r.undone || action == wire.ActionUndo
 			r.mu.Unlock()
 		}
 	}

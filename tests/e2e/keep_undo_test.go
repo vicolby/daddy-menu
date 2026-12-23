@@ -10,7 +10,6 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
-	"github.com/vicolby/daddy-menu/core/wire"
 )
 
 // These tests are the core loop of the product, end to end: the person asks in the composer, the fake agent writes a new
@@ -289,84 +288,71 @@ func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *test
 	waitComposer(t, d, `tone=none status=""`)
 }
 
-// trackedWorkspace starts a dev app whose turns run in the tracked-source change session, in a workspace that is a clean git
-// work tree with one commit. It returns the app, the workspace, and the commit.
-func trackedWorkspace(t *testing.T) (d *driver, workspace, base string) {
-	t.Helper()
-	home := shortTemp(t)
-	workspace = workspaceOf(home)
-	set, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Seed(workspace, set); err != nil {
-		t.Fatal(err)
-	}
-	git(t, workspace, "init", "-q")
-	git(t, workspace, "add", "-A")
-	git(t, workspace, "commit", "-q", "-m", "workspace")
-	base = strings.TrimSpace(git(t, workspace, "rev-parse", "HEAD"))
+// movedFolder is the widget folder whose repository the tests move HEAD in. The SDK is always there, so it has a
+// repository from the first turn on, whatever the turn itself does.
+const movedFolder = "sdk"
 
-	_, l, d := startDriverIn(t, home, fakeAgentEnv+"="+fakeAgent(t), "DM_DEV_CHANGE_SESSION=git")
-	// The shell writes "connected" and the core writes the session line from different processes, so either can be
-	// read first. waitFor only sees lines that arrive after it starts, so a line already read while waiting for the
-	// other would be missed.
-	l.waitForAll(
-		`core: dev change session: running turns in the tracked-source \(git\) change session`,
-		`shell: connected to core pid=\d+, negotiated protocol 1\.0`,
-		`^core: popover visible=false$`,
-	)
-	if reply := d.do("open-popover"); reply != "ok" {
-		t.Fatalf("open-popover: %q", reply)
-	}
-	return d, workspace, base
-}
-
-// git runs git in dir with a fixed identity and returns its output.
-func git(t *testing.T, dir string, args ...string) string {
+// repoGit runs git against the repository the change session keeps inside one widget folder of the app's workspace.
+func repoGit(t *testing.T, home, folder string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	cmd := exec.Command("git", append([]string{"--git-dir", filepath.Join(workspaceOf(home), folder, ".git")}, args...)...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
-	return string(out)
+	return strings.TrimSpace(string(out))
 }
 
-func TestTheTrackedSourcePathRefusesUndoOnceHeadMovedAndAllowsItAgainWhenHeadIsBack(t *testing.T) {
+// moveHead makes a commit on top of a widget folder repository's HEAD, as someone else's git work would, and returns the
+// commit the turn began from, which resetHead puts back.
+func moveHead(t *testing.T, home string) (base string) {
+	t.Helper()
+	base = repoGit(t, home, movedFolder, "rev-parse", "HEAD")
+	tree := repoGit(t, home, movedFolder, "rev-parse", "HEAD^{tree}")
+	cmd := exec.Command("git", "--git-dir", filepath.Join(workspaceOf(home), movedFolder, ".git"), "commit-tree", tree, "-p", base, "-m", "someone else's commit")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("commit-tree: %v\n%s", err, out)
+	}
+	moved := strings.TrimSpace(string(out))
+	repoGit(t, home, movedFolder, "update-ref", "HEAD", moved)
+	return base
+}
+
+func resetHead(t *testing.T, home, base string) {
+	t.Helper()
+	repoGit(t, home, movedFolder, "update-ref", "HEAD", base)
+}
+
+func TestAMovedRepositoryRefusesKeepAndUndoUntilHeadIsBack(t *testing.T) {
 	t.Parallel()
-	d, workspace, base := trackedWorkspace(t)
-	clock := filepath.Join(workspace, "clock")
+	home := shortTemp(t)
+	d := startComposerIn(t, home)
+	clock := filepath.Join(workspaceOf(home), "clock")
 
 	askForTheClock(t, d, "")
 	requireExists(t, filepath.Join(clock, "view", "main.go"), true)
 
-	// Someone commits in the repository while the turn waits to be decided. Undo would reset past their commit.
-	git(t, workspace, "commit", "-q", "--allow-empty", "-m", "someone else's commit")
-	moved := strings.TrimSpace(git(t, workspace, "rev-parse", "HEAD"))
-	if moved == base {
-		t.Fatal("the test commit did not move HEAD")
-	}
+	// Someone commits in a repository while the turn waits to be decided. Undo would reset past their commit.
+	base := moveHead(t, home)
 	for _, button := range []struct{ press, label string }{{"undo", "Undo"}, {"keep", "Keep"}} {
 		if reply := d.do("press " + button.press); reply != "ok sent" {
 			t.Fatalf("press %s: %q", button.press, reply)
 		}
-		line := waitBar(t, d, "phase=pending", "keep=enabled undo=enabled", "failed:", "HEAD moved")
+		line := waitBar(t, d, "phase=pending", "keep=enabled undo=enabled", "failed:", "HEAD of")
 		// The refusal is shown beside the changes, which are still on disk and still undoable.
 		if !strings.Contains(line, button.label+" failed: ") || !strings.Contains(line, "Created Clock (clock)") {
 			t.Fatalf("%s was refused but the bar says %q", button.press, line)
 		}
 		requireExists(t, filepath.Join(clock, "view", "main.go"), true)
-		if head := strings.TrimSpace(git(t, workspace, "rev-parse", "HEAD")); head != moved {
-			t.Fatalf("a refused %s moved HEAD to %s, want %s", button.press, head, moved)
-		}
 	}
 	requireDrawn(t, d, "Undo", "Created Clock", clockText, notKeptNew)
 
 	// With HEAD back where the turn began, the same Undo goes through.
-	git(t, workspace, "reset", "-q", "--soft", base)
+	resetHead(t, home, base)
 	if reply := d.do("press undo"); reply != "ok sent" {
 		t.Fatalf("press undo: %q", reply)
 	}
@@ -375,88 +361,27 @@ func TestTheTrackedSourcePathRefusesUndoOnceHeadMovedAndAllowsItAgainWhenHeadIsB
 	waitNoWidget(t, d, "clock")
 }
 
-func TestTheTrackedSourcePathRefusesATurnOnADirtyTreeAndRunsNoAgent(t *testing.T) {
+func TestAHandEditBeforeATurnIsNotTheTurnsChangeAndSurvivesUndo(t *testing.T) {
 	t.Parallel()
-	d, workspace, _ := trackedWorkspace(t)
-	scratch := shortTemp(t)
-	ran := filepath.Join(scratch, "ran")
-	if err := os.WriteFile(filepath.Join(workspace, "uncommitted.txt"), []byte("mine"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	ask(t, d, "signal "+ran)
-	line := waitComposer(t, d, `tone=not-started`)
-	if !strings.Contains(line, "Not started: ") || !strings.Contains(line, "uncommitted.txt") {
-		t.Fatalf("the tree was dirty but the composer says %q", line)
-	}
-	if line := barLine(d); !strings.HasPrefix(line, "phase=none ") {
-		t.Fatalf("no turn began but the bar says %q", line)
-	}
-	requireExists(t, ran, false)
-	requireExists(t, filepath.Join(workspace, "uncommitted.txt"), true)
-
-	// With the tree clean again, the same request goes through.
-	if err := os.Remove(filepath.Join(workspace, "uncommitted.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if reply := d.do("submit"); reply != "ok sent" {
-		t.Fatalf("submit: %q", reply)
-	}
-	waitFile(t, ran)
-	waitComposer(t, d, `tone=nothing`)
-}
-
-// TestReleaseCoreHasNoTrackedSourceSwitch checks that a core built without the devtrigger tag ignores
-// DM_DEV_CHANGE_SESSION and stays on the snapshot change session.
-// A tracked-source session logs "dev change session" and gitsession.Begin refuses a dirty git work tree before the
-// agent starts. This core must accept the turn and must not log that switch.
-func TestReleaseCoreHasNoTrackedSourceSwitch(t *testing.T) {
-	t.Parallel()
-	bin := buildCore(t, "")
 	home := shortTemp(t)
-	cmd, l, client, _ := startStartupCore(t, bin, home, "DM_DEV_CHANGE_SESSION=git", "PATH="+shortTemp(t))
-	for {
-		if _, ok := startupReceive(t, client).(wire.WidgetList); ok {
-			break
-		}
-	}
-	workspace := workspaceOf(home)
-	git(t, workspace, "init", "-q")
-	git(t, workspace, "add", "-A")
-	git(t, workspace, "commit", "-q", "-m", "workspace")
-	if err := os.WriteFile(filepath.Join(workspace, "uncommitted.txt"), []byte("mine"), 0o644); err != nil {
+	d := startComposerIn(t, home)
+	clock := filepath.Join(workspaceOf(home), "clock")
+	notes := filepath.Join(workspaceOf(home), "starter", "NOTES.md")
+	if err := os.WriteFile(notes, []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if status := git(t, workspace, "status", "--porcelain"); !strings.Contains(status, "uncommitted.txt") {
-		t.Fatalf("the work tree is not dirty: %q", status)
-	}
 
-	if err := client.Send(wire.TurnSubmit{Text: "hello"}); err != nil {
-		t.Fatal(err)
+	line := askForTheClock(t, d, "")
+	if strings.Contains(line, "NOTES") || strings.Contains(line, "starter") {
+		t.Fatalf("the bar reports a hand edit made before the turn: %q", line)
 	}
-	var status wire.TurnStatus
-	for {
-		msg, ok := startupReceive(t, client).(wire.TurnStatus)
-		if !ok {
-			continue
-		}
-		status = msg
-		break
+	if reply := d.do("press undo"); reply != "ok sent" {
+		t.Fatalf("press undo: %q", reply)
 	}
-	if status.State == wire.TurnRefused {
-		t.Fatalf("the release core refused the turn on a dirty git work tree the way a tracked-source session does: %s", status.Detail)
-	}
-	if status.State != wire.TurnAccepted {
-		t.Fatalf("the release core's turn status is %+v, want accepted", status)
-	}
-
-	client.Close()
-	cmd.Process.Kill()
-	l.waitEnd(hangGuard())
-	for _, line := range l.seen {
-		if strings.Contains(line, "dev change session") {
-			t.Fatalf("the release core switched to the tracked-source session: %s", line)
-		}
+	waitBar(t, d, "phase=closed", `rows="Removed Clock (clock)"`)
+	requireExists(t, clock, false)
+	if got, err := os.ReadFile(notes); err != nil || string(got) != "mine" {
+		t.Fatalf("the hand edit after undo: %q, err %v", got, err)
 	}
 }
 
@@ -492,7 +417,8 @@ func TestAnEditWithTheSameTreeIsMarkedWhileTheAgentKeepsWorking(t *testing.T) {
 
 func TestKnownWidgetMarksSurviveHeadMovingBeforeTheTurnEnds(t *testing.T) {
 	t.Parallel()
-	d, workspace, base := trackedWorkspace(t)
+	home := shortTemp(t)
+	d := startComposerIn(t, home)
 	staged := stageExtension(t, "clock", clockView)
 	scratch := shortTemp(t)
 	ready, release := filepath.Join(scratch, "ready"), filepath.Join(scratch, "release")
@@ -500,14 +426,14 @@ func TestKnownWidgetMarksSurviveHeadMovingBeforeTheTurnEnds(t *testing.T) {
 	waitFile(t, ready)
 	waitWidget(t, d, "clock", "clock ", clockText)
 	waitDrawn(t, d, notKeptNew)
-	git(t, workspace, "commit", "-q", "--allow-empty", "-m", "another commit")
+	base := moveHead(t, home)
 	if err := os.WriteFile(release, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	waitComposer(t, d, "state=idle tone=failed")
 	waitBar(t, d, "phase=pending", "The changes could not be read")
 	requireDrawn(t, d, notKeptNew, clockText)
-	git(t, workspace, "reset", "-q", "--soft", base)
+	resetHead(t, home, base)
 	if reply := d.do("press undo"); reply != "ok sent" {
 		t.Fatal(reply)
 	}

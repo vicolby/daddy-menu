@@ -22,7 +22,7 @@ Single-context: one root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain
 
 Code must not break these:
 
-- The user can always undo. Every accepted turn runs in a change session, and the user cannot be opted out of Undo. A change session on tracked source refuses a dirty tree and refuses Keep or Undo once `HEAD` has moved.
+- The user can always undo. Every accepted turn runs in a change session, and the user cannot be opted out of Undo. A change session refuses Keep or Undo once the `HEAD` of one of its repositories has moved.
 - The interface tells the truth. The Keep/Undo bar reports the change session's diff on disk, never what the embedded agent said. A widget shows real data, or an explicit unavailable, sign-in required, or stale state.
 - Idle means idle. With the popover closed and no turn or workspace edit in progress, nothing paints and nothing polls. The only work is a background task an extension declared, plus the re-render of the views whose data that task changed.
 - Privileged work and secrets stay in the core. Filesystem, process, network, credential, and token work stays in server modules, and only normalized non-secret data crosses into a view module or the shell. The shell holds no secret and runs no extension code.

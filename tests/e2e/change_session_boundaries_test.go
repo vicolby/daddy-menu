@@ -69,16 +69,13 @@ func TestChangeSessionRenamedRemovedAndRecreatedWidgetTitles(t *testing.T) {
 	waitBar(t, d, "phase=pending", "Removed Desk time (clock)")
 	waitNoWidget(t, d, "clock")
 	recordChangeSession(t, d, "removed-pending")
+	// A turn that removes a widget folder removes the repository inside it, and Undo restores from that repository. It cannot
+	// bring the widget back, says so, and the widget stays gone.
 	d.do("press undo")
-	waitBar(t, d, "phase=closed", "Restored Desk time (clock)")
-	waitWidget(t, d, "clock", "clock ", clockText)
-	requireNotDrawn(t, d, notKeptNew, "Edited - not kept yet")
-	recordChangeSession(t, d, "removed-undone")
+	waitBar(t, d, "phase=closed", "Undo failed:", "cannot restore clock")
+	waitNoWidget(t, d, "clock")
+	recordChangeSession(t, d, "removed-undo-cannot-restore")
 
-	ask(t, d, "remove clock")
-	waitBar(t, d, "phase=pending", "Removed Desk time (clock)")
-	d.do("press keep")
-	waitBar(t, d, "phase=closed")
 	plain := stageExtension(t, "clock", strings.Replace(clockView, `view.Card("Clock", view.Text("clock says hello"))`, `view.Text("clock says hello")`, 1))
 	ask(t, d, "copy "+plain+" clock")
 	waitBar(t, d, "phase=pending", "Created clock")
@@ -131,18 +128,18 @@ func TestChangeSessionKeepClearsFailedAndStoppedStatus(t *testing.T) {
 // keeps known membership when a moved HEAD makes the final diff unavailable.
 func TestChangeSessionMarksUnchangedTreeAndRetainsMarksWhenHeadMoves(t *testing.T) {
 	t.Parallel()
-	d, workspace, _ := trackedWorkspace(t)
+	home := shortTemp(t)
+	d := startComposerIn(t, home)
 	askForBuiltClock(t, d)
 	d.do("press keep")
 	waitBar(t, d, "phase=closed")
-	base := strings.TrimSpace(git(t, workspace, "rev-parse", "HEAD"))
 	staged := stageExtension(t, "clock", clockView+"\n// Source changed, display unchanged.\n")
 	release := filepath.Join(shortTemp(t), "release")
 	ask(t, d, "copy "+staged+" clock ; text Writing files ; wait "+release)
 	waitComposer(t, d, `status="Writing files"`)
 	waitDrawn(t, d, "Edited - not kept yet")
 	recordChangeSession(t, d, "unchanged-tree-writing")
-	git(t, workspace, "commit", "-q", "--allow-empty", "-m", "move head during turn")
+	base := moveHead(t, home)
 	if err := os.WriteFile(release, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +150,7 @@ func TestChangeSessionMarksUnchangedTreeAndRetainsMarksWhenHeadMoves(t *testing.
 	d.do("press undo")
 	waitBar(t, d, "phase=pending", "Undo failed:")
 	requireDrawn(t, d, "Edited - not kept yet")
-	git(t, workspace, "reset", "--soft", base)
+	resetHead(t, home, base)
 	d.do("press undo")
 	waitBar(t, d, "phase=closed")
 	waitComposer(t, d, `tone=none status=""`)

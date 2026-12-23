@@ -32,7 +32,7 @@ The user can undo your whole turn, so make the change complete and keep it to wh
 
 A view describes what to show. It never paints, and it cannot reach the network, a process, or a file.
 
-- `render.Set` sets the function that returns the tree, as `starter/view/main.go` does from `init`, and the host's `render` encodes it with `view.Finish`. `render` is pure: it reads module variables and builds a tree. It runs often, so keep it cheap.
+- `render.Set` sets the function that returns the tree, as `starter/view/main.go` does from `init`, and the SDK's `render` export encodes it with `view.Finish`. `render` is pure: it reads module variables and builds a tree. It runs often, so keep it cheap.
 - Build the tree with nested constructors from `view`:
   - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
   - Text: `view.Text`.

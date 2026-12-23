@@ -220,7 +220,7 @@ The rendering decision that matters most: **extension code produces a view tree,
 - **The Keep/Undo bar tells the truth.**
   The [bar](shell/changebar/changebar.odin) reports the change session's diff on disk, and it draws Undo whenever the core offers it; nothing in the shell hides it.
   A press disables the buttons until the answer.
-  `change_action_result.open` says whether the session can still be decided: a refusal with `open` true, such as the tracked-source guard after `HEAD` moved, puts the buttons back beside the reason, and any other answer closes the bar.
+  `change_action_result.open` says whether the session can still be decided: a refusal with `open` true, such as the change session's refusal after a folder repository's `HEAD` moved, puts the buttons back beside the reason, and any other answer closes the bar.
   A turn that changed nothing leaves no bar, and a core restart replaces the bar with a row saying the changes can no longer be decided here.
   Quit and a new turn both wait for the decision.
 - **Change marks follow the session.**

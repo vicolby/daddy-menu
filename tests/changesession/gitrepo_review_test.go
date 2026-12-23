@@ -150,3 +150,41 @@ func TestGitUndoRestoresWorkspaceRootMode(t *testing.T) {
 		})
 	}
 }
+
+// Undo removes every directory the turn created inside a folder, empty ones included, as git clean -d does: a server
+// directory left behind would make the registry build a server module from an empty tree. A created directory that still
+// holds a socket or a build artifact stays, because Undo touches neither.
+func TestGitUndoRemovesDirectoriesTheTurnCreated(t *testing.T) {
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	want := manifest(t, ws)
+	s := begin(t, ws)
+	mkdir(t, ws, "clock/server/assets", 0o755)
+	write(t, ws, "clock/server/main.go", "package main // server\n", 0o644)
+	mkdir(t, ws, "clock/view/empty/deeper", 0o755)
+	mkdir(t, ws, "empty/new", 0o755)
+	mkdir(t, ws, "clock/built/sub", 0o755)
+	write(t, ws, "clock/built/sub/view.wasm", "built", 0o644)
+	write(t, ws, "clock/built/notes.md", "source", 0o644)
+	mkdir(t, ws, "clock/sockets", 0o755)
+	makeSpecial(t, ws, "socket", "clock/sockets/sock")
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"clock/built", "clock/built/sub", "clock/built/sub/view.wasm", "clock/sockets"} {
+		if _, ok := want[p]; ok {
+			t.Fatalf("%s existed at Begin", p)
+		}
+	}
+	got := manifest(t, ws)
+	for _, p := range []string{"clock/built", "clock/built/sub", "clock/built/sub/view.wasm", "clock/sockets"} {
+		want[p] = got[p]
+	}
+	assertManifest(t, ws, want, "clock/sockets/sock")
+	if info, err := os.Lstat(filepath.Join(ws, "clock/sockets/sock")); err != nil || info.Mode()&fs.ModeSocket == 0 {
+		t.Fatalf("socket after Undo: %v, err %v", info, err)
+	}
+	if got["clock/built/sub/view.wasm"] == "" {
+		t.Fatal("Undo removed a build artifact")
+	}
+}

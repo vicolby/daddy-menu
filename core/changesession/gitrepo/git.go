@@ -311,6 +311,22 @@ func (g git) untracked(r repo) ([]string, error) {
 	return splitZ(out), nil
 }
 
+// untrackedDirs lists the directories git does not record, empty ones included, relative to the work tree. A listed
+// directory holds every directory below it.
+func (g git) untrackedDirs(r repo) ([]string, error) {
+	out, err := g.run(r, append([]string{"ls-files", "-z", "--others", "--directory"}, excludeArgs()...)...)
+	if err != nil {
+		return nil, fmt.Errorf("list untracked directories: %w", err)
+	}
+	var dirs []string
+	for _, p := range splitZ(out) {
+		if dir, ok := strings.CutSuffix(p, "/"); ok {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs, nil
+}
+
 // reset puts every tracked file back as commit records it.
 func (g git) reset(r repo, commit string) error {
 	if _, err := g.run(r, "reset", "--hard", "--quiet", commit); err != nil {

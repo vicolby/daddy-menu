@@ -33,7 +33,7 @@ The session does not defend against an agent that deliberately works around it: 
 
 Git does not record empty directories, directory modes, or permission bits other than the executable bit, so Undo does not restore them below a widget folder's top level, and a restored file takes the default mode. A widget folder's own mode is recorded at Begin, reported when it changes, and restored by Undo.
 On a case-insensitive volume git treats a rename that changes only a name's case as no change, so Changes does not report one inside a folder.
-Undo removes untracked files, then the directories that leaves empty, and a directory still holding a special file or an ignored build artifact stays.
+Undo removes untracked files and untracked directories, empty ones included, as `git clean -d` would, so a directory the turn created never outlives Undo; a directory still holding a special file or an ignored build artifact stays. Changes does not report an empty directory.
 A folder that cannot be written to cannot hold a repository, so Begin refuses a workspace with one and names the folder.
 Git must be installed. It comes with the Command Line Tools, which the app already needs, and Begin refuses with that instruction when it is missing.
 Repositories grow with every kept turn and are never compacted. Automatic maintenance is off so no git process runs in the background; compacting them is future work.

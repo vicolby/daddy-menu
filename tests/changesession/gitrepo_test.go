@@ -696,8 +696,8 @@ func TestGitUserRepositoryInAFolderGetsNoSpecialHandling(t *testing.T) {
 	}
 }
 
-// Top-level entries named with a dot are not widgets: nothing in them is recorded, reported, kept, or removed,
-// the workspace's own .git and a .cache the turn creates among them.
+// Top-level entries named with a dot are recorded, reported, kept, and undone like any other entry. Only the host
+// exclusions are skipped: the workspace's own .git, a .cache, and a .DS_Store are never reported, kept, or removed.
 func TestGitDotEntriesUseOnlyTheHostExclusions(t *testing.T) {
 	ws := t.TempDir()
 	workspaceFixture(t, ws)

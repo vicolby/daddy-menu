@@ -21,8 +21,8 @@
 // or swapping the workspace root for a link. That risk is accepted, and so is git's default file permissions in the repository.
 //
 // Git records files, symlinks, and the executable bit, and nothing else. These are outside what Undo restores:
-//   - Empty directories and directory modes below a widget folder's top level. Undo removes a directory only by emptying
-//     it of untracked files, and then leaves it if anything else, such as a socket, is still inside.
+//   - Directory modes below a widget folder's top level, and empty directories at Begin. Undo removes every directory
+//     git does not record once it holds nothing, empty ones included, and leaves one that still holds a socket or an artifact.
 //   - File permission bits other than the executable bit.
 //   - Sockets, named pipes, and device nodes. Git skips them, so Changes never reports one, Keep never records one, and Undo
 //     neither restores nor removes one, whether it existed at Begin or the turn created it. The same holds at the workspace
@@ -449,22 +449,26 @@ func (s *session) restoreFiles() error {
 	return nil
 }
 
-// removeUntracked deletes the files git does not record and does not ignore, then the directories that leaves empty.
-// A directory still holding anything else, such as a socket or an ignored build artifact, stays.
+// removeUntracked deletes the files git does not record and does not ignore, then every directory git does not record that
+// this leaves empty, deepest first. A directory still holding anything else, such as a socket or an ignored build artifact,
+// stays, and so does a repository nested in one.
 func (s *session) removeUntracked(r repo) error {
 	paths, err := s.git.untracked(r)
 	if err != nil {
 		return err
 	}
 	for _, p := range paths {
-		full := filepath.Join(r.tree, filepath.FromSlash(p))
-		if err := os.Remove(full); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(filepath.Join(r.tree, filepath.FromSlash(p))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		for dir := filepath.Dir(full); dir != r.tree && strings.HasPrefix(dir, r.tree+string(filepath.Separator)); dir = filepath.Dir(dir) {
-			if os.Remove(dir) != nil {
-				break
-			}
+	}
+	dirs, err := s.git.untrackedDirs(r)
+	if err != nil {
+		return err
+	}
+	for _, d := range dirs {
+		if err := removeEmptyDirs(filepath.Join(r.tree, filepath.FromSlash(d))); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -103,7 +103,7 @@ The layout kind remains planned. Startup integration is described under [Launch]
   Libraries an extension wants are compiled into its own module, so reach beyond the SDK never grows a host allowlist.
 - **Views render purely and fetch on `shown`.**
   `render` is a pure function of view state and never calls `invoke`; server data enters a view only through `on_message`, and every `on_event` and `on_message` is followed by a `render`.
-  The host delivers the lifecycle event `shown` through `on_event` after the first `render` at launch, when the popover opens, right after the first `render` of a newly added widget, and right after a build swap of the widget's view or server module. Delivery when a pinned widget window is shown remains planned; a view that wants fresh data will call `invoke` from it.
+  The host delivers the lifecycle event `shown` through `on_event` after the first `render` at launch, when the popover opens, right after the first `render` of a newly added widget or a fresh view instance that replaces an error card during a registry sync, and right after a build swap of the widget's view or server module. Delivery when a pinned widget window is shown remains planned; a view that wants fresh data will call `invoke` from it.
   User input arrives through `on_event` as before, and `shown` is part of the SDK contract in `sdk/abi` alongside the input event kinds.
   Because `render` and `on_message` cannot `invoke`, a server result can never start another fetch, so a view cannot loop.
 - **WASI, minimally.**

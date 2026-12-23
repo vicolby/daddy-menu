@@ -152,9 +152,7 @@ func TestCanceledRefreshLeavesInstalledWidgetRecoverable(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer reg.Close()
-			if err := reg.Settle(context.Background()); err != nil {
-				t.Fatal(err)
-			}
+			reg.Settle()
 			r.drain()
 			if operation == "input" {
 				cancel()

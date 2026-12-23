@@ -82,41 +82,23 @@ type Registry struct {
 	// titles is the card title each extension's own view last rendered, kept after the widget is removed so a change
 	// that removed it can still be named. It is guarded by mu.
 	titles map[string]string
-	// building and touched are guarded by mu. See BeginTurn.
-	building bool
-	touched  map[string]changed
+	// turn is the turn-masking policy, guarded by mu. See turn.go.
+	turn turn
 }
 
 // widget is one extension the registry runs.
 type widget struct {
-	// mu serializes access to the widget's instance and the fields below.
+	// mu serializes access to the widget's instance, its state, and sent.
 	mu     sync.Mutex
 	swapMu sync.Mutex
-	// inst serves the widget; it is nil while the widget shows an error card or is stopped.
-	inst *exthost.Instance
-	// root is the root hash of the tree last sent, valid once sent is set.
-	root uint64
-	sent bool
+	// state is the widget's phase and the data of that phase. See state.go.
+	state
+	// sent is the root hash of the tree last sent to the shell for the widget.
+	sent sentRoot
 	// first is closed once the widget's first tree or stopped message has been sent.
 	// A later sync waits on it, not on mu, so a handler that still holds mu does not hold that sync,
 	// and a sync cannot succeed while the widget still owes that first send.
 	first chan struct{}
-	// stopped is set while the widget's instance is cut off, until its next shown event gives it a fresh one.
-	stopped bool
-	retired bool
-	// failed is the sanitized reason of the error card the widget shows, empty while it has an instance or is stopped.
-	failed string
-	// turnFailure is set while the widget's current build failure began in a turn, and expanded while its detail is open.
-	// Both are cleared once the failure is gone.
-	turnFailure, expanded bool
-	buildingReply         bool
-	// needShown is set until the widget's current instance has been sent the shown event.
-	needShown bool
-	// tree is the latest rendered tree or host error card, before notices. It is nil while stopped.
-	tree []byte
-	// viewNotice and serverNotice retain sanitized view-swap and server-build failures across renders, so rendering
-	// the serving instance does not erase a failure notice.
-	viewNotice, serverNotice string
 	// srv is the widget's server module, which has its own lock: an action runs for up to 20 s and never holds mu.
 	srv server
 }
@@ -163,8 +145,8 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 }
 
 // Sync makes the registry match the workspace and sends what differs from the last send. It returns once every
-// widget's tree for this sync has been sent; the shown event a new widget receives after its first tree is delivered on
-// the widget's own queue, so a slow or hung handler delays that widget alone. Settle waits for those deliveries.
+// widget's tree for this sync has been sent; shown delivery follows the lifecycle in ARCHITECTURE.md under Extensions.
+// Those deliveries run on the widget's own queue, so a slow or hung handler delays that widget alone. Settle waits for them.
 // The registry-wide lock is held only to reconcile the widget set, never across a build or an extension call.
 // A removed extension is reported with wire.WidgetRemoved, a changed widget list with wire.WidgetList,
 // a widget whose instance was cut off with wire.WidgetStopped, and a widget whose tree has the same root hash as the
@@ -184,7 +166,7 @@ func (r *Registry) Sync(ctx context.Context) error {
 			slots.release()
 			return err
 		}
-		if w.stopped || w.retired {
+		if w.phase == stopped || w.phase == retired {
 			w.mu.Unlock()
 			slots.release()
 			return nil
@@ -247,9 +229,8 @@ func (r *Registry) begin(ctx context.Context) ([]string, []*widget, error) {
 }
 
 // Settle waits until the shown events that Start and Sync handed to the widgets' own queues have been delivered.
-func (r *Registry) Settle(ctx context.Context) error {
+func (r *Registry) Settle() {
 	r.tails.Wait()
-	return nil
 }
 
 // slots bounds how many builds run at once.
@@ -320,7 +301,7 @@ func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget,
 	for i, id := range ids {
 		w := r.widgets[id]
 		if w == nil {
-			w = &widget{needShown: true, first: make(chan struct{})}
+			w = &widget{state: state{phase: loading}, first: make(chan struct{})}
 			r.widgets[id] = w
 			created[id] = true
 		}
@@ -356,7 +337,7 @@ func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) 
 		w.mu.Unlock()
 		return err
 	}
-	if !w.needShown || w.inst == nil {
+	if w.phase != serving || w.live.shown {
 		w.mu.Unlock()
 		return nil
 	}
@@ -380,42 +361,45 @@ func (r *Registry) settle(ctx context.Context, id string, w *widget, o outcome) 
 	return nil
 }
 
-// apply records o as the widget's state and sends what changed.
+// apply records o as the widget's state and sends what changed. w.mu must be held.
 // While a swap of the widget's view or server module has failed, the tree of the instance still serving carries the
 // failure's notice, so a render of that instance does not clear it.
 func (r *Registry) apply(id string, w *widget, o outcome) error {
-	if w.inst != o.inst {
-		w.buildingReply = false
-	}
-	w.inst, w.tree = o.inst, o.tree
-	if o.inst != nil && !o.stopped {
-		r.noteTitle(id, o.tree)
-	}
-	w.failed = ""
-	if o.inst == nil {
-		w.viewNotice = ""
-		if !o.stopped {
-			w.failed = o.reason
-		}
-	}
-	if o.stopped {
-		w.stopped, w.needShown, w.sent = true, true, false
+	switch {
+	case o.stopped:
+		w.stop()
+		w.sent = sentRoot{}
 		if err := r.cfg.Out.Send(wire.WidgetStopped{ExtensionID: id}); err != nil {
 			return err
 		}
 		w.noteFirst()
 		return nil
+	case o.inst != nil:
+		w.serve(o.inst, o.tree, o.root)
+		r.noteTitle(id, o.tree)
+	default:
+		w.showCard(o.tree, o.root, o.reason)
 	}
-	w.stopped = false
-	tree, root := r.present(id, w, o.tree, o.root)
-	if w.sent && w.root == root {
+	return r.publish(id, w)
+}
+
+// publish sends the tree the widget's state presents, unless the shell already holds it. w.mu must be held, and the
+// widget must have a tree.
+func (r *Registry) publish(id string, w *widget) error {
+	// mask can reword the failure, so it runs before the state is read.
+	masked := r.mask(id, w)
+	tree, root, err := present(id, w.state, masked)
+	if err != nil {
+		r.logf("registry: %s: %v", id, err)
+	}
+	if w.sent.holds(root) {
 		w.noteFirst()
 		return nil
 	}
 	if err := r.cfg.Out.Send(wire.WidgetTree{ExtensionID: id, Tree: tree}); err != nil {
 		return err
 	}
-	w.root, w.sent = root, true
+	w.sent = sentRoot{root: root, ok: true}
 	w.noteFirst()
 	return nil
 }
@@ -531,25 +515,27 @@ func (r *Registry) Shown(ctx context.Context) error {
 
 // deliver is Deliver with w.mu held.
 func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.Event) error {
-	if w.retired {
+	if w.phase == retired {
 		return nil
 	}
-	if event.Kind == abi.EventPress && event.Handler == DetailsHandler && w.turnFailure && w.tree != nil {
+	if event.Kind == abi.EventPress && event.Handler == DetailsHandler && w.wording != raw && w.hasTree() {
 		return r.toggleDetails(id, w)
 	}
 	fresh := false
-	if w.inst == nil {
-		if !w.stopped || event.Kind != abi.EventShown {
+	if w.phase != serving {
+		if w.phase != stopped || event.Kind != abi.EventShown {
 			return nil
 		}
 		inst, failed := r.load(ctx, id)
 		if failed != nil {
 			return r.finish(ctx, id, w, *failed)
 		}
-		w.inst, w.stopped, fresh = inst, false, true
+		// The fresh instance serves from here on; its first render below gives it a tree.
+		w.serve(inst, nil, 0)
+		fresh = true
 	}
 	var o outcome
-	issuer := w.inst
+	issuer := w.live.inst
 	res, err := issuer.Call(ctx, exthost.OnEvent, abi.EncodeEvent(event))
 	var missing *exthost.NoExportError
 	switch {
@@ -557,34 +543,45 @@ func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.
 		if !fresh {
 			return nil
 		}
-		o = r.render(ctx, id, w.inst)
+		o = r.render(ctx, id, issuer)
 	case err != nil:
-		o = r.recover(ctx, id, w.inst, "Event failed", err)
+		o = r.recover(ctx, id, issuer, "Event failed", err)
 	default:
-		o = r.render(ctx, id, w.inst)
+		o = r.render(ctx, id, issuer)
 	}
 	if event.Kind == abi.EventShown {
-		w.needShown = false
+		w.live.shown = true
 	}
 	if err := r.finish(ctx, id, w, o); err != nil {
 		return err
 	}
 	// The invokes are asked for only once the view is known to serve, so a cut-off render runs no server action.
-	if w.inst == issuer && len(res.Invokes) > 0 {
+	if w.live.inst == issuer && len(res.Invokes) > 0 {
 		r.dispatch(id, w, issuer, res.Invokes)
 	}
 	return nil
 }
 
+// toggleDetails opens or closes the detail of the widget's failure that began in a turn. w.mu must be held.
+func (r *Registry) toggleDetails(id string, w *widget) error {
+	if w.wording == unfolded {
+		w.wording = folded
+	} else {
+		w.wording = unfolded
+	}
+	return r.publish(id, w)
+}
+
+// finish applies o, unless ctx ended: then o's instance is closed, and a serving widget is stopped, because its
+// instance's call did not complete.
 func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) error {
 	if err := ctx.Err(); err != nil {
 		if o.inst != nil {
 			o.inst.Close(ctx)
 		}
-		if w.inst != nil {
+		if w.phase == serving {
 			return errors.Join(err, r.apply(id, w, outcome{stopped: true}))
 		}
-		w.buildingReply = false
 		return err
 	}
 	return r.apply(id, w, o)
@@ -603,7 +600,7 @@ func mapKeys[V any](m map[string]V) func(func(string) bool) {
 // prepare builds, instantiates, and renders the widget's view module.
 // A cut-off render is reported as stopped; every other failure becomes an error card.
 func (r *Registry) prepare(ctx context.Context, id string, w *widget) outcome {
-	inst := w.inst
+	inst := w.live.inst
 	if inst == nil {
 		var failed *outcome
 		if inst, failed = r.load(ctx, id); failed != nil {
@@ -666,7 +663,7 @@ func (r *Registry) fail(ctx context.Context, id string, what string, err error) 
 	if r.cfg.Log != nil {
 		fmt.Fprintf(r.cfg.Log, "registry: %s: %s\n", id, reason)
 	}
-	tree, root := errorCard(id, reason)
+	tree, root := errorCardTree(id, reason)
 	return outcome{tree: tree, root: root, reason: reason}
 }
 
@@ -708,10 +705,8 @@ func (w *widget) close(ctx context.Context) {
 	w.srv.close(ctx)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.retired = true
-	if w.inst != nil {
-		w.inst.Close(ctx)
-		w.inst = nil
+	if inst := w.retire(); inst != nil {
+		inst.Close(ctx)
 	}
 }
 

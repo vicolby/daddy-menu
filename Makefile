@@ -80,8 +80,7 @@ endif
 	@if [ -s $(TEST_FAILED) ]; then echo "test: failed in:" >&2; sed 's/^/  /' $(TEST_FAILED) >&2; rm -f $(TEST_FAILED); exit 1; fi
 	@rm -f $(TEST_FAILED)
 
-# CI gives each slow package of the tests module its own runner (test-pkgs), and test-rest runs everything else, so every test runs exactly once.
-# They are slow because their tests build Wasm with TinyGo or drive the native shell, so they are CPU bound and a runner has only three cores.
+# See docs/development.md for running the suite in parts and maintaining CI coverage.
 SLOW_TEST_PKGS := e2e registry
 # The target-specific TEST_SKIP below reaches test, its prerequisite.
 test-rest: TEST_SKIP := /tests/($(shell printf '%s' '$(SLOW_TEST_PKGS)' | tr ' ' '|'))$$
@@ -92,7 +91,7 @@ test-pkgs: check-toolchain
 	@test -n "$(PKGS)" || { echo "PKGS must name packages of the tests module" >&2; exit 1; }
 	@(cd tests && go test -timeout 30m $(addprefix ./,$(PKGS)))
 
-# test-race runs the Go packages that own concurrency under the race detector. CI runs it as two jobs, each with its own RACE_PKGS.
+# test-race runs the Go packages that own concurrency under the race detector.
 RACE_PKGS := ./registry/... ./turn/... ./exthost/... ./watcher/...
 test-race: check-toolchain
 	@(cd tests && go test -race -timeout 30m $(RACE_PKGS))

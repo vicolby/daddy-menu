@@ -1,4 +1,4 @@
-# Runs on Apple silicon, the platform the product ships on. The steps below define the checks.
+# Product checks run on Apple silicon, the platform the product ships on. The steps below define the checks.
 #
 # Go, staticcheck, Odin, TinyGo, Binaryen, and ShellCheck are pinned by exact version and sha256 in toolchain/pins.txt, which `make setup` installs. A missing tool fails the job; nothing is skipped.
 #
@@ -8,14 +8,12 @@
 # - actions/checkout v7.0.1 (3d3c42e5aac5ba805825da76410c181273ba90b1)
 # - actions/cache v6.1.0 (55cc8345863c7cc4c66a329aec7e433d2d1c52a9), https://github.com/actions/cache/releases/tag/v6.1.0
 #
-# Every key starts with the hash of toolchain/pins.txt, so a changed pin misses every cache. Neither cache has a fallback key.
-# The toolchain key is only that pin hash, and `make setup` still checks each tool's recorded sha256, so a restored tool is the pinned one.
+# Every cache key includes the hash of toolchain/pins.txt, so a changed pin misses every cache. Neither cache has a fallback key.
+# The toolchain key depends only on the platform and pin hash, and `make setup` still checks each tool's recorded sha256, so a restored tool is the pinned one.
 # The Go and TinyGo build cache key also includes every go.sum, so a dependency change misses, and the id of the job, because each job compiles a different part of the tree and saves its own cache.
 # The Go cache also stores test results; before the tests the job runs `go clean -testcache`, which expires those results and leaves the compiled objects in place.
 #
-# The suite runs as parallel jobs on separate runners, because the slow test packages (tests/e2e and tests/registry, and the race detector run, which is split in two) each take most of a runner's three cores.
-# The jobs and the Makefile targets they run are the matrix below; SLOW_TEST_PKGS in the Makefile names the test packages with a job of their own, and `make test-rest` runs every other test, so a new package is covered without editing this file. The two race jobs together run RACE_PKGS of the Makefile.
-# The `Lint, test, build` job at the end is the single check that passes only when every job above it passed.
+# See docs/development.md for running the suite in parts and maintaining CI coverage.
 
 name: CI
 

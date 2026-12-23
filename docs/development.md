@@ -28,10 +28,10 @@ Go modules are fetched by `go` into the usual module cache, which an offline mac
 
 ## Running the suite in parts
 
-`make test` runs everything in one process tree, and it is what to run locally.
-CI runs the same tests as parallel jobs, because the slow packages of the tests module each use most of a runner's CPU: `make test-pkgs PKGS=e2e` and `PKGS=registry` each get a runner, `make test-race` gets two (`RACE_PKGS` split between them), and `make test-rest` (with lint and build) runs every other test.
-`SLOW_TEST_PKGS` in the `Makefile` names the packages with their own job. A package added there, or to `RACE_PKGS`, needs a matching job in `.github/workflows/ci.yml`, which `tests/makefile` checks.
-The `Lint, test, build` job passes only when every job before it did.
+`make test` runs the Go and Odin suites locally. Run `make test-race` as well for Go race-detector coverage.
+To run selected packages from the tests module, use `make test-pkgs PKGS="e2e registry"`. `make test-rest` runs the other Go packages and all Odin tests, excluding the tests-module packages named by `SLOW_TEST_PKGS` in the [`Makefile`](../Makefile). `make test-race RACE_PKGS=./registry/...` selects a subset of the race-detector run.
+CI partitions these suites across separate runners because the slow packages each use most of a runner's CPU. [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) defines the job assignments and aggregate check.
+A package added to `SLOW_TEST_PKGS` or `RACE_PKGS` needs a matching CI selection; `tests/makefile` checks that the partitions preserve coverage.
 
 ## Embedded agent setup
 

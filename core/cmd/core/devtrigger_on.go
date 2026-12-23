@@ -34,8 +34,8 @@ const devTriggerEnv = "DM_DEV_TRIGGER"
 const fakeAgentEnv = "DM_FAKE_AGENT"
 
 // changeSessionEnv set to "git" makes turns run in the tracked-source change session, with the workspace as the git
-// work tree, in a build made with the devtrigger tag. No packaged or source-mode workspace is tracked source yet, so
-// this is how a test reaches the git guards through the real shell and core.
+// work tree, in a build made with the devtrigger tag. Retain gitsession behind this flag so tests can exercise the git
+// guards through the real shell and core until packaged or source-mode workspaces support tracked source.
 const changeSessionEnv = "DM_DEV_CHANGE_SESSION"
 
 // countersEnv names the Unix socket a build made with the devtrigger tag serves its host counters on, and pollEnv makes

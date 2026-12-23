@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -590,43 +591,49 @@ func TestModuleImportingTheNetworkIsRefused(t *testing.T) {
 func TestCompilationCachePersistsAcrossHosts(t *testing.T) {
 	stateDir := t.TempDir()
 	wasm := fixture(t, "view")
-
-	first := hostIn(t, stateDir, exthost.Config{Deadlines: deadlines(2 * time.Second)})
-	for range 2 {
-		in, err := first.Load(context.Background(), wasm, exthost.KindView)
+	// wazero reports no hit or miss, so a compile is seen as a new entry in the cache directory.
+	cacheFiles := func() int {
+		n := 0
+		filepath.WalkDir(filepath.Join(stateDir, "cache", "wasm"), func(_ string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	load := func(h *exthost.Host, wasm []byte) {
+		t.Helper()
+		in, err := h.Load(context.Background(), wasm, exthost.KindView)
 		if err != nil {
 			t.Fatal(err)
 		}
 		in.Close(context.Background())
 	}
-	if got := first.Stats(); got.Compiles != 1 || got.CacheHits != 1 {
-		t.Fatalf("first host stats = %+v, want 1 compile and 1 hit", got)
+
+	first := hostIn(t, stateDir, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	load(first, wasm)
+	compiled := cacheFiles()
+	if compiled == 0 {
+		t.Fatal("nothing under cache/wasm after the first load")
+	}
+	load(first, wasm)
+	if got := cacheFiles(); got != compiled {
+		t.Fatalf("cache entries after a repeat load = %d, want %d", got, compiled)
 	}
 	first.Close(context.Background())
 
 	// A restart is a new host over the same state directory.
 	second := hostIn(t, stateDir, exthost.Config{Deadlines: deadlines(2 * time.Second)})
-	in, err := second.Load(context.Background(), wasm, exthost.KindView)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.Close(context.Background())
-	if got := second.Stats(); got.Compiles != 0 || got.CacheHits != 1 {
-		t.Fatalf("restarted host stats = %+v, want no compiles and 1 hit", got)
-	}
-	if entries, _ := filepath.Glob(filepath.Join(stateDir, "cache", "wasm", "*")); len(entries) == 0 {
-		t.Fatal("nothing under cache/wasm")
+	load(second, wasm)
+	if got := cacheFiles(); got != compiled {
+		t.Fatalf("cache entries after a restart = %d, want %d: the module was recompiled", got, compiled)
 	}
 
 	// A different module is a miss.
-	other := fixture(t, "sandbox")
-	in, err = second.Load(context.Background(), other, exthost.KindView)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.Close(context.Background())
-	if got := second.Stats(); got.Compiles != 1 {
-		t.Fatalf("stats after a new module = %+v, want 1 compile", got)
+	load(second, fixture(t, "sandbox"))
+	if got := cacheFiles(); got <= compiled {
+		t.Fatalf("cache entries after a new module = %d, want more than %d", got, compiled)
 	}
 }
 

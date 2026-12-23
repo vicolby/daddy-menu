@@ -75,11 +75,3 @@ type End struct {
 	// Error is refusal or failure detail for the turn runner to sanitize before display.
 	Error string
 }
-
-// Missing is the agent of a core that has no adapter installed. Every run fails and says so.
-type Missing struct{}
-
-// Run fails without starting a process.
-func (Missing) Run(context.Context, Request, func(Update)) End {
-	return End{Reason: StopFailed, Error: "no embedded agent is installed"}
-}

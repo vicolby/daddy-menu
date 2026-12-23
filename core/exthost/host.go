@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,14 +74,6 @@ type Config struct {
 	Server ServerConfig
 }
 
-// Stats counts wazero compilations, so a restart that skips compilation can be observed.
-type Stats struct {
-	// Compiles is the number of modules wazero compiled to native code.
-	Compiles int
-	// CacheHits is the number of modules whose compiled code came from the compilation cache.
-	CacheHits int
-}
-
 // Host loads supported module kinds into wazero runtimes that share one compilation cache.
 // It is safe for concurrent use.
 type Host struct {
@@ -94,9 +85,6 @@ type Host struct {
 	runtimes  map[Kind]wazero.Runtime
 	server    *serverState
 
-	compileMu sync.Mutex
-	compiles  atomic.Int64
-	hits      atomic.Int64
 	closed    atomic.Bool
 	lifecycle sync.RWMutex
 	life      context.Context
@@ -203,11 +191,6 @@ func (h *Host) Imports(kind Kind) []string {
 	return names
 }
 
-// Stats returns the compilation counters.
-func (h *Host) Stats() Stats {
-	return Stats{Compiles: int(h.compiles.Load()), CacheHits: int(h.hits.Load())}
-}
-
 // Close closes every runtime, and with them every instance. It is safe to call more than once.
 func (h *Host) Close(ctx context.Context) error {
 	if !h.closed.CompareAndSwap(false, true) {
@@ -309,33 +292,13 @@ func (h *Host) Load(ctx context.Context, wasm []byte, kind Kind, opts ...LoadOpt
 	return in, nil
 }
 
-// compile compiles wasm, counting whether wazero compiled it or took it from the compilation cache.
-// wazero reports neither, so a miss is seen as a new entry in the cache directory.
+// compile compiles wasm. A module already in the compilation cache is loaded from it.
 func (h *Host) compile(ctx context.Context, rt wazero.Runtime, wasm []byte) (wazero.CompiledModule, error) {
-	h.compileMu.Lock()
-	defer h.compileMu.Unlock()
-	before := countFiles(h.cacheDir)
 	compiled, err := rt.CompileModule(ctx, wasm)
 	if err != nil {
 		return nil, fmt.Errorf("module does not compile: %w", err)
 	}
-	if countFiles(h.cacheDir) > before {
-		h.compiles.Add(1)
-	} else {
-		h.hits.Add(1)
-	}
 	return compiled, nil
-}
-
-func countFiles(dir string) int {
-	n := 0
-	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			n++
-		}
-		return nil
-	})
-	return n
 }
 
 // checkABI refuses a module that records no ABI version, several, or a major this core does not speak.

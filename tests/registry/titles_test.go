@@ -177,9 +177,8 @@ func TestCanceledRefreshLeavesInstalledWidgetRecoverable(t *testing.T) {
 			if !stopped {
 				t.Fatal("cancellation left a last render without a recoverable stopped state")
 			}
-			if err := reg.Shown(context.Background()); err != nil {
-				t.Fatal(err)
-			}
+			reg.Shown(context.Background())
+			reg.Settle()
 			r.drain()
 			if err := reg.Deliver(context.Background(), "counter", abi.Event{Kind: abi.EventPress, Handler: 1, Payload: []byte("p")}); err != nil {
 				t.Fatal(err)

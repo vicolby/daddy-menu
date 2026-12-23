@@ -8,7 +8,7 @@
 // so the root can exceed the available width when the headers cannot fit.
 // Text and status text wrap at spaces and break an unbroken word at a measurer-supplied boundary, so the node grows to
 // the height of its lines; card titles, badge labels, and labels on text buttons stay on one line and end in an ellipsis when cut short.
-// Table column behavior is documented in sdk/view/table.go; row spacing and separators in ARCHITECTURE.md's Rendering section.
+// Table column behavior is documented in sdk/view/table.go; row spacing comes from tokens and separators from shell/kit.
 // An image takes the box its props name and sits at the left of its slot; a slot narrower than the box shrinks it, keeping its
 // proportions. In a row an image keeps its width and the text beside it shrinks first.
 // Children of a leaf kind take no space and carry no runs.

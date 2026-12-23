@@ -60,7 +60,8 @@ Extensions never reach the filesystem, network, or a process except through host
   The [Claude Code adapter](core/agent/claude/claude.go) documents its process flags, settings isolation, state directory, sign-in handling, typed failures, and cancellation.
   The scripted [fake adapter](core/agent/fake/fake.go) is reachable only in a `devtrigger` build; a release build ignores `DM_FAKE_AGENT`.
 - **The agent prompt names only the workspace.**
-  [`core/guidance`](core/guidance/guidance.go) assembles the prompt from [`prompt.md`](core/guidance/prompt.md) and the managed [`extensions/AGENTS.md`](extensions/AGENTS.md); both describe only the host ABI and name only files inside the workspace.
+  The prompt and managed workspace instructions describe only the host ABI and name only files inside the workspace.
+  [`core/guidance`](core/guidance/guidance.go) documents prompt assembly and the reference to the workspace instructions seeded from [`extensions/AGENTS.md`](extensions/AGENTS.md).
   [`tests/guidance`](tests/guidance) fails when either points outside it, names a provider, or leaves an SDK entry point unmentioned.
 - **Agent failures and progress carry nothing raw.**
   Failure text is written by the adapter and tool progress uses fixed summaries, so no provider payload, credential, or tool argument reaches the shell.

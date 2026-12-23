@@ -236,5 +236,5 @@ The host closing one view, server, or root layout module instance that passed a 
 _Avoid_: kill, crash, timeout
 
 **Packaged app**:
-The signed and notarized app as users install it, on which budgets are measured and releases are proven.
+The app as users install it, on which budgets are measured and releases are proven. Current signing and platform support follow [Releasing](docs/development.md#releasing).
 _Avoid_: release build, dev build

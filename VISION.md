@@ -71,9 +71,10 @@ Anything richer than that is strictly opt-in and off by default, because users o
 
 ## Only what was proven ships
 
-The macOS release stays a draft until it is signed, notarized, verified on the mounted DMG, and launched as a packaged app.
+The macOS release stays a draft until it is signed, verified on the mounted DMG, and launched as a packaged app.
+Today that release is ad-hoc signed, arm64 only, and not notarized; notarization and Intel support are goals, not current behavior, and `docs/development.md` states what ships.
 Missing or malformed signing credentials fail the release closed rather than producing an unverified artifact.
-Packaging defects are fixed at the cause: real Intel slices rather than a silenced universal merge error, build-only binaries excluded rather than shipped dead.
+Packaging defects are fixed at the cause: when Intel support arrives it carries real Intel slices rather than a silenced universal merge error, and build-only binaries are excluded rather than shipped dead.
 A bug fix starts by reproducing the real user-visible failure, and lands a regression test at the boundary that actually broke.
 Human pull requests to `main` come through the `no-mistakes` gate, with no lower bar for an outside contributor than for the maintainer.
 

@@ -1,0 +1,13 @@
+# import config
+packagefile bytes=/Users/alenag./Library/Caches/go-build/94/94af215e8d465dae7c0762a02757eef0e5395dbd4451693a58560378664d504f-d
+packagefile errors=/Users/alenag./Library/Caches/go-build/d5/d5a1a2359cc09805280e570b773aeb695c7113ea631f6c4e49788739dde851cf-d
+packagefile fmt=/Users/alenag./Library/Caches/go-build/5d/5d7fc53070490392cac4c0a3485a3b8dc864538c606697a196c98aded5a7b113-d
+packagefile github.com/vicolby/daddy-menu/extensions=/Users/alenag./Library/Caches/go-build/d7/d712096bf91b874ced89a9aa32bde6b1e9b21db1def1bdd14c8b296bc84ed493-d
+packagefile github.com/vicolby/daddy-menu/sdk=/Users/alenag./.no-mistakes/worktrees/169500d9be43/01MAGSV3ZQH595E51JXQ8TRM90/t/go-build3895773771/b279/_pkg_.a
+packagefile io/fs=/Users/alenag./Library/Caches/go-build/c0/c05675dbc561c6ef8addbe6fc738e9aca44e62296a0984c3b006d6eb7ee76e1e-d
+packagefile maps=/Users/alenag./Library/Caches/go-build/e8/e8d35cd733c41234ffc0082824a0174ba8f56a51641f429c8d99226854a5d997-d
+packagefile os=/Users/alenag./Library/Caches/go-build/07/07e39f1fac49fc7b27da45b07643e80d74673d99361c0f214df1c48579e94985-d
+packagefile path=/Users/alenag./Library/Caches/go-build/6c/6c815aaeccfff5cf9889b39518156a0bc9365b5a284fd0478b1380fb8401689d-d
+packagefile path/filepath=/Users/alenag./Library/Caches/go-build/4c/4cfacb4f2db9ef5bf2f79bd8612ab3dceb4eadbbc389113a62c3dc9bb7858682-d
+packagefile slices=/Users/alenag./Library/Caches/go-build/df/df9c4862ddf8a9bca7ace5c8c58f6be22056e1e214443474d7aa527eb9739d0e-d
+packagefile strings=/Users/alenag./Library/Caches/go-build/58/58a30026031e0930455c41b7a50e2dacaa9e6a6e6e032a0b4f5d9484d3c4f54d-d

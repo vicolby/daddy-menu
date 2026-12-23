@@ -1,0 +1,9 @@
+# import config
+packagefile os=/Users/alenag./Library/Caches/go-build/07/07e39f1fac49fc7b27da45b07643e80d74673d99361c0f214df1c48579e94985-d
+packagefile reflect=/Users/alenag./Library/Caches/go-build/0b/0b1fbb78c648d77e8f4f19fd9576ab7a702dc673648ac16ee884b3c0dacc6625-d
+packagefile testing=/Users/alenag./Library/Caches/go-build/61/6191f583dfafc789ec3599a3987374ba4fec2b417bcf19c6226a9ede5e76a7f8-d
+packagefile testing/internal/testdeps=/Users/alenag./Library/Caches/go-build/fe/fea840d314b5e52dcf15aa355b3ff19c96e8fd688dd4594531e605e6817ac593-d
+packagefile runtime=/Users/alenag./Library/Caches/go-build/4d/4d2d3fe21ef50d308d822568f84f60ec810ac7c54cd5541e1b589393d6026c2d-d
+packagefile runtime/race=/Users/alenag./Library/Caches/go-build/1d/1de023a601b7cdd5e63e5949fe6158bf2a0106daf73e47dfecf87be65b2268da-d
+packagefile github.com/vicolby/daddy-menu/tests/registry=/Users/alenag./Library/Caches/go-build/7a/7ab0a7b5ef82fa1f3fb693844b48480fcb5758c53612e008a76409101e97ab3c-d
+packagefile github.com/vicolby/daddy-menu/tests/registry_test=/Users/alenag./.no-mistakes/worktrees/169500d9be43/01MAGSV3ZQH595E51JXQ8TRM90/t/go-build3895773771/b132/_pkg_.a

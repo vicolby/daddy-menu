@@ -1,0 +1,8 @@
+# import config
+packagefile encoding/binary=/Users/alenag./Library/Caches/go-build/a1/a1f13f36147f77777cab3b0502358963317f7c8847154b523d89e4a8b91653aa-d
+packagefile errors=/Users/alenag./Library/Caches/go-build/d5/d5a1a2359cc09805280e570b773aeb695c7113ea631f6c4e49788739dde851cf-d
+packagefile math=/Users/alenag./Library/Caches/go-build/fb/fba31fffa59a0a60ed6f2660dd250e3944bef12ebeb7fb04cd630661ac15ebfe-d
+packagefile strconv=/Users/alenag./Library/Caches/go-build/8b/8bc7def7258622c64abfc7956cb39f10f2c84ad2a135fbfa152979ba49849523-d
+packagefile strings=/Users/alenag./Library/Caches/go-build/58/58a30026031e0930455c41b7a50e2dacaa9e6a6e6e032a0b4f5d9484d3c4f54d-d
+packagefile time=/Users/alenag./Library/Caches/go-build/04/0492c25d6459edb515820a9d6cbdfd0320cb51d7e35af09d7b5753145e5ed4d8-d
+packagefile unicode/utf8=/Users/alenag./Library/Caches/go-build/51/51aa5fec8fd19a8f558ce9f5db54afc5fad250b84f4cdc0729d7ca2db9700e60-d

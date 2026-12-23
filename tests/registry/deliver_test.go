@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -182,9 +183,7 @@ func TestNewWidgetGetsShownAfterItsFirstRender(t *testing.T) {
 	if err := reg.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.Settle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	got := r.drain()
 	if s := states(t, got, "later"); !slices.Equal(s, []string{"count=0 shown=0 last=", "count=0 shown=1 last="}) {
 		t.Fatalf("new widget trees %q", s)
@@ -246,9 +245,7 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 	if err := reg.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.Settle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	got := r.drain()
 	if s := states(t, got, "counter"); len(s) != 0 {
 		t.Fatalf("a sync restarted the cut-off view: %q", s)
@@ -269,6 +266,40 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 	}
 	if s := states(t, r.drain(), "counter"); !slices.Equal(s, []string{"count=0 shown=1 last="}) {
 		t.Fatalf("shown sent %q, want a fresh instance", s)
+	}
+}
+
+// fragileSource is counterSource whose render returns a tree that does not decode once it has counted a press, so the
+// registry replaces the widget with an error card. A fresh instance renders again.
+func fragileSource() string {
+	return strings.Replace(counterSource, "func render(ptr, n uint32) uint64 {",
+		"func render(ptr, n uint32) uint64 {\n\tif count > 0 {\n\t\treturn pack([]byte{0xff})\n\t}", 1)
+}
+
+func TestSyncDeliversShownToTheInstanceThatReplacesAnErrorCard(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.install(modFragile)
+	reg := r.start()
+	if got := states(t, r.drain(), "fragile"); !slices.Equal(got, []string{"count=0 shown=0 last=", "count=0 shown=1 last="}) {
+		t.Fatalf("launch sent %q, want the first tree and then shown", got)
+	}
+	ctx := context.Background()
+
+	if err := reg.Deliver(ctx, "fragile", abi.Event{Kind: abi.EventPress, Handler: 1, Payload: []byte("p")}); err != nil {
+		t.Fatal(err)
+	}
+	card, ok := trees(t, r.drain())["fragile"]
+	if !ok || !slices.ContainsFunc(texts(t, card.Tree), func(s string) bool { return strings.HasPrefix(s, "Render failed:") }) {
+		t.Fatalf("a render that does not decode sent %v, want the error card", card)
+	}
+
+	if err := reg.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reg.Settle()
+	if got := states(t, r.drain(), "fragile"); !slices.Equal(got, []string{"count=0 shown=0 last=", "count=0 shown=1 last="}) {
+		t.Fatalf("the sync that replaced the error card sent %q, want the fresh instance's first tree and then shown", got)
 	}
 }
 
@@ -307,9 +338,7 @@ func TestLaunchSettlementsProgressIndependently(t *testing.T) {
 		t.Fatalf("one widget's settlement blocked another: %v", err)
 	}
 	defer reg.Close()
-	if err := reg.Settle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	got := r.drain()
 	for _, id := range []string{"alpha", "beta"} {
 		if states := states(t, got, id); len(states) != 2 {
@@ -476,9 +505,7 @@ exec %q "$@"
 	case <-time.After(30 * time.Second):
 		t.Fatal("the overlapping sync did not send the new widget's first tree")
 	}
-	if err := reg.Settle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	if s := states(t, r.drain(), "fresh"); len(s) == 0 || s[0] != "fresh" {
 		t.Fatalf("new widget trees %q, want its first tree", s)
 	}

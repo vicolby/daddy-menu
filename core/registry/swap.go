@@ -114,7 +114,7 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.retired || r.life.Err() != nil || ctx.Err() != nil {
+	if w.phase == retired || r.life.Err() != nil || ctx.Err() != nil {
 		for _, inst := range []*exthost.Instance{next, srv} {
 			if inst != nil {
 				inst.Close(ctx)
@@ -144,14 +144,14 @@ func (r *Registry) swap(ctx context.Context, id string, w *widget, c changed, sl
 		}
 		swapped = swapped || swappedView
 	}
-	if len(w.tree) > 0 {
+	if w.hasTree() {
 		// The notices changed what the card shows even when the view kept serving, so the tree is sent again.
-		if err := r.refresh(id, w); err != nil {
+		if err := r.publish(id, w); err != nil {
 			return err
 		}
 	}
-	if w.inst != nil && swapped {
-		w.needShown = true
+	if w.phase == serving && swapped {
+		w.live.shown = false
 		return r.deliver(ctx, id, w, abi.Event{Kind: abi.EventShown})
 	}
 	return nil
@@ -174,21 +174,17 @@ func (r *Registry) build(ctx context.Context, id string) (*exthost.Instance, out
 // installView makes a freshly built view instance, or its failure, the widget's state, and reports whether the widget
 // now runs new code or a new outcome of its own. w.mu must be held.
 func (r *Registry) installView(ctx context.Context, id string, w *widget, next *exthost.Instance, o outcome) (bool, error) {
-	r.mu.Lock()
-	retireOnFailure := w.buildingReply && !r.building && r.touched[id].server
-	r.mu.Unlock()
-	if next == nil && w.inst != nil && o.reason != "" && !retireOnFailure {
+	if next == nil && w.phase == serving && o.reason != "" && !r.retiresOnFailure(id, w.live.buildingReply) {
 		// The old instance keeps serving, and the card says why the edit did not take.
-		w.viewNotice = o.reason
+		w.live.viewNotice = o.reason
 		return false, nil
 	}
-	old := w.inst
-	w.viewNotice = ""
+	old := w.live.inst
+	w.live.viewNotice = ""
 	err := r.apply(id, w, o)
-	if old != nil && old != w.inst {
+	if old != nil && old != w.live.inst {
 		old.Close(ctx)
 	}
-	w.needShown = true
 	return true, err
 }
 

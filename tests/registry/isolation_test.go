@@ -140,9 +140,7 @@ func TestHungShownHandlerDoesNotDelayASiblingAtLaunch(t *testing.T) {
 		t.Fatal("the hung widget was reported stopped while its cut-off was held")
 	}
 	g.open()
-	if err := reg.Settle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	got := r.drain()
 	got = append(held, got...)
 	// Per-widget order: the launch render, then shown, then the press.
@@ -177,9 +175,7 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(reg.Close)
-	if err := reg.Settle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	r.drain()
 	r.install(modHung)
 	r.install(modFreshWidget)
@@ -216,9 +212,7 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 		}
 	}
 	g.open()
-	if err := reg.Settle(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	got := r.drain()
 	if s := states(t, got, "fresh"); len(s) == 0 || s[0] != "fresh" {
 		t.Fatalf("healthy new widget trees %q", s)
@@ -228,9 +222,8 @@ func TestHungShownHandlerDuringSyncBlocksNeitherSiblingsNorTheRegistry(t *testin
 	}
 }
 
-// A canceled context does not end Settle before the in-flight shown tails finish, and the next Sync still publishes
-// a new widget.
-func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
+// Settle does not return before the in-flight shown tails finish, and the next Sync still publishes a new widget.
+func TestSettleWaitsForInFlightShownTailsBeforeTheNextSync(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.install(modHung)
@@ -250,21 +243,19 @@ func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
 		reg.Close()
 	})
 	waitFor(t, "the hung widget's cut-off", g.reached)
-	settleCtx, settleCancel := context.WithCancel(context.Background())
-	settleCancel()
-	settled := make(chan error, 1)
-	go func() { settled <- reg.Settle(settleCtx) }()
+	settled := make(chan struct{})
+	go func() {
+		reg.Settle()
+		close(settled)
+	}()
 	select {
-	case err := <-settled:
-		t.Fatalf("Settle returned while a shown tail was still running: %v", err)
+	case <-settled:
+		t.Fatal("Settle returned while a shown tail was still running")
 	case <-time.After(500 * time.Millisecond):
 	}
 	g.open()
 	select {
-	case err := <-settled:
-		if err != nil {
-			t.Fatal(err)
-		}
+	case <-settled:
 	case <-time.After(30 * time.Second):
 		t.Fatal("Settle did not return after the shown tail finished")
 	}
@@ -272,9 +263,7 @@ func TestSyncAfterCanceledSettleDoesNotPanic(t *testing.T) {
 	if err := reg.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.Settle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	reg.Settle()
 	if s := states(t, r.drain(), "later"); len(s) == 0 || s[0] != "later" {
 		t.Fatalf("sync after settle sent %q", s)
 	}

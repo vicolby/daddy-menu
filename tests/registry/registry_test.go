@@ -418,9 +418,7 @@ func (r *rig) start() *registry.Registry {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(reg.Close)
-	if err := reg.Settle(context.Background()); err != nil {
-		r.t.Fatal(err)
-	}
+	reg.Settle()
 	return reg
 }
 
@@ -570,6 +568,7 @@ var (
 	modFeedBrokenServer     = moduleFixture{id: "feed", view: fetcherSource, server: brokenSource}
 	modBrokenServer         = moduleFixture{id: "broken", view: fetcherSource, server: brokenSource}
 	modFeedCountQueuedV2    = moduleFixture{id: "feed", view: fetcherCountQueued(), server: fetcherServerV2()}
+	modFragile              = moduleFixture{id: "fragile", view: fragileSource()}
 )
 
 // moduleFixtures is the fixed extension trees newRig tests install, built once by TestMain.
@@ -633,6 +632,7 @@ var moduleFixtures = []moduleFixture{
 	modFeedBrokenServer,
 	modBrokenServer,
 	modFeedCountQueuedV2,
+	modFragile,
 }
 
 func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {

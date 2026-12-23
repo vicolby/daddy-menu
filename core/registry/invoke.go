@@ -171,7 +171,7 @@ func (r *Registry) runCall(id string, w *widget, call invocation) {
 		if err != nil {
 			w.mu.Lock()
 			s.mu.Lock()
-			closed := s.closed || w.retired
+			closed := s.closed || w.phase == retired
 			current := s.gen == gen
 			s.mu.Unlock()
 			if closed {
@@ -183,21 +183,10 @@ func (r *Registry) runCall(id string, w *widget, call invocation) {
 				w.mu.Unlock()
 				continue
 			}
-			text := err.Error()
-			// A failure that began in a turn is hidden while the turn runs, and the view sees the same neutral
-			// words the card shows. Any other failure reaches the view as it always did.
-			prev := w.serverNotice
-			w.serverNotice = "Server: " + text
-			if hidden := r.failureState(id, w); hidden {
-				text = buildingLabel
-				call.buildingReply = true
-			} else if w.turnFailure {
-				text = failedLabel
-			} else {
-				w.serverNotice = prev
-			}
-			if w.turnFailure && len(w.tree) > 0 {
-				if refreshErr := r.refresh(id, w); refreshErr != nil {
+			var text string
+			text, call.buildingReply = r.serverFailed(id, w, err.Error())
+			if w.wording != raw && w.hasTree() {
+				if refreshErr := r.publish(id, w); refreshErr != nil {
 					r.logf("registry: %s: %v", id, refreshErr)
 				}
 			}
@@ -372,18 +361,10 @@ func (r *Registry) answer(call invocation, m abi.Message) {
 	w := call.from
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.retired || w.inst != call.issuer || r.life.Err() != nil {
+	if w.phase != serving || w.live.inst != call.issuer || r.life.Err() != nil {
 		return
 	}
-	if call.buildingReply {
-		r.mu.Lock()
-		building := r.building
-		r.mu.Unlock()
-		if !building {
-			m.Payload = []byte(failedLabel)
-			call.buildingReply = false
-		}
-	}
+	r.settledReply(&call, &m.Payload)
 	_, err := call.issuer.Call(r.life, exthost.OnMessage, abi.EncodeMessage(m))
 	var missing *exthost.NoExportError
 	var o outcome
@@ -393,7 +374,7 @@ func (r *Registry) answer(call invocation, m abi.Message) {
 	case err != nil:
 		o = r.recover(r.life, call.fromID, call.issuer, "Message failed", err)
 	default:
-		w.buildingReply = w.buildingReply || call.buildingReply
+		w.live.buildingReply = w.live.buildingReply || call.buildingReply
 		o = r.render(r.life, call.fromID, call.issuer)
 	}
 	if err := r.finish(r.life, call.fromID, w, o); err != nil && r.life.Err() == nil {

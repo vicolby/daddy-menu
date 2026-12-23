@@ -26,6 +26,13 @@ To bump a tool, change its row in `toolchain/pins.txt` with the new version, the
 
 Go modules are fetched by `go` into the usual module cache, which an offline machine must already hold.
 
+## Running the suite in parts
+
+`make test` runs the Go and Odin suites locally. Run `make test-race` as well for Go race-detector coverage.
+To run selected packages from the tests module, use `make test-pkgs PKGS="e2e registry"`. `make test-rest` runs the other Go packages and all Odin tests, excluding the tests-module packages named by `SLOW_TEST_PKGS` in the [`Makefile`](../Makefile). `make test-race RACE_PKGS=./registry/...` selects a subset of the race-detector run.
+CI partitions these suites across separate runners because the slow packages each use most of a runner's CPU. [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) defines the job assignments and aggregate check.
+A package added to `SLOW_TEST_PKGS` or `RACE_PKGS` needs a matching CI selection; `tests/makefile` checks that the partitions preserve coverage.
+
 ## Embedded agent setup
 
 Running turns in the app requires an installed Claude Code CLI, separate from the build toolchain.

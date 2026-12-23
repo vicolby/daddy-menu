@@ -255,9 +255,10 @@ func splitZ(out []byte) []string {
 }
 
 // stage records the work tree in the index, additions, edits, and deletions alike, and reports whether it differs from HEAD.
-// It forces past any ignore file and names the build artifacts itself.
+// It forces past any ignore file and names the build artifacts itself. A repository nested in the folder is recorded as git
+// records one, by its checked-out commit, without the warning git would print.
 func (g git) stage(r repo) (differs bool, err error) {
-	args := append([]string{"add", "--all", "--force", "--"}, excludePathspecs()...)
+	args := append([]string{"add", "--all", "--force", "--no-warn-embedded-repo", "--"}, excludePathspecs()...)
 	if _, err := g.run(r, args...); err != nil {
 		return false, fmt.Errorf("stage changes: %w", err)
 	}
@@ -302,29 +303,18 @@ func (g git) head(r repo) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// untracked lists the files git does not record yet, relative to the work tree, build artifacts excepted.
-func (g git) untracked(r repo) ([]string, error) {
-	out, err := g.run(r, append([]string{"ls-files", "-z", "--others"}, excludeArgs()...)...)
-	if err != nil {
-		return nil, fmt.Errorf("list untracked files: %w", err)
+// clean removes every file and directory git does not record, empty directories and repositories nested in the folder
+// included, as git clean -ffd does. It names the build artifacts itself and reads no ignore file, so a .gitignore cannot
+// keep a source file from removal, and an artifact, with any directory holding one, stays.
+func (g git) clean(r repo) error {
+	args := []string{"clean", "-ffdxq"}
+	for _, p := range excludePatterns {
+		args = append(args, "-e", p)
 	}
-	return splitZ(out), nil
-}
-
-// untrackedDirs lists the directories git does not record, empty ones included, relative to the work tree. A listed
-// directory holds every directory below it.
-func (g git) untrackedDirs(r repo) ([]string, error) {
-	out, err := g.run(r, append([]string{"ls-files", "-z", "--others", "--directory"}, excludeArgs()...)...)
-	if err != nil {
-		return nil, fmt.Errorf("list untracked directories: %w", err)
+	if _, err := g.run(r, args...); err != nil {
+		return fmt.Errorf("remove untracked files: %w", err)
 	}
-	var dirs []string
-	for _, p := range splitZ(out) {
-		if dir, ok := strings.CutSuffix(p, "/"); ok {
-			dirs = append(dirs, dir)
-		}
-	}
-	return dirs, nil
+	return nil
 }
 
 // reset puts every tracked file back as commit records it.

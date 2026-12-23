@@ -445,7 +445,8 @@ func TestGitFolderModeChangesAreReportedAndUndone(t *testing.T) {
 
 // TestGitSpecialEntriesAreInvisible is the defined behavior for sockets, named pipes, and anything else that is not a file,
 // a directory, or a symlink: git skips them, so Begin accepts a workspace that holds one, Changes never reports one,
-// and Keep and Undo neither record, restore, nor remove one, whether it was there at Begin or the turn created it.
+// and Keep and Undo neither record, restore, nor remove one in a directory that existed at Begin, whether it was there at
+// Begin or the turn created it.
 func TestGitSpecialEntriesAreInvisible(t *testing.T) {
 	for _, kind := range []string{"fifo", "socket"} {
 		for _, place := range []string{"workspace root", "extension", "nested", "new extension"} {

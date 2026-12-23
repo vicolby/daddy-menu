@@ -3,8 +3,10 @@ package changesession_test
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -151,9 +153,9 @@ func TestGitUndoRestoresWorkspaceRootMode(t *testing.T) {
 	}
 }
 
-// Undo removes every directory the turn created inside a folder, empty ones included, as git clean -d does: a server
-// directory left behind would make the registry build a server module from an empty tree. A created directory that still
-// holds a socket or a build artifact stays, because Undo touches neither.
+// Undo removes every directory the turn created inside a folder, empty ones and everything in them included, as
+// git clean -ffd does: a server directory left behind would make the registry build a server module from an empty tree.
+// A created directory that holds a build artifact stays with the artifact, because Undo never removes one.
 func TestGitUndoRemovesDirectoriesTheTurnCreated(t *testing.T) {
 	ws := t.TempDir()
 	workspaceFixture(t, ws)
@@ -171,20 +173,77 @@ func TestGitUndoRemovesDirectoriesTheTurnCreated(t *testing.T) {
 	if err := s.Undo(); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"clock/built", "clock/built/sub", "clock/built/sub/view.wasm", "clock/sockets"} {
-		if _, ok := want[p]; ok {
-			t.Fatalf("%s existed at Begin", p)
-		}
-	}
-	got := manifest(t, ws)
-	for _, p := range []string{"clock/built", "clock/built/sub", "clock/built/sub/view.wasm", "clock/sockets"} {
-		want[p] = got[p]
-	}
-	assertManifest(t, ws, want, "clock/sockets/sock")
-	if info, err := os.Lstat(filepath.Join(ws, "clock/sockets/sock")); err != nil || info.Mode()&fs.ModeSocket == 0 {
-		t.Fatalf("socket after Undo: %v, err %v", info, err)
-	}
-	if got["clock/built/sub/view.wasm"] == "" {
+	artifact := manifest(t, ws)["clock/built/sub/view.wasm"]
+	if artifact == "" {
 		t.Fatal("Undo removed a build artifact")
 	}
+	want["clock/built"], want["clock/built/sub"], want["clock/built/sub/view.wasm"] = "dir", "dir", artifact
+	assertManifest(t, ws, want)
+}
+
+// A turn that clones a repository into a widget, or initializes one there, is an ordinary turn: Changes reports it,
+// Undo removes it as it removes any directory the turn created, and Keep records a clone the way git records a nested
+// repository, as a gitlink, mode 160000, naming its checked-out commit.
+func TestGitNestedRepositoryTheTurnCreated(t *testing.T) {
+	lib := filepath.Join(t.TempDir(), "lib")
+	mkdir(t, lib, "", 0o755)
+	write(t, lib, "lib.go", "package lib\n", 0o644)
+	gitAt(t, lib, "init", "--quiet")
+	gitAt(t, lib, "add", "lib.go")
+	gitAt(t, lib, "commit", "--quiet", "--message", "lib")
+	nest := func(ws string) {
+		mkdir(t, ws, "weather/vendor", 0o755)
+		gitAt(t, filepath.Join(ws, "weather/vendor"), "clone", "--quiet", lib, "lib")
+		mkdir(t, ws, "weather/scratch", 0o755)
+		gitAt(t, filepath.Join(ws, "weather/scratch"), "init", "--quiet")
+		write(t, ws, "weather/scratch/notes.md", "notes", 0o644)
+		gitAt(t, filepath.Join(ws, "weather/scratch"), "add", "notes.md")
+		gitAt(t, filepath.Join(ws, "weather/scratch"), "commit", "--quiet", "--message", "notes")
+	}
+
+	t.Run("undo", func(t *testing.T) {
+		ws := t.TempDir()
+		workspaceFixture(t, ws)
+		want := manifest(t, ws)
+		s := begin(t, ws)
+		nest(ws)
+		if got := changes(t, s); !slices.Equal(got, weatherUpdated()) {
+			t.Fatalf("changes %v, want %v", got, weatherUpdated())
+		}
+		if err := s.Undo(); err != nil {
+			t.Fatal(err)
+		}
+		assertManifest(t, ws, want)
+	})
+
+	t.Run("keep", func(t *testing.T) {
+		ws := t.TempDir()
+		workspaceFixture(t, ws)
+		s := begin(t, ws)
+		nest(ws)
+		if err := s.Keep(); err != nil {
+			t.Fatal(err)
+		}
+		libHead := gitAt(t, filepath.Join(ws, "weather/vendor/lib"), "rev-parse", "HEAD")
+		if got := gitIn(t, ws, "weather", "ls-tree", "HEAD", "vendor/lib"); !strings.HasPrefix(got, "160000 commit "+strings.TrimSpace(libHead)+"\t") {
+			t.Fatalf("vendor/lib recorded as %q, want a gitlink to %s", got, libHead)
+		}
+		if _, err := os.Lstat(filepath.Join(ws, "weather/vendor/lib/lib.go")); err != nil {
+			t.Fatalf("Keep touched the clone: %v", err)
+		}
+	})
+}
+
+// gitAt runs git in dir with no user configuration and a fixed identity, and returns its output.
+func gitAt(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v: %s", args, dir, err, out)
+	}
+	return string(out)
 }

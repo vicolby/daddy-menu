@@ -2,7 +2,7 @@
 // A widget is one folder, and each widget folder is its own git repository: a .git created inside the folder on first use,
 // owned by Daddy Menu. Begin commits what is on disk, so the last commit is the state before the turn; Changes compares the
 // folder with that commit; Keep commits the turn's changes; and Undo resets the folder to its Begin commit and removes the
-// files git does not record.
+// files and directories git does not record.
 //
 // Every top-level directory of the workspace is a widget folder, the SDK and the layout included. Only build artifacts
 // and the workspace-root .git are excluded. The workspace's own top-level files, such as its instructions file, are not
@@ -11,8 +11,9 @@
 // Every command runs against one folder through GIT_DIR and GIT_WORK_TREE, with no user or system configuration, hooks,
 // filters, or signing, and a fixed commit identity. Commands name the host's artifact exclusions themselves, and Begin
 // also writes them to info/exclude; a .gitignore in the workspace has no say, so it cannot hide a source file
-// from Changes or bring an artifact back. A .git the user puts in a folder is used as it is and gets no special handling:
-// a repository nested deeper is git's own business, which can make Begin or Keep fail with git's message.
+// from Changes or bring an artifact back. A .git the user puts in a folder is used as it is and gets no special handling.
+// A repository nested deeper is recorded as git records one, by its checked-out commit and not its files, so one with no
+// commit makes Begin or Keep fail with git's message; Undo removes a nested repository the turn created, as any directory.
 //
 // A turn that deletes a whole widget folder deletes its .git with it. Undo cannot restore that folder, because the history
 // it restores from is gone. Undo restores everything else and then says plainly which folders it could not restore.
@@ -22,11 +23,12 @@
 //
 // Git records files, symlinks, and the executable bit, and nothing else. These are outside what Undo restores:
 //   - Directory modes below a widget folder's top level, and empty directories at Begin. Undo removes every directory
-//     git does not record once it holds nothing, empty ones included, and leaves one that still holds a socket or an artifact.
+//     git does not record, empty ones included, and leaves one that holds a build artifact.
 //   - File permission bits other than the executable bit.
 //   - Sockets, named pipes, and device nodes. Git skips them, so Changes never reports one, Keep never records one, and Undo
-//     neither restores nor removes one, whether it existed at Begin or the turn created it. The same holds at the workspace
-//     top level, where RecordableMode decides, except when Undo restores a recorded file that a special entry replaced.
+//     neither restores nor removes one, whether it existed at Begin or the turn created it, unless it is inside a directory
+//     the turn created, which Undo removes with everything in it. The same holds at the workspace top level, where
+//     RecordableMode decides, except when Undo restores a recorded file that a special entry replaced.
 //
 // Files matched by the repository's exclude patterns are build artifacts: Changes does not report them, Keep does not
 // record them, and Undo does not remove them from a folder that existed at Begin. A folder the turn created is removed whole.
@@ -402,7 +404,7 @@ func (s *session) restoreFolder(f *folder) error {
 }
 
 func (s *session) resetFolder(f *folder) error {
-	if err := s.removeUntracked(f.repo); err != nil {
+	if err := s.git.clean(f.repo); err != nil {
 		return err
 	}
 	if err := s.git.reset(f.repo, f.base); err != nil {
@@ -443,31 +445,6 @@ func (s *session) restoreFiles() error {
 			return err
 		}
 		if err := os.Chmod(path, want.mode); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// removeUntracked deletes the files git does not record and does not ignore, then every directory git does not record that
-// this leaves empty, deepest first. A directory still holding anything else, such as a socket or an ignored build artifact,
-// stays, and so does a repository nested in one.
-func (s *session) removeUntracked(r repo) error {
-	paths, err := s.git.untracked(r)
-	if err != nil {
-		return err
-	}
-	for _, p := range paths {
-		if err := os.Remove(filepath.Join(r.tree, filepath.FromSlash(p))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	dirs, err := s.git.untrackedDirs(r)
-	if err != nil {
-		return err
-	}
-	for _, d := range dirs {
-		if err := removeEmptyDirs(filepath.Join(r.tree, filepath.FromSlash(d))); err != nil {
 			return err
 		}
 	}

@@ -881,6 +881,7 @@ func TestTheReleaseShellHasNoTestDriver(t *testing.T) {
 
 func TestPlatformWindowLifecycle(t *testing.T) {
 	t.Parallel()
+	lockLiveDesktop(t)
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "odin", "run", "./testdata/platform", "-vet", "-strict-style", "-out:"+filepath.Join(t.TempDir(), "platform"))

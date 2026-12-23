@@ -55,6 +55,7 @@ A failure there is an environment gap to fix, not a result to skip: everything t
 The native UI tests in `tests/e2e` run the dev app bundle on the real menu bar and display: they click the tray button, move the real pointer to click inside the popover, type into the composer, and capture the popover window.
 They are the only tests of real click routing, so run them after a change to the platform layer, the popover, layout, or hit testing.
 Each skips unless `DM_NATIVE_UI_TEST=1` is set, and `make test` and CI leave it unset.
+`TestNativeComposerReturnKeys` and `TestPlatformWindowLifecycle` also open real windows, but run without the opt-in and remain part of `make test` and CI. They take the same desktop lock as the opt-in tests.
 
 They need:
 

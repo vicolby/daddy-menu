@@ -17,6 +17,11 @@ func requireLiveDesktop(t *testing.T) {
 	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
 		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
 	}
+	lockLiveDesktop(t)
+}
+
+func lockLiveDesktop(t *testing.T) {
+	t.Helper()
 	liveDesktop.Lock()
 	t.Cleanup(liveDesktop.Unlock)
 }

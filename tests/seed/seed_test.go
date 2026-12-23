@@ -2,6 +2,7 @@ package seed_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -378,32 +380,34 @@ func TestStarterWidgetBuildsAndRendersACard(t *testing.T) {
 	starter := filepath.Join(ws, "starter")
 	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
 
-	// The seeded widget builds offline against the seeded SDK alone, with the toolchain that builds view modules.
+	// The seeded widget builds offline against the seeded SDK alone, as the builder builds a view module.
 	wasm := filepath.Join(t.TempDir(), "view.wasm")
-	build := exec.Command("tinygo", "build", "-target=wasip1", "-no-debug", "-o", wasm, "./view")
+	build := exec.Command("tinygo", "build", "-target=wasip1", "-buildmode=c-shared", "-no-debug", "-o", wasm, "./view")
 	build.Dir, build.Env = starter, env
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("tinygo build: %v\n%s", err, out)
 	}
+	module, err := os.ReadFile(wasm)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	harness, err := os.ReadFile(filepath.Join("testdata", "render_test.go"))
+	ctx := context.Background()
+	host, err := exthost.New(ctx, t.TempDir(), exthost.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(starter, "view", "render_test.go"), harness, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := filepath.Join(t.TempDir(), "tree.bin")
-	run := exec.Command("go", "test", "-count=1", "./view")
-	run.Dir, run.Env = starter, append(env, "DM_TREE_OUT="+out)
-	if output, err := run.CombinedOutput(); err != nil {
-		t.Fatalf("render harness: %v\n%s", err, output)
-	}
-	data, err := os.ReadFile(out)
+	t.Cleanup(func() { host.Close(ctx) })
+	in, err := host.Load(ctx, module, exthost.KindView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree, err := abi.Decode(data)
+	t.Cleanup(func() { in.Close(ctx) })
+	res, err := in.Call(ctx, exthost.Render, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := abi.Decode(res.Output)
 	if err != nil {
 		t.Fatal(err)
 	}

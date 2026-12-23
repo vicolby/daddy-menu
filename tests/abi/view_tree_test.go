@@ -124,7 +124,7 @@ func widget() view.Node {
 			view.Box(view.Text("a")).Key("a"),
 			view.Box(view.Text("b")).Key("b"),
 		),
-		view.Button("Refresh", 7, []byte{1, 2, 3}),
+		view.IconButton(abi.IconRefresh, "Refresh", 7, []byte{1, 2, 3}),
 		view.Button("Empty", 8, nil),
 		view.Text("héllo ✓"),
 	)

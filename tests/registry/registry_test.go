@@ -574,8 +574,8 @@ var (
 	modFeedRenderPanicV2    = moduleFixture{id: "feed", view: fetcherRenderPanic(), server: fetcherServerV2()}
 	modFeedMessagePanic     = moduleFixture{id: "feed", view: fetcherMessagePanic(), server: fetcherServer}
 	modFeedMessagePanicV2   = moduleFixture{id: "feed", view: fetcherMessagePanic(), server: fetcherServerV2()}
-	modFeedRenderZero       = moduleFixture{id: "feed", view: fetcherRenderZero(), server: fetcherServer}
-	modFeedRenderZeroV2     = moduleFixture{id: "feed", view: fetcherRenderZero(), server: fetcherServerV2()}
+	modFeedRenderInvalid    = moduleFixture{id: "feed", view: fetcherRenderInvalid(), server: fetcherServer}
+	modFeedRenderInvalidV2  = moduleFixture{id: "feed", view: fetcherRenderInvalid(), server: fetcherServerV2()}
 	modFeedViewUndefinedV2  = moduleFixture{id: "feed", view: viewUndefinedSource, server: fetcherServerV2()}
 	modFeedBrokenServer     = moduleFixture{id: "feed", view: fetcherSource, server: brokenSource}
 	modBrokenServer         = moduleFixture{id: "broken", view: fetcherSource, server: brokenSource}
@@ -639,8 +639,8 @@ var moduleFixtures = []moduleFixture{
 	modFeedRenderPanicV2,
 	modFeedMessagePanic,
 	modFeedMessagePanicV2,
-	modFeedRenderZero,
-	modFeedRenderZeroV2,
+	modFeedRenderInvalid,
+	modFeedRenderInvalidV2,
 	modFeedViewUndefinedV2,
 	modFeedBrokenServer,
 	modBrokenServer,

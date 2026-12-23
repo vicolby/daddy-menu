@@ -5,8 +5,8 @@ package main
 
 import (
 	"fmt"
-	"unsafe"
 
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
@@ -14,7 +14,6 @@ import (
 func main() {}
 
 var (
-	out      []byte
 	nameVal  = []byte("Ada")
 	cityVal  []byte
 	themeVal = []byte("Light")
@@ -25,6 +24,7 @@ var (
 )
 
 func init() {
+	render.Set(draw)
 	widget.OnEvent(func(_ *widget.Context, ev view.Event) {
 		switch {
 		case ev.Kind == view.EventInput && ev.Handler == 1:
@@ -53,20 +53,13 @@ func reuseGuestHeap() {
 	}
 }
 
-//lint:ignore U1000 Called through the TinyGo Wasm export, not by native Go code.
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
+func draw() view.Node {
 	reuseGuestHeap()
 	name, city, theme := string(nameVal), string(cityVal), string(themeVal)
-	tree, err := view.Finish(view.Card("Form",
+	return view.Card("Form",
 		view.Text(fmt.Sprintf("name=%s city=%s theme=%s events=%d last=%s", name, city, theme, events, last)),
 		view.Field(name, "Name", 1, []byte("n")),
 		view.Field(city, "City", 2, []byte("c")),
 		view.Select(theme, []string{"Light", "Dark", "Auto"}, 3, []byte("s")),
-	))
-	if err != nil {
-		panic(err)
-	}
-	out = tree
-	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+	)
 }

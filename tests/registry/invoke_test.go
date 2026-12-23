@@ -20,8 +20,8 @@ const fetcherSource = `package main
 import (
 	"fmt"
 	"strings"
-	"unsafe"
 
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
@@ -29,13 +29,13 @@ import (
 func main() {}
 
 var (
-	out    []byte
 	clicks int
 	msgs   []string
 	kept   []byte
 )
 
 func init() {
+	render.Set(draw)
 	widget.OnEvent(onEvent)
 	widget.OnMessage(onMessage)
 }
@@ -78,14 +78,8 @@ func onMessage(m widget.Message) {
 	msgs = append(msgs, "ok:"+string(m.Output))
 }
 
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
-	tree, err := view.Finish(view.Column(view.Text(fmt.Sprintf("clicks=%d msgs=%s kept=%s", clicks, strings.Join(msgs, "|"), kept))))
-	if err != nil {
-		panic(err)
-	}
-	out = tree
-	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+func draw() view.Node {
+	return view.Column(view.Text(fmt.Sprintf("clicks=%d msgs=%s kept=%s", clicks, strings.Join(msgs, "|"), kept)))
 }
 `
 
@@ -139,15 +133,16 @@ func fetcherCaller() string {
 }
 
 func fetcherRenderPanic() string {
-	return strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { panic(\"render failed\") }", 1)
+	return strings.Replace(fetcherSource, "func draw() view.Node {", "func draw() view.Node { if clicks > 0 { panic(\"render failed\") }", 1)
 }
 
 func fetcherMessagePanic() string {
 	return strings.Replace(fetcherSource, "func onMessage(m widget.Message) {", "func onMessage(m widget.Message) { if clicks > 0 { panic(\"message failed\") }", 1)
 }
 
-func fetcherRenderZero() string {
-	return strings.Replace(fetcherSource, "func render(ptr, n uint32) uint64 {", "func render(ptr, n uint32) uint64 { if clicks > 0 { return 0 }", 1)
+// fetcherRenderInvalid renders, after a click, a tree that Finish accepts and the host's decoder refuses: an image with no bytes.
+func fetcherRenderInvalid() string {
+	return strings.Replace(fetcherSource, "func draw() view.Node {", "func draw() view.Node { if clicks > 0 { return view.Image(\"empty\", nil, 1, 1, 0, 0) }", 1)
 }
 
 func fetcherCountQueued() string {

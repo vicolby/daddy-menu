@@ -3,20 +3,17 @@
 package main
 
 import (
-	"unsafe"
-
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 
 func main() {}
 
-var (
-	out    []byte
-	answer = "waiting"
-)
+var answer = "waiting"
 
 func init() {
+	render.Set(draw)
 	widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
 		if ev.Kind == view.EventShown {
 			ctx.Invoke("greet", []byte("popover"))
@@ -31,13 +28,6 @@ func init() {
 	})
 }
 
-//lint:ignore U1000 Called through the TinyGo Wasm export, not by native Go code.
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
-	tree, err := view.Finish(view.Card("Server", view.Text("answer="+answer)))
-	if err != nil {
-		panic(err)
-	}
-	out = tree
-	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+func draw() view.Node {
+	return view.Card("Server", view.Text("answer="+answer))
 }

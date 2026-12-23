@@ -226,24 +226,20 @@ func TestAViewOnlyFailureAtTurnEndKeepsTheOldWidget(t *testing.T) {
 
 const turnServerErrorView = `package main
 import (
- "unsafe"
+ "github.com/vicolby/daddy-menu/sdk/render"
  "github.com/vicolby/daddy-menu/sdk/view"
  "github.com/vicolby/daddy-menu/sdk/widget"
 )
 func main() {}
-var out []byte
 var message string
 func init() {
+ render.Set(draw)
  widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
   if ev.Kind == view.EventShown { ctx.Invoke("fetch", nil) }
  })
  widget.OnMessage(func(m widget.Message) { message = "server reply: " + m.Err })
 }
-//go:wasmexport render
-func render(ptr, n uint32) uint64 {
- out, _ = view.Finish(view.Card("Fresh", view.Text(message)))
- return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
-}
+func draw() view.Node { return view.Card("Fresh", view.Text(message)) }
 `
 
 func TestTurnServerBuildFailureNeverLeaksThroughTheView(t *testing.T) {

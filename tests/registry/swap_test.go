@@ -631,7 +631,7 @@ func TestAServerBuildNoticeSurvivesEveryViewFailure(t *testing.T) {
 		{name: "event", start: modFeed, fixed: modFeedV2, handler: 2},
 		{name: "render", start: modFeedRenderPanic, fixed: modFeedRenderPanicV2, handler: 7},
 		{name: "message", start: modFeedMessagePanic, fixed: modFeedMessagePanicV2, handler: 7, message: true},
-		{name: "error card", start: modFeedRenderZero, fixed: modFeedRenderZeroV2, handler: 7, errorCard: true},
+		{name: "error card", start: modFeedRenderInvalid, fixed: modFeedRenderInvalidV2, handler: 7, errorCard: true},
 		{name: "failed view installation", start: modFeed, fixed: modFeedV2, handler: 2, brokenView: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

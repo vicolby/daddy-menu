@@ -166,7 +166,7 @@ The user's choice to return the extension workspace to its state before a turn, 
 _Avoid_: rollback, revert, reject
 
 **Keep/Undo bar**:
-The popover control that reports what a turn actually changed on disk and offers Keep and Undo. Its titles, widget marks, and decision states follow [the turn data flow](ARCHITECTURE.md#data-flow).
+The popover control that reports what a turn actually changed on disk and offers Keep and Undo. Its widget marks and decision states follow [the turn data flow](ARCHITECTURE.md#data-flow).
 _Avoid_: diff view, approval prompt
 
 ### Defaults and guidance
@@ -236,5 +236,5 @@ The host closing one view, server, or root layout module instance that passed a 
 _Avoid_: kill, crash, timeout
 
 **Packaged app**:
-The signed and notarized app as users install it, on which budgets are measured and releases are proven.
+The app as users install it, on which budgets are measured and releases are proven. Current signing and platform support follow [Releasing](docs/development.md#releasing).
 _Avoid_: release build, dev build

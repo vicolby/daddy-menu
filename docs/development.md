@@ -38,7 +38,7 @@ To check state placement and login against your own account, run a turn from the
 `DADDY_MENU_TEST_CLAUDE=$(command -v claude) make test` also runs the real-CLI tests, which use a local stand-in provider and no account.
 `DADDY_MENU_TEST_LIVE_AGENT=1 go test ./e2e -run TestARealAgent -timeout 25m` in `tests` runs the live check against the signed-in CLI and spends real model usage: it asks for a widget backed by a server action, waits for it to build and show the server's answer, then Undoes it.
 Run it after any change to the guidance, and fix the guidance wherever the wording appears when a widget lands wrong.
-See [the agent process model](../ARCHITECTURE.md#process-model) for workspace configuration isolation and session handling.
+See the [Claude adapter](../core/agent/claude/claude.go) for workspace configuration isolation and session recovery, and the [turn runner](../core/turn/turn.go) for session lifetime.
 
 ## Tests that need a GPU session
 

@@ -198,9 +198,8 @@ func TestResultForAClosedViewInstanceIsDiscarded(t *testing.T) {
 	r.waitStopped("fetcher")
 
 	// The fresh instance's shown queues an echo behind the slow action, so the slow answer is dropped before this one.
-	if err := reg.Shown(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Shown(ctx)
+	reg.Settle()
 	seen := r.waitText("fetcher", "msgs=ok:echo:shown")
 	for _, m := range seen {
 		if w, ok := m.(wire.WidgetTree); ok && strings.Contains(texts(t, w.Tree)[0], "slow") {

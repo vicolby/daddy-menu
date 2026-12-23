@@ -159,9 +159,8 @@ func TestShownIsDeliveredOnEveryPopoverOpen(t *testing.T) {
 	r.drain()
 
 	for want := 2; want <= 3; want++ {
-		if err := reg.Shown(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		reg.Shown(context.Background())
+		reg.Settle()
 		got := r.drain()
 		if s := states(t, got, "counter"); !slices.Equal(s, []string{fmt.Sprintf("count=0 shown=%d last=", want)}) {
 			t.Fatalf("open %d sent %q", want, s)
@@ -219,9 +218,8 @@ func TestCutOffViewIgnoresInputUntilShownThenGetsAFreshInstance(t *testing.T) {
 		t.Fatalf("a cut-off view reacted to input: %v", got)
 	}
 
-	if err := reg.Shown(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Shown(ctx)
+	reg.Settle()
 	got := states(t, r.drain(), "counter")
 	if want := []string{"count=0 shown=1 last="}; !slices.Equal(got, want) {
 		t.Fatalf("next shown sent %q, want a fresh instance %q", got, want)
@@ -261,9 +259,8 @@ func TestSyncKeepsACutOffViewStoppedUntilShown(t *testing.T) {
 		t.Fatalf("the cut-off view took input after a sync: %v", got)
 	}
 
-	if err := reg.Shown(ctx); err != nil {
-		t.Fatal(err)
-	}
+	reg.Shown(ctx)
+	reg.Settle()
 	if s := states(t, r.drain(), "counter"); !slices.Equal(s, []string{"count=0 shown=1 last="}) {
 		t.Fatalf("shown sent %q, want a fresh instance", s)
 	}

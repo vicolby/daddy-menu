@@ -126,9 +126,9 @@ func devTrigger(ctx context.Context, out registry.Sender, stderr io.Writer) (reg
 							fmt.Fprintf(stderr, "core: dev trigger: sync: %v\n", err)
 						}
 						if restart {
-							if err := reg.Shown(ctx); err != nil {
-								fmt.Fprintf(stderr, "core: dev trigger: shown: %v\n", err)
-							}
+							// Settle so the next signal's sync does not skip a widget still handling this shown.
+							reg.Shown(ctx)
+							reg.Settle()
 						}
 					}
 				}

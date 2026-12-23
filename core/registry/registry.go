@@ -1,7 +1,8 @@
 // Package registry owns the set of running extensions.
-// It hides discovery, the builder, the host, error card generation, and root-hash deduplication
-// behind Start, Sync, Swap, Deliver, Shown, Close, and generic wire messages. Startup integration and shell support
-// are described in ARCHITECTURE.md under Data flow and Rendering.
+// It hides discovery, the builder, the host, error card generation, root-hash deduplication, and the per-widget event
+// queues behind Start, Sync, Swap, Shown, Input, Deliver, Close, and generic wire messages. Gate stands in for the
+// registry until the launch render has made it. Startup integration and shell support are described in ARCHITECTURE.md
+// under Data flow and Rendering.
 package registry
 
 import (
@@ -77,6 +78,8 @@ type Registry struct {
 	jobs   sync.WaitGroup
 	// tails counts the shown deliveries that follow a widget's first tree, each on its own goroutine.
 	tails sync.WaitGroup
+	// events holds the per-widget queues of the shown and input that Shown and Input queue. See events.go.
+	events events
 	// ids is the widget list last sent, in built-in column order. It is nil before the first list.
 	ids []string
 	// titles is the card title each extension's own view last rendered, kept after the widget is removed so a change
@@ -137,6 +140,7 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 		widgets:   map[string]*widget{},
 		titles:    map[string]string{},
 	}
+	r.events.idle.L = &r.events.mu
 	if err := r.Sync(ctx); err != nil {
 		r.Close()
 		return nil, err
@@ -228,9 +232,11 @@ func (r *Registry) begin(ctx context.Context) ([]string, []*widget, error) {
 	return ids, todo, err
 }
 
-// Settle waits until the shown events that Start and Sync handed to the widgets' own queues have been delivered.
+// Settle waits until the shown events that Start and Sync handed to the widgets' own queues, and the events Shown and
+// Input queued, have finished or been dropped.
 func (r *Registry) Settle() {
 	r.tails.Wait()
+	r.events.wait()
 }
 
 // slots bounds how many builds run at once.
@@ -496,23 +502,6 @@ func (r *Registry) Extensions() []string {
 	return slices.Sorted(mapKeys(r.widgets))
 }
 
-// Shown delivers the shown event to every widget as the popover opens, in parallel across widgets, and returns when
-// every widget has finished.
-func (r *Registry) Shown(ctx context.Context) error {
-	ids := r.Extensions()
-	errs := make([]error, len(ids))
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs[i] = r.Deliver(ctx, id, abi.Event{Kind: abi.EventShown})
-		}()
-	}
-	wg.Wait()
-	return errors.Join(errs...)
-}
-
 // deliver is Deliver with w.mu held.
 func (r *Registry) deliver(ctx context.Context, id string, w *widget, event abi.Event) error {
 	if w.phase == retired {
@@ -687,6 +676,7 @@ func (r *Registry) Close() {
 	}
 	r.closed = true
 	r.cancel()
+	r.events.close()
 	widgets := make([]*widget, 0, len(r.widgets))
 	for _, w := range r.widgets {
 		widgets = append(widgets, w)
@@ -697,6 +687,7 @@ func (r *Registry) Close() {
 		w.close(ctx)
 	}
 	r.tails.Wait()
+	r.events.wait()
 	r.host.Close(ctx)
 	r.jobs.Wait()
 }

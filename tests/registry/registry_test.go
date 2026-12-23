@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetratelabs/wazero"
 	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/registry"
@@ -96,6 +97,17 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(scratch)
+	// Wazero v1.12.0 discovers its version lazily without synchronization. Initialize its cache before the parallel
+	// rigs create theirs, so a race in dependency initialization does not obscure races in the registry under test.
+	cache, err := wazero.NewCompilationCacheWithDir(filepath.Join(scratch, "wazero"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if err := cache.Close(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	started := time.Now()
 	if err := prebuildSeeded(scratch); err != nil {
 		fmt.Fprintln(os.Stderr, "prebuild seeded extensions:", err)
@@ -569,6 +581,7 @@ var (
 	modBrokenServer         = moduleFixture{id: "broken", view: fetcherSource, server: brokenSource}
 	modFeedCountQueuedV2    = moduleFixture{id: "feed", view: fetcherCountQueued(), server: fetcherServerV2()}
 	modFragile              = moduleFixture{id: "fragile", view: fragileSource()}
+	modRecorder             = moduleFixture{id: "recorder", view: recorderSource}
 )
 
 // moduleFixtures is the fixed extension trees newRig tests install, built once by TestMain.
@@ -633,6 +646,7 @@ var moduleFixtures = []moduleFixture{
 	modBrokenServer,
 	modFeedCountQueuedV2,
 	modFragile,
+	modRecorder,
 }
 
 func TestLaunchRenderSendsEveryFirstTreeBeforeAnyInput(t *testing.T) {
@@ -1006,9 +1020,8 @@ func TestCutOffWidgetIsReportedStoppedAndRecoversWithItsNextShown(t *testing.T) 
 	if got := r.drain(); len(got) != 0 {
 		t.Fatalf("a sync restarted the cut-off widget: %v", got)
 	}
-	if err := reg.Shown(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	reg.Shown(context.Background())
+	reg.Settle()
 	again := trees(t, r.drain())
 	if !slices.Equal(texts(t, again["spinner"].Tree), texts(t, first["spinner"].Tree)) {
 		t.Fatalf("recovered tree %v differs from the first %v", texts(t, again["spinner"].Tree), texts(t, first["spinner"].Tree))

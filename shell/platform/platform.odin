@@ -161,6 +161,7 @@ run :: proc(events: Events) -> ! {
 	state.item = item
 	state.menu = make_menu(target)
 	state.button = msg_send(^NS.Object, item, "button")
+	ObjC.object_setClass(auto_cast state.button, tray_button_class(ObjC.object_getClass(auto_cast state.button)))
 	image := msg_send(^NS.Object, Image, "imageWithSystemSymbolName:accessibilityDescription:", NS.AT(TRAY_SYMBOL), NS.AT("daddy-menu"))
 	// A template image is drawn by the menu bar in its own color, crisp in light and dark.
 	msg_send(nil, image, "setTemplate:", NS.BOOL(true))
@@ -365,6 +366,16 @@ target_class :: proc() -> ObjC.Class {
 	return cls
 }
 
+// tray_button_class is the status item's button with the accessibility Show Menu action, so the context menu, and its
+// Quit, can be reached without a pointer.
+@(private = "file")
+tray_button_class :: proc(base: ObjC.Class) -> ObjC.Class {
+	cls := ObjC.objc_allocateClassPair(base, "DMPlatformTrayButton", 0)
+	ObjC.class_addMethod(cls, ObjC.sel_registerName("accessibilityPerformShowMenu"), auto_cast tray_show_menu, "B@:")
+	ObjC.objc_registerClassPair(cls)
+	return cls
+}
+
 // panel_class is a borderless panel that can take key status, so Escape reaches it.
 @(private = "file")
 panel_class :: proc() -> ObjC.Class {
@@ -385,13 +396,30 @@ tray_clicked :: proc "c" (_: ObjC.id, _: ObjC.SEL, _: ObjC.id) {
 	event := msg_send(^Event, app, "currentEvent")
 	if event != nil && opens_menu(event) {
 		// A right click, or a control-click, opens the context menu where a left click opens the popover.
-		hide()
-		msg_send(nil, state.item, "setMenu:", state.menu)
-		msg_send(nil, state.button, "performClick:", rawptr(nil))
-		msg_send(nil, state.item, "setMenu:", rawptr(nil))
+		show_menu()
 		return
 	}
 	state.events.tray_clicked(state.events.data)
+}
+
+// show_menu closes the popover and opens the status item's context menu, returning once the menu has closed.
+@(private = "file")
+show_menu :: proc() {
+	hide()
+	msg_send(nil, state.item, "setMenu:", state.menu)
+	msg_send(nil, state.button, "performClick:", rawptr(nil))
+	msg_send(nil, state.item, "setMenu:", rawptr(nil))
+}
+
+// tray_show_menu is the accessibility Show Menu action, which opens the menu a right-click opens. The menu opens on the
+// next turn of the main queue, so the action answers before the menu's tracking loop starts.
+@(private = "file")
+tray_show_menu :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> NS.BOOL {
+	context = state.ctx
+	post(nil, proc(_: rawptr) {
+		show_menu()
+	})
+	return true
 }
 
 @(private = "file")

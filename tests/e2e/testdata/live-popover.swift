@@ -75,12 +75,9 @@ func trayButton() -> AXUIElement {
     return button
 }
 
-func trayClick() {
-    let button = trayButton()
-    // The accessibility action also works when another menu-bar surface covers the button's mouse target.
-    if AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
-        return
-    }
+// trayTarget is the center of the tray button once it is the mouse target there. An automatically hidden menu bar
+// leaves the button off the screen, so a click at its accessible position lands on whatever is under the menu bar.
+func trayTarget(_ button: AXUIElement) -> CGPoint {
     guard let position = attribute(button, kAXPositionAttribute),
           let size = attribute(button, kAXSizeAttribute) else {
         fail("No accessible tray button for shell pid \(pid)")
@@ -94,7 +91,6 @@ func trayClick() {
     let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
     // Reveal an automatically hidden menu bar without changing system preferences.
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: point.x, y: 0), mouseButton: .left)!.post(tap: .cghidEventTap)
-    Thread.sleep(forTimeInterval: 1)
     let hitDeadline = Date().addingTimeInterval(5)
     while true {
         var hit: AXUIElement?
@@ -109,9 +105,57 @@ func trayClick() {
     }
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.2)
+    return point
+}
+
+func trayClick() {
+    let button = trayButton()
+    // The accessibility action also works when another menu-bar surface covers the button's mouse target.
+    if AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
+        return
+    }
+    let point = trayTarget(button)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.05)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+}
+
+// trayMenuItems are the items of the tray button's context menu while it is on the screen, or nil while it is closed.
+// The menu's accessible element outlives the menu, so the menu counts as open only while a window of the shell covers
+// its frame.
+func trayMenuItems(_ button: AXUIElement) -> [(title: String, element: AXUIElement)]? {
+    guard let menus = attribute(button, kAXChildrenAttribute) as? [AXUIElement],
+          let menu = menus.first(where: { attribute($0, kAXRoleAttribute) as? String == kAXMenuRole }),
+          let position = attribute(menu, kAXPositionAttribute),
+          let size = attribute(menu, kAXSizeAttribute) else {
+        return nil
+    }
+    var frame = CGRect.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &frame.origin),
+          AXValueGetValue(size as! AXValue, .cgSize, &frame.size),
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+          windows.contains(where: { window in
+              guard window[kCGWindowOwnerPID as String] as? Int == Int(pid),
+                    let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                    let rect = CGRect(dictionaryRepresentation: bounds) else {
+                  return false
+              }
+              return rect.integral == frame.integral
+          }) else {
+        return nil
+    }
+    let items = attribute(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    return items.map { (attribute($0, kAXTitleAttribute) as? String ?? "", $0) }
+}
+
+func waitForTrayMenu(_ button: AXUIElement, open: Bool) {
+    let deadline = Date().addingTimeInterval(5)
+    while (trayMenuItems(button) != nil) != open && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.01)
+    }
+    guard (trayMenuItems(button) != nil) == open else {
+        fail("tray menu open=\(!open), expected \(open)")
+    }
 }
 
 func pressKey(_ key: CGKeyCode, flags: CGEventFlags = []) {
@@ -146,20 +190,19 @@ case "type":
 case "cmd-q":
     pressKey(12, flags: .maskCommand)
 case "menu-quit":
+    // The accessibility Show Menu action opens the same menu a right-click does, without a click the menu bar may not
+    // pass on, and pressing the item chooses it as a click would. The next command starts after the menu has closed.
     let button = trayButton()
-    guard let position = attribute(button, kAXPositionAttribute),
-          let size = attribute(button, kAXSizeAttribute) else { fail("No tray bounds") }
-    var origin = CGPoint.zero
-    var dimensions = CGSize.zero
-    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
-          AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { fail("Invalid tray bounds") }
-    let point = CGPoint(x: origin.x + dimensions.width / 2, y: origin.y + dimensions.height / 2)
-    for kind in [CGEventType.rightMouseDown, .rightMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .right)!.post(tap: .cghidEventTap)
+    guard AXUIElementPerformAction(button, kAXShowMenuAction as CFString) == .success else {
+        fail("The tray button has no accessible Show Menu action")
     }
-    Thread.sleep(forTimeInterval: 0.2)
-    pressKey(125)
-    pressKey(36)
+    waitForTrayMenu(button, open: true)
+    guard let items = trayMenuItems(button), items.map({ $0.title }) == ["Quit Daddy Menu"] else {
+        fail("tray menu items \(trayMenuItems(button)?.map { $0.title } ?? []), expected [Quit Daddy Menu]")
+    }
+    // A Quit that ends the shell ends it inside the press, so the press may report that it could not complete.
+    _ = AXUIElementPerformAction(items[0].element, kAXPressAction as CFString)
+    waitForTrayMenu(button, open: false)
 case "open":
     if popoverWindowID() == nil {
         trayClick()

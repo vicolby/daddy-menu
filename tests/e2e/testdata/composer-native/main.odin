@@ -23,6 +23,7 @@ Key_Event :: struct { using _: NS.Object }
 saved_context: runtime.Context
 c: composer.Composer
 sent: string
+shortcuts: [dynamic]string
 ime_events: int
 ime: ^NS.Object
 
@@ -54,6 +55,10 @@ main :: proc() {
 				r := composer.selected_range_utf16(&c)
 				return {r.start, r.end}
 			},
+			shortcut = proc(_: rawptr, key: string) -> bool {
+				append(&shortcuts, strings.clone(key))
+				return true
+			},
 		},
 	})
 }
@@ -62,6 +67,14 @@ press :: proc(view: ^NS.Object, code: u16, flags: NS.UInteger) {
 	event := msg_send(^NS.Object, Key_Event, "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:", NS.UInteger(10), NS.Point{}, flags, f64(0), NS.Integer(0), rawptr(nil), NS.AT("\r"), NS.AT("\r"), NS.BOOL(false), code)
 	assert(event != nil)
 	msg_send(nil, view, "keyDown:", event)
+}
+
+// command_key sends a command-key press whose characters are what the active keyboard layout makes of the key.
+command_key :: proc(view: ^NS.Object, code: u16, characters: string) -> bool {
+	text := msg_send(^NS.Object, msg_send(^NS.Object, NS.String, "alloc"), "initWithBytes:length:encoding:", raw_data(characters), NS.UInteger(len(characters)), NS.UInteger(4))
+	event := msg_send(^NS.Object, Key_Event, "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:", NS.UInteger(10), NS.Point{}, NS.UInteger(1 << 20), f64(0), NS.Integer(0), rawptr(nil), text, text, NS.BOOL(false), code)
+	assert(event != nil)
+	return bool(msg_send(NS.BOOL, view, "performKeyEquivalent:", event))
 }
 
 exercise_keys :: proc() {
@@ -75,6 +88,18 @@ exercise_keys :: proc() {
 		if candidate != nil && bool(msg_send(NS.BOOL, candidate, "isKindOfClass:", ObjC.objc_lookUpClass("DMTextView"))) { view = candidate }
 	}
 	assert(view != nil)
+	// Cmd+Q, Cmd+A and Cmd+C under a Latin layout, then under Russian, which makes "й", "ф" and "с" of the same keys.
+	// The shortcut is the key's Latin character either way, as the menu's Cmd+Q and every Mac app's are.
+	for press in ([?]struct {
+			code:       u16,
+			characters: string,
+		}{{12, "q"}, {0, "a"}, {8, "c"}, {12, "й"}, {0, "ф"}, {8, "с"}}) {
+		assert(command_key(view, press.code, press.characters))
+	}
+	assert(len(shortcuts) == 6)
+	for key, i in ([?]string{"q", "a", "c", "q", "a", "c"}) {
+		assert(shortcuts[i] == key)
+	}
 	for code in ([?]u16{36, 76}) {
 		composer.init(&c, {send = proc(_: rawptr, text: string) -> bool { sent = strings.clone(text); return true }})
 		composer.paste_text(&c, "  first\r\nsecond\n\nlast  ")

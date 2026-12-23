@@ -154,7 +154,7 @@ func TestGitUndoRestoresWorkspaceRootMode(t *testing.T) {
 }
 
 // Undo removes every directory the turn created inside a folder, empty ones and everything in them included, as
-// git clean -ffd does: a server directory left behind would make the registry build a server module from an empty tree.
+// git clean -fd does: a server directory left behind would make the registry build a server module from an empty tree.
 // A created directory that holds a build artifact stays with the artifact, because Undo never removes one.
 func TestGitUndoRemovesDirectoriesTheTurnCreated(t *testing.T) {
 	ws := t.TempDir()
@@ -181,9 +181,9 @@ func TestGitUndoRemovesDirectoriesTheTurnCreated(t *testing.T) {
 	assertManifest(t, ws, want)
 }
 
-// A turn that clones a repository into a widget, or initializes one there with or without a commit, is an ordinary turn:
-// Changes reports it, Undo removes it as it removes any directory the turn created, and Keep succeeds and leaves it in
-// place unrecorded, because nested repositories are not recorded.
+// A turn that clones a repository into a widget, or initializes one there with or without a commit, is an ordinary turn.
+// Nested repositories are outside the session, as git clean -fd treats them: Changes does not report one, Undo leaves it
+// in place, and Keep succeeds without recording it.
 func TestGitNestedRepositoryTheTurnCreated(t *testing.T) {
 	lib := libRepository(t)
 	nest := func(ws string) {
@@ -204,8 +204,16 @@ func TestGitNestedRepositoryTheTurnCreated(t *testing.T) {
 		want := manifest(t, ws)
 		s := begin(t, ws)
 		nest(ws)
-		if got := changes(t, s); !slices.Equal(got, weatherUpdated()) {
-			t.Fatalf("changes %v, want %v", got, weatherUpdated())
+		if got := changes(t, s); len(got) != 0 {
+			t.Fatalf("nested repositories reported: %v", got)
+		}
+		write(t, ws, "weather/view/main.go", "package main // edited\n", 0o644)
+		for p, v := range manifest(t, ws) {
+			for _, dir := range []string{"vendor", "scratch", "fresh"} {
+				if root := filepath.Join("weather", dir); p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
+					want[p] = v
+				}
+			}
 		}
 		if err := s.Undo(); err != nil {
 			t.Fatal(err)
@@ -285,6 +293,30 @@ func TestGitNestedRepositoryKeptInAnEarlierTurn(t *testing.T) {
 			assertManifest(t, ws, want)
 		}
 	}
+}
+
+// A turn that removes a nested repository's .git, as vendoring a clone does, leaves ordinary files that git does not
+// record: Changes reports them, and Undo removes them, as git clean -fd does, and completes.
+func TestGitNestedRepositoryThatLostItsGitIsOrdinaryFiles(t *testing.T) {
+	lib := libRepository(t)
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	want := manifest(t, ws)
+	s := begin(t, ws)
+	mkdir(t, ws, "weather/vendor", 0o755)
+	gitAt(t, filepath.Join(ws, "weather/vendor"), "clone", "--quiet", lib, "lib")
+	if err := s.Keep(); err != nil {
+		t.Fatal(err)
+	}
+	s = begin(t, ws)
+	removeAll(t, ws, "weather/vendor/lib/.git")
+	if got := changes(t, s); !slices.Equal(got, weatherUpdated()) {
+		t.Fatalf("changes %v, want %v", got, weatherUpdated())
+	}
+	if err := s.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertManifest(t, ws, want)
 }
 
 // libRepository is a repository with one commit, for a turn to clone.

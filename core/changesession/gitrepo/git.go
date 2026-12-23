@@ -243,7 +243,7 @@ func (g git) state(f *folder) (state, error) {
 	}
 	var entries []string
 	for _, p := range splitZ(out) {
-		if dir, ok := strings.CutSuffix(p, "/"); !ok || !slices.Contains(f.nested, dir) {
+		if !strings.HasSuffix(p, "/") {
 			entries = append(entries, p)
 		}
 	}
@@ -331,26 +331,19 @@ func (g git) head(r repo) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// clean removes every file and directory git does not record, empty directories and repositories nested in the folder
-// included, as git clean -ffd does, except the nested repositories in keep. It names the build artifacts itself and reads
-// no ignore file, so a .gitignore cannot keep a source file from removal, and an artifact, with any directory holding one,
-// stays.
-func (g git) clean(r repo, keep []string) error {
-	args := []string{"clean", "-ffdxq"}
+// clean removes every file and directory git does not record, empty directories included, as git clean -fd does, and
+// leaves a repository nested in the folder in place. It names the build artifacts itself and reads no ignore file, so a
+// .gitignore cannot keep a source file from removal, and an artifact, with any directory holding one, stays.
+func (g git) clean(r repo) error {
+	args := []string{"clean", "-fdxq"}
 	for _, p := range excludePatterns {
 		args = append(args, "-e", p)
-	}
-	for _, dir := range keep {
-		args = append(args, "-e", "/"+globEscaper.Replace(dir)+"/")
 	}
 	if _, err := g.run(r, args...); err != nil {
 		return fmt.Errorf("remove untracked files: %w", err)
 	}
 	return nil
 }
-
-// globEscaper makes a path match only itself as an exclude pattern.
-var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
 // reset puts every tracked file back as commit records it.
 func (g git) reset(r repo, commit string) error {

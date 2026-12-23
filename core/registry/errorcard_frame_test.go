@@ -1,3 +1,6 @@
+// This test stays beside the code instead of in tests/ because it calls the unexported Registry.fail and reads the
+// unexported outcome.tree. The frame it compares against is the shared fixture in tests/metal/testdata.
+
 package registry
 
 import (

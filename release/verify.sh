@@ -20,6 +20,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/dm-verify.XXXXXX")
 MOUNT="$WORK/mnt"
 SHELL_PID=
 mkdir -p "$MOUNT"
+# shellcheck disable=SC2329 # the EXIT trap below runs it
 cleanup() {
   local detached=false
   if [ -n "$SHELL_PID" ]; then kill "$SHELL_PID" 2>/dev/null || true; wait "$SHELL_PID" 2>/dev/null || true; fi

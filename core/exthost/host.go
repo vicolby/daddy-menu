@@ -54,8 +54,9 @@ const (
 type Stream int
 
 const (
-	// Stdout and Stderr are the module's WASI output streams.
+	// Stdout is the module's WASI standard output stream.
 	Stdout Stream = iota + 1
+	// Stderr is the module's WASI standard error stream.
 	Stderr
 	// HostLog is the module's call to the host's log function.
 	HostLog

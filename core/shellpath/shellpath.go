@@ -1,3 +1,5 @@
+// Package shellpath resolves the PATH a person's login shell would give a program, so a helper the core starts finds the
+// same tools the person's terminal does even when the app was launched from the Dock with a minimal environment.
 package shellpath
 
 import (

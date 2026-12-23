@@ -1074,7 +1074,7 @@ empty_paragraph_commands_stay_empty :: proc(t: ^testing.T) {
 	v: View_Rig
 	view_setup(&v)
 	defer view_teardown(&v)
-	for command in ([?]composer.Command{.Move_Paragraph_Start, .Move_Paragraph_End, .Select_Paragraph_Start, .Select_Paragraph_End, .Delete_Paragraph_Start, .Delete_Paragraph_End}) {
+	for command in ([?]textfield.Command{.Move_Paragraph_Start, .Move_Paragraph_End, .Select_Paragraph_Start, .Select_Paragraph_End, .Delete_Paragraph_Start, .Delete_Paragraph_End}) {
 		composer.run_command(&v.c, command)
 		testing.expect_value(t, textfield.display(&v.c.field), "")
 		testing.expect_value(t, textfield.caret(&v.c.field), 0)

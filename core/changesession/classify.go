@@ -46,8 +46,11 @@ func (s Surface) String() string {
 type Kind uint8
 
 const (
+	// KindCreated is a path or surface that did not exist before the change.
 	KindCreated Kind = iota + 1
+	// KindUpdated is one that existed before and after, with different content.
 	KindUpdated
+	// KindRemoved is one that existed before and is gone.
 	KindRemoved
 )
 

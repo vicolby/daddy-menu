@@ -15,7 +15,9 @@ import (
 	"github.com/vicolby/daddy-menu/core/agent"
 )
 
+// Adapter runs the helper process at Command, one process per turn.
 type Adapter struct {
+	// Command is the path of the scripted helper executable.
 	Command string
 }
 

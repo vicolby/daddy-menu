@@ -195,7 +195,7 @@ func (r *Registry) installView(ctx context.Context, id string, w *widget, next *
 	return true, err
 }
 
-// rootHash returns the root hash of an encoded tree the registry already validated, or zero.
+// rootHash returns the root hash of an encoded tree the registry already validated. It panics on a tree that does not decode.
 func rootHash(tree []byte) uint64 {
 	decoded, err := abi.Decode(tree)
 	if err != nil {

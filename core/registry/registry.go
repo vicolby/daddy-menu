@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/vicolby/daddy-menu/core/sanitize"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,7 @@ type Sender interface {
 	Send(msg any) error
 }
 
+// UnavailableError says the registry cannot serve a request now, for the reason in Err, rather than the request being wrong.
 type UnavailableError struct {
 	Err error
 }
@@ -317,7 +319,7 @@ func (r *Registry) reconcile(ctx context.Context) (ids []string, todo []*widget,
 	for _, w := range removed {
 		w.close(ctx)
 	}
-	for _, id := range slices.Sorted(mapKeys(removed)) {
+	for _, id := range slices.Sorted(maps.Keys(removed)) {
 		if err := r.cfg.Out.Send(wire.WidgetRemoved{ExtensionID: id}); err != nil {
 			return nil, nil, nil, err
 		}
@@ -499,7 +501,7 @@ func (r *Registry) Deliver(ctx context.Context, extensionID string, event abi.Ev
 func (r *Registry) Extensions() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return slices.Sorted(mapKeys(r.widgets))
+	return slices.Sorted(maps.Keys(r.widgets))
 }
 
 // deliver is Deliver with w.mu held.
@@ -574,16 +576,6 @@ func (r *Registry) finish(ctx context.Context, id string, w *widget, o outcome) 
 		return err
 	}
 	return r.apply(id, w, o)
-}
-
-func mapKeys[V any](m map[string]V) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 // prepare builds, instantiates, and renders the widget's view module.

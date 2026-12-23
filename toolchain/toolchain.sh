@@ -27,6 +27,7 @@ exe_of() {
 	odin) echo odin ;;
 	tinygo) echo bin/tinygo ;;
 	binaryen) echo bin/wasm-opt ;;
+	shellcheck) echo shellcheck ;;
 	*) echo "toolchain: no executable known for $1" >&2; return 1 ;;
 	esac
 }
@@ -39,6 +40,7 @@ version_of() {
 	odin) odin version ;;
 	tinygo) tinygo version ;;
 	binaryen) wasm-opt --version ;;
+	shellcheck) shellcheck --version | sed -n 2p ;;
 	esac 2>&1 | head -n 1
 }
 

@@ -63,7 +63,7 @@ cancel_marked :: proc(r: Route) {
 }
 
 // command runs a key command.
-command :: proc(r: Route, command: composer.Command) {
+command :: proc(r: Route, command: textfield.Command) {
 	if retained.menu_command(r.store, command) {
 		return
 	}

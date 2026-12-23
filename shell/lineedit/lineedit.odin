@@ -13,7 +13,6 @@
 package lineedit
 
 import "core:strings"
-import "../composer"
 import "../textfield"
 
 // Host is what the field asks of whoever holds it.
@@ -168,7 +167,7 @@ cancel_marked_text :: proc(e: ^Edit) {
 
 // run_command is a key command. A line has no second row to move to, so up and down go to its ends, and a line break
 // and Enter do nothing.
-run_command :: proc(e: ^Edit, command: composer.Command) {
+run_command :: proc(e: ^Edit, command: textfield.Command) {
 	f := &e.field
 	#partial switch command {
 	case .Submit, .Newline:

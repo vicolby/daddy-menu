@@ -11,6 +11,7 @@ import "core:sys/posix"
 import "core:testing"
 import "core:thread"
 import abi "../../shell/abi"
+import "../../shell/app"
 import "../../shell/popover"
 import "../../shell/retained"
 import "../../shell/session"
@@ -19,19 +20,17 @@ import wire "../../shell/wire"
 import "../treegen"
 
 Rig :: struct {
-	p: popover.Popover,
+	a: app.App,
 	d: testdriver.Driver,
-	inbox: session.Inbox,
 }
 
 setup :: proc(r: ^Rig) {
-	testdriver.init(&r.d, &r.p, &r.inbox)
-	popover.init(&r.p, testdriver.window(&r.d), {data = r, send = proc(_: rawptr, _: wire.Message) -> bool {return true}})
+	testdriver.init(&r.d, &r.a, {data = r, send = proc(_: rawptr, _: wire.Message) -> bool {return true}})
 }
 
 teardown :: proc(r: ^Rig) {
 	testdriver.destroy(&r.d)
-	session.destroy(&r.inbox)
+	session.destroy(&r.a.inbox)
 }
 
 // env_lock keeps a test that points DM_CORE_COUNTERS at its own socket from overlapping a counters query in another
@@ -80,9 +79,9 @@ the_driver_still_opens_and_closes_the_popover :: proc(t: ^testing.T) {
 	defer teardown(&r)
 
 	testing.expect_value(t, say(&r, "open-popover").head, "ok")
-	testing.expect(t, popover.is_visible(&r.p))
+	testing.expect(t, popover.is_visible(&r.a.popover))
 	testing.expect_value(t, say(&r, "close-popover").head, "ok")
-	testing.expect(t, !popover.is_visible(&r.p))
+	testing.expect(t, !popover.is_visible(&r.a.popover))
 	testing.expect_value(t, say(&r, "dance").err, `unknown command "dance"`)
 }
 
@@ -98,7 +97,7 @@ a_tree_put_while_closed_is_stored_and_nothing_is_drawn :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(summary.body[0], "nodes=3"))
 	testing.expect(t, strings.contains(summary.body[0], "painted=false"))
 	testing.expect_value(t, r.d.recording.frames, 0)
-	testing.expect_value(t, r.d.store.counters.full_layouts, 0)
+	testing.expect_value(t, r.a.store.counters.full_layouts, 0)
 	testing.expect_value(t, say(&r, "draw-list").head, "ok 0")
 
 	say(&r, "open-popover")
@@ -184,7 +183,7 @@ a_tree_put_while_open_is_drawn_and_the_same_tree_again_is_not :: proc(t: ^testin
 	testing.expect_value(t, r.d.recording.frames, 2)
 	testing.expect_value(t, say(&r, strings.concatenate({"put-tree w ", column("ho")}, context.temp_allocator)).head, "ok stored")
 	testing.expect_value(t, r.d.recording.frames, 3)
-	testing.expect_value(t, r.d.store.counters.subtree_layouts, 1)
+	testing.expect_value(t, r.a.store.counters.subtree_layouts, 1)
 }
 
 @(test)
@@ -197,7 +196,7 @@ a_tree_that_does_not_decode_is_an_error_and_keeps_the_old_one :: proc(t: ^testin
 	testing.expect(t, strings.has_prefix(say(&r, "put-tree w 0102").err, "tree rejected"))
 	testing.expect_value(t, say(&r, "put-tree w zz").err, "tree is not hex")
 	testing.expect_value(t, say(&r, "put-tree w").err, "usage: put-tree <widget> <hex>")
-	_, ok := retained.get(&r.d.store, "w")
+	_, ok := retained.get(&r.a.store, "w")
 	testing.expect(t, ok)
 	bytes := say(&r, "tree-bytes w")
 	testing.expect_value(t, bytes.body[0], column("hi"))
@@ -221,6 +220,23 @@ a_click_reaches_the_node_with_its_handler :: proc(t: ^testing.T) {
 	testing.expect_value(t, events.head, "ok 2")
 	testing.expect_value(t, events.body[0], "click widget=w key=3 handler=7 payload=")
 	testing.expect_value(t, events.body[1], `type text="hello world"`)
+}
+
+// The driver presses through the shell's own pointer routing, so a click outside the composer commits its
+// composition, as the input method drops it on any click in the popover.
+@(test)
+a_click_on_a_widget_commits_the_composition :: proc(t: ^testing.T) {
+	r: Rig
+	setup(&r)
+	defer teardown(&r)
+
+	say(&r, strings.concatenate({"put-tree w ", column("hi")}, context.temp_allocator))
+	say(&r, "open-popover")
+	say(&r, "compose ab")
+	testing.expect_value(t, say(&r, "click w 3").head, "ok")
+	line := say(&r, "composer")
+	testing.expect_value(t, line.head, "ok 1")
+	testing.expect(t, strings.contains(line.body[0], `text="ab" caret=2 selection=2,2 marked=none`), line.body[0])
 }
 
 @(test)
@@ -388,11 +404,11 @@ deliver_list :: proc(r: ^Rig, ids: ..string) {
 	for id, i in ids {
 		widgets[i] = {strings.clone(id)}
 	}
-	session.push(&r.inbox, wire.Widget_List{widgets = widgets})
+	session.push(&r.a.inbox, wire.Widget_List{widgets = widgets})
 }
 
 deliver_tree :: proc(r: ^Rig, id: string, tree: []byte) {
-	session.push(&r.inbox, wire.Widget_Tree{extension_id = strings.clone(id), tree = transmute([]byte)strings.clone(string(tree))})
+	session.push(&r.a.inbox, wire.Widget_Tree{extension_id = strings.clone(id), tree = transmute([]byte)strings.clone(string(tree))})
 }
 
 @(test)

@@ -3,7 +3,7 @@ package testdriver_test
 import "core:strings"
 import "core:sync"
 import "core:testing"
-import "../../shell/popover"
+import "../../shell/app"
 import "../treegen"
 import "../../shell/session"
 import "../../shell/testdriver"
@@ -11,9 +11,8 @@ import wire "../../shell/wire"
 
 // Composer_Rig is a driver whose link records what the shell sends the core, and can be cut.
 Composer_Rig :: struct {
-	p:         popover.Popover,
+	a:         app.App,
 	d:         testdriver.Driver,
-	inbox:     session.Inbox,
 	sent:      [dynamic]string,
 	// actions is each Keep or Undo the shell sent the core, as wire.ACTION_KEEP or wire.ACTION_UNDO.
 	actions:   [dynamic]u8,
@@ -22,8 +21,7 @@ Composer_Rig :: struct {
 
 composer_setup :: proc(r: ^Composer_Rig) {
 	r.connected = true
-	testdriver.init(&r.d, &r.p, &r.inbox)
-	popover.init(&r.p, testdriver.window(&r.d), {data = r, send = proc(data: rawptr, msg: wire.Message) -> bool {
+	testdriver.init(&r.d, &r.a, {data = r, send = proc(data: rawptr, msg: wire.Message) -> bool {
 			r := (^Composer_Rig)(data)
 			if submit, ok := msg.(wire.Turn_Submit); ok {
 				if !r.connected {
@@ -48,7 +46,7 @@ composer_teardown :: proc(r: ^Composer_Rig) {
 	delete(r.sent)
 	delete(r.actions)
 	testdriver.destroy(&r.d)
-	session.destroy(&r.inbox)
+	session.destroy(&r.a.inbox)
 }
 
 say_to :: proc(r: ^Composer_Rig, command: string) -> testdriver.Reply {
@@ -74,7 +72,7 @@ expect_field :: proc(t: ^testing.T, r: ^Composer_Rig, want: string, loc := #call
 
 // push_to_core is the core answering, which reaches the driver through the inbox as it does in the app.
 core_says :: proc(r: ^Composer_Rig, msg: wire.Message) {
-	session.push(&r.inbox, msg)
+	session.push(&r.a.inbox, msg)
 }
 
 drawn_text :: proc(r: ^Composer_Rig, text: string) -> bool {
@@ -233,6 +231,21 @@ text_being_composed_is_marked_and_committed_by_the_driver :: proc(t: ^testing.T)
 	say_to(&r, "compose y")
 	testing.expect_value(t, say_to(&r, "commit-compose").head, "ok")
 	testing.expect(t, strings.contains(field_line(t, &r), `text="add 時計y" caret=11 selection=11,11 marked=none`))
+}
+
+// Closing the popover goes through the shell's own visibility routing, which drops a composition in progress, as the
+// platform's input method does when the window closes.
+@(test)
+closing_the_popover_drops_the_composition :: proc(t: ^testing.T) {
+	r: Composer_Rig
+	composer_setup(&r)
+	defer composer_teardown(&r)
+	say_to(&r, "open-popover")
+	say_to(&r, "type add ")
+	say_to(&r, "compose とけい")
+	say_to(&r, "close-popover")
+	say_to(&r, "open-popover")
+	testing.expect(t, strings.contains(field_line(t, &r), `text="add " caret=4 selection=4,4 marked=none`))
 }
 
 @(test)
@@ -414,7 +427,7 @@ live_widgets_are_marked_while_the_composer_is_still_writing :: proc(t: ^testing.
 	core_says(&r, wire.Session_Changes{changes = result.changes})
 	say_to(&r, "redraw")
 	testing.expect(t, drawn_text(&r, "New - not kept yet"))
-	session.push_core_change(&r.inbox, .Down, "gone")
+	session.push_core_change(&r.a.inbox, .Down, "gone")
 	say_to(&r, "redraw")
 	testing.expect(t, !drawn_text(&r, "New - not kept yet"))
 }

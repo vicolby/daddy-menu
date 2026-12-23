@@ -182,7 +182,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   A click is hit-tested against the retained tree by the [`input` package](shell/input/input.odin); a hit on a kit button with a handler id becomes an `input` message, sent only while the popover is open.
   The core delivers it to the view's `on_event`, then `render`.
   Input for an unknown, error-card, cut-off, or `on_event`-less widget is ignored.
-  Input and visibility that arrive before the launch render is done wait and are delivered in wire order once it is.
+  The [registry launch gate](core/registry/gate.go) holds input and popover-open events until the launch render is done, then replays them in wire order before releasing waiting turns and title lookups.
   Each widget handles its events in order on its own queue, so a slow or hung widget holds up neither the others nor the message loop.
   A button activates only on release inside the captured button, and pressed feedback needs no timer or extension code.
 - **The composer is the shell's.**
@@ -207,7 +207,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   The shell stores these trees until a window is visible; a click before a widget's first tree arrives shows an explicit loading state, the only time the shell has no tree to show.
 - **Opening the popover.**
   The shell paints every widget from its retained trees in the first frame, with no round trip.
-  It then reports visibility, and the core delivers `shown` to each visible widget, whose fetch result replaces the old tree in place.
+  It then reports visibility, and the registry queues `shown` for every widget it runs, whose fetch result replaces the old tree in place.
 - **Background update.**
   A `background` tick writes to the shared store and posts an update, which the core delivers through `on_message` to the views whose data that tick changed, each followed by a `render`, even while the popover is closed.
   With the popover closed nothing paints and nothing polls: the tick and that re-render are the only work, and the shell only stores the new trees until a window next becomes visible.

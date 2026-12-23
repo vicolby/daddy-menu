@@ -12,7 +12,7 @@ import (
 // can be wired up before there is one. Until Open, shown and input wait on the gate in the order they arrived, a turn
 // waits before starting its agent, and titles wait too; Open replays the early events to the registry and releases the
 // waits. With no registry, events are dropped, turns run without one, and no extension has a title.
-// Every wait, and every delivery, ends with the gate's context. A Gate is safe for concurrent use.
+// Launch waits and queued event deliveries end with the gate's context. A Gate is safe for concurrent use.
 type Gate struct {
 	ctx   context.Context
 	ready chan struct{}
@@ -100,8 +100,7 @@ func (g *Gate) BeginTurn(ctx context.Context) error {
 	return reg.BeginTurn(ctx)
 }
 
-// EndTurn ends the turn in the registry. The rebuild it runs ends with the gate's context rather than the turn's,
-// which is never canceled.
+// EndTurn ends the turn in the registry. The rebuild uses the gate's context so it survives Turn Stop.
 func (g *Gate) EndTurn(_ context.Context, changes ...changesession.Change) error {
 	if err := g.ctx.Err(); err != nil {
 		return err

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetratelabs/wazero"
 	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/registry"
@@ -96,6 +97,17 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(scratch)
+	// Wazero v1.12.0 discovers its version lazily without synchronization. Initialize its cache before the parallel
+	// rigs create theirs, so a race in dependency initialization does not obscure races in the registry under test.
+	cache, err := wazero.NewCompilationCacheWithDir(filepath.Join(scratch, "wazero"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if err := cache.Close(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	started := time.Now()
 	if err := prebuildSeeded(scratch); err != nil {
 		fmt.Fprintln(os.Stderr, "prebuild seeded extensions:", err)

@@ -233,7 +233,7 @@ func (r *Registry) begin(ctx context.Context) ([]string, []*widget, error) {
 }
 
 // Settle waits until the shown events that Start and Sync handed to the widgets' own queues, and the events Shown and
-// Input queued, have been delivered.
+// Input queued, have finished or been dropped.
 func (r *Registry) Settle() {
 	r.tails.Wait()
 	r.events.wait()

@@ -38,9 +38,7 @@ func systemDarkMode(t *testing.T, set *bool) bool {
 //	stopped     SIGUSR2 re-rendered every widget and the fixture, which spins on its second render, was cut off
 func TestLiveHostStates(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
-	}
+	requireLiveDesktop(t)
 	evidence := os.Getenv("DM_LIVE_EVIDENCE")
 	if evidence == "" {
 		evidence = t.TempDir()

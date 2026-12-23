@@ -12,9 +12,7 @@ import (
 
 func requireNativeQuitDesktop(t *testing.T) {
 	t.Helper()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
-	}
+	requireLiveDesktop(t)
 	out, err := exec.Command("swift", "./testdata/live-popover.swift", "0", "desktop-state").CombinedOutput()
 	if err != nil {
 		t.Fatalf("query desktop: %v\n%s", err, out)

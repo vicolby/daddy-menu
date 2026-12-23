@@ -412,9 +412,7 @@ func forbidden(ep, en, ap, an, ip, n uint32) uint32
 
 func TestLiveServerResultAfterPopoverOpens(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
-	}
+	requireLiveDesktop(t)
 	evidence := os.Getenv("DM_LIVE_EVIDENCE")
 	if evidence == "" {
 		evidence = t.TempDir()

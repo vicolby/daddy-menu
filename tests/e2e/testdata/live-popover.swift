@@ -6,6 +6,7 @@ import ApplicationServices
 //
 //	swift live-popover.swift <shell pid> open            click the tray button if the popover is closed
 //	swift live-popover.swift <shell pid> close           click the tray button if the popover is open
+//	swift live-popover.swift <shell pid> width           print the open popover's width in points
 //	swift live-popover.swift <shell pid> capture <png>   save the popover window, which must be open
 //	swift live-popover.swift <shell pid> click <x> <y>   left-click at a point in points from the popover's top-left corner
 
@@ -169,6 +170,9 @@ case "close":
         trayClick()
     }
     waitForVisibility(false)
+case "width":
+    guard let bounds = popoverBounds() else { fail("the popover is not open") }
+    print(bounds.width)
 case "capture":
     guard CommandLine.arguments.count == 4 else { fail("capture needs an output path") }
     guard CGPreflightScreenCaptureAccess() else {

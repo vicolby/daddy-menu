@@ -88,9 +88,7 @@ func TestUntitledRefreshCardsKeepFlowClearAndContainTheirIcon(t *testing.T) {
 
 func TestLiveUntitledRefreshCardsAppearance(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("set DM_NATIVE_UI_TEST=1 for the native popover")
-	}
+	requireLiveDesktop(t)
 	evidence := os.Getenv("DM_LIVE_EVIDENCE")
 	if evidence == "" {
 		t.Fatal("DM_LIVE_EVIDENCE must name an evidence directory")

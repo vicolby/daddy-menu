@@ -32,16 +32,10 @@
 //
 // # Live runs
 //
-// Most tests here run the dev app bundle (`make bundle`) without a display. The native UI live runs need a real, unlocked
-// desktop, Accessibility and event-posting access for the terminal that runs them, and `DM_NATIVE_UI_TEST=1`:
-//
-//	DM_NATIVE_UI_TEST=1 go test ./e2e -run TestNativeTrayClickClosesPopover
-//	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveHostStates -v
-//	DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence go test ./e2e -run TestLiveClickPressesAKitButton -v
-//
-// Run them from the tests module with the pinned toolchain first on PATH.
-// Screenshot runs also require Screen Recording permission for the terminal or app running them, enabled in
-// System Settings > Privacy & Security > Screen Recording.
+// Most tests here run the dev app bundle (`make bundle`) without a display. The native UI live runs drive the real menu
+// bar and display and skip unless `DM_NATIVE_UI_TEST=1`; what they need and how to run them is in docs/development.md
+// under Native UI tests. Each starts with requireLiveDesktop, which holds one lock for the test's whole run, because they
+// share one menu bar, pointer, and active popover.
 // TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt is the live agent run and does not need a display.
 // Its command is in docs/development.md under Embedded agent setup.
 //

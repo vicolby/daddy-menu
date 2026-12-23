@@ -77,9 +77,7 @@ func TestExistingRefreshControlBecomesCardCornerIcon(t *testing.T) {
 // This uses only a disposable HOME and never changes the desktop appearance.
 func TestLiveRefreshCardAppearance(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("set DM_NATIVE_UI_TEST=1 for the real native popover")
-	}
+	requireLiveDesktop(t)
 	evidence := os.Getenv("DM_LIVE_EVIDENCE")
 	if evidence == "" {
 		t.Fatal("DM_LIVE_EVIDENCE must name an evidence directory")

@@ -229,9 +229,7 @@ func render(ptr, n uint32) uint64 {
 
 func TestImageNativePopoverEvidence(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("native UI opt-in")
-	}
+	requireLiveDesktop(t)
 	evidence := os.Getenv("DM_LIVE_EVIDENCE")
 	if evidence == "" {
 		t.Fatal("DM_LIVE_EVIDENCE must name an evidence directory")

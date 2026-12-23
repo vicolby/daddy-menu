@@ -893,9 +893,7 @@ func TestPlatformWindowLifecycle(t *testing.T) {
 // Accessibility and event-posting access. Run with DM_NATIVE_UI_TEST=1.
 func TestNativeTrayClickClosesPopover(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("set DM_NATIVE_UI_TEST=1 to drive real menu-bar clicks")
-	}
+	requireLiveDesktop(t)
 	cmd, l := startShell(t, binaries(t))
 	l.waitFor(`^core: popover visible=false$`)
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard())

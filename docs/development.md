@@ -50,6 +50,33 @@ A failure there is an environment gap to fix, not a result to skip: everything t
 
 `PATH="$(toolchain/toolchain.sh bin):$PATH" DM_UPDATE_REFERENCES=1 odin test tests/metal` rewrites the reference images; a visual change ships with the new images.
 
+## Native UI tests
+
+The native UI tests in `tests/e2e` run the dev app bundle on the real menu bar and display: they click the tray button, move the real pointer to click inside the popover, type into the composer, and capture the popover window.
+They are the only tests of real click routing, so run them after a change to the platform layer, the popover, layout, or hit testing.
+Each skips unless `DM_NATIVE_UI_TEST=1` is set, and `make test` and CI leave it unset.
+
+They need:
+
+- A logged-in macOS GUI session with the desktop unlocked and the display awake, as for the Metal tests above.
+- The pinned toolchain from `make setup`, and `swift` from the Xcode Command Line Tools, which runs the drivers in `tests/e2e/testdata`.
+- Accessibility access for the terminal or app that runs `go test`, which also allows posting mouse and keyboard events, in System Settings > Privacy & Security > Accessibility.
+- Screen Recording access for the same app, in System Settings > Privacy & Security > Screen Recording. The tests capture the popover as evidence, and `TestLiveClickPressesAKitButton` finds the button it clicks in a capture.
+- Hands off the mouse and keyboard while they run.
+
+From `tests`:
+
+```sh
+PATH="$(../toolchain/toolchain.sh bin):$PATH" DM_NATIVE_UI_TEST=1 DM_LIVE_EVIDENCE=$PWD/evidence \
+  go test ./e2e -run 'TestNative|TestLive|TestImageNativePopoverEvidence' -timeout 30m -v
+```
+
+Narrow `-run` to one test, such as `TestLiveClickPressesAKitButton`, to run just that one.
+`DM_LIVE_EVIDENCE` names the directory that keeps each test's screenshots and logs; `TestImageNativePopoverEvidence` requires it.
+The native tests share one menu bar, pointer, and active popover, so within one `go test` process they take turns, while the headless tests keep running in parallel. A full run takes several minutes, hence the longer timeout.
+The lock only covers one process: never run native UI tests from two checkouts or two `go test` processes at once on the same machine, because their popovers close each other and their clicks land in the wrong window.
+A failure from a missing permission or a locked screen is an environment gap to fix, not a reason to skip the test.
+
 ## Releasing
 
 A release is the ad-hoc signed, arm64, unnotarized app in a DMG, published to GitHub releases and to the `vicolby/homebrew-tap` cask.

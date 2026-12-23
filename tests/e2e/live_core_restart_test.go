@@ -30,9 +30,7 @@ const (
 //	down         killed on every restart until the supervisor gives up, with the recovery text above the last tree
 func TestLiveCoreRestart(t *testing.T) {
 	t.Parallel()
-	if os.Getenv("DM_NATIVE_UI_TEST") != "1" {
-		t.Skip("set DM_NATIVE_UI_TEST=1 to drive the real menu bar and display")
-	}
+	requireLiveDesktop(t)
 	evidence := os.Getenv("DM_LIVE_EVIDENCE")
 	if evidence == "" {
 		evidence = t.TempDir()

@@ -241,7 +241,29 @@ func (g git) state(f *folder) (state, error) {
 	if err != nil {
 		return state{}, fmt.Errorf("compare with Begin commit: %w", err)
 	}
-	return state{head: head, entries: splitZ(out)}, nil
+	var entries []string
+	for _, p := range splitZ(out) {
+		if dir, ok := strings.CutSuffix(p, "/"); !ok || !slices.Contains(f.nested, dir) {
+			entries = append(entries, p)
+		}
+	}
+	return state{head: head, entries: entries}, nil
+}
+
+// nested lists the repositories nested in the folder, relative to the work tree. Git lists each one it does not record
+// as a single entry ending in a slash.
+func (g git) nested(r repo) ([]string, error) {
+	out, err := g.run(r, append([]string{"ls-files", "-z", "--others"}, excludeArgs()...)...)
+	if err != nil {
+		return nil, fmt.Errorf("list nested repositories: %w", err)
+	}
+	var dirs []string
+	for _, p := range splitZ(out) {
+		if dir, ok := strings.CutSuffix(p, "/"); ok {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs, nil
 }
 
 func splitZ(out []byte) []string {
@@ -255,10 +277,16 @@ func splitZ(out []byte) []string {
 }
 
 // stage records the work tree in the index, additions, edits, and deletions alike, and reports whether it differs from HEAD.
-// It forces past any ignore file and names the build artifacts itself. A repository nested in the folder is recorded as git
-// records one, by its checked-out commit, without the warning git would print.
+// It forces past any ignore file and names the build artifacts itself. A repository nested in the folder is not recorded.
 func (g git) stage(r repo) (differs bool, err error) {
-	args := append([]string{"add", "--all", "--force", "--no-warn-embedded-repo", "--"}, excludePathspecs()...)
+	nested, err := g.nested(r)
+	if err != nil {
+		return false, err
+	}
+	args := append([]string{"add", "--all", "--force", "--"}, excludePathspecs()...)
+	for _, dir := range nested {
+		args = append(args, ":(exclude,literal)"+dir)
+	}
 	if _, err := g.run(r, args...); err != nil {
 		return false, fmt.Errorf("stage changes: %w", err)
 	}
@@ -304,18 +332,25 @@ func (g git) head(r repo) (string, error) {
 }
 
 // clean removes every file and directory git does not record, empty directories and repositories nested in the folder
-// included, as git clean -ffd does. It names the build artifacts itself and reads no ignore file, so a .gitignore cannot
-// keep a source file from removal, and an artifact, with any directory holding one, stays.
-func (g git) clean(r repo) error {
+// included, as git clean -ffd does, except the nested repositories in keep. It names the build artifacts itself and reads
+// no ignore file, so a .gitignore cannot keep a source file from removal, and an artifact, with any directory holding one,
+// stays.
+func (g git) clean(r repo, keep []string) error {
 	args := []string{"clean", "-ffdxq"}
 	for _, p := range excludePatterns {
 		args = append(args, "-e", p)
+	}
+	for _, dir := range keep {
+		args = append(args, "-e", "/"+globEscaper.Replace(dir)+"/")
 	}
 	if _, err := g.run(r, args...); err != nil {
 		return fmt.Errorf("remove untracked files: %w", err)
 	}
 	return nil
 }
+
+// globEscaper makes a path match only itself as an exclude pattern.
+var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
 // reset puts every tracked file back as commit records it.
 func (g git) reset(r repo, commit string) error {

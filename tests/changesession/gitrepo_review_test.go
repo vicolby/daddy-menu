@@ -181,16 +181,11 @@ func TestGitUndoRemovesDirectoriesTheTurnCreated(t *testing.T) {
 	assertManifest(t, ws, want)
 }
 
-// A turn that clones a repository into a widget, or initializes one there, is an ordinary turn: Changes reports it,
-// Undo removes it as it removes any directory the turn created, and Keep records a clone the way git records a nested
-// repository, as a gitlink, mode 160000, naming its checked-out commit.
+// A turn that clones a repository into a widget, or initializes one there with or without a commit, is an ordinary turn:
+// Changes reports it, Undo removes it as it removes any directory the turn created, and Keep succeeds and leaves it in
+// place unrecorded, because nested repositories are not recorded.
 func TestGitNestedRepositoryTheTurnCreated(t *testing.T) {
-	lib := filepath.Join(t.TempDir(), "lib")
-	mkdir(t, lib, "", 0o755)
-	write(t, lib, "lib.go", "package lib\n", 0o644)
-	gitAt(t, lib, "init", "--quiet")
-	gitAt(t, lib, "add", "lib.go")
-	gitAt(t, lib, "commit", "--quiet", "--message", "lib")
+	lib := libRepository(t)
 	nest := func(ws string) {
 		mkdir(t, ws, "weather/vendor", 0o755)
 		gitAt(t, filepath.Join(ws, "weather/vendor"), "clone", "--quiet", lib, "lib")
@@ -199,6 +194,8 @@ func TestGitNestedRepositoryTheTurnCreated(t *testing.T) {
 		write(t, ws, "weather/scratch/notes.md", "notes", 0o644)
 		gitAt(t, filepath.Join(ws, "weather/scratch"), "add", "notes.md")
 		gitAt(t, filepath.Join(ws, "weather/scratch"), "commit", "--quiet", "--message", "notes")
+		mkdir(t, ws, "weather/fresh", 0o755)
+		gitAt(t, filepath.Join(ws, "weather/fresh"), "init", "--quiet")
 	}
 
 	t.Run("undo", func(t *testing.T) {
@@ -221,17 +218,85 @@ func TestGitNestedRepositoryTheTurnCreated(t *testing.T) {
 		workspaceFixture(t, ws)
 		s := begin(t, ws)
 		nest(ws)
+		write(t, ws, "weather/view/main.go", "package main // edited\n", 0o644)
 		if err := s.Keep(); err != nil {
 			t.Fatal(err)
 		}
-		libHead := gitAt(t, filepath.Join(ws, "weather/vendor/lib"), "rev-parse", "HEAD")
-		if got := gitIn(t, ws, "weather", "ls-tree", "HEAD", "vendor/lib"); !strings.HasPrefix(got, "160000 commit "+strings.TrimSpace(libHead)+"\t") {
-			t.Fatalf("vendor/lib recorded as %q, want a gitlink to %s", got, libHead)
+		if got := gitIn(t, ws, "weather", "ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(got, "vendor") || strings.Contains(got, "scratch") || strings.Contains(got, "fresh") || !strings.Contains(got, "view/main.go") {
+			t.Fatalf("kept tree:\n%s\nwant the edit and no nested repository", got)
 		}
 		if _, err := os.Lstat(filepath.Join(ws, "weather/vendor/lib/lib.go")); err != nil {
 			t.Fatalf("Keep touched the clone: %v", err)
 		}
 	})
+}
+
+// A nested repository kept in one turn is not recorded, so the next turn's edits inside it, a moved HEAD among them,
+// are neither reported nor undone, and Undo and Keep both complete: the session never depends on what is inside one.
+func TestGitNestedRepositoryKeptInAnEarlierTurn(t *testing.T) {
+	lib := libRepository(t)
+	ws := t.TempDir()
+	workspaceFixture(t, ws)
+	s := begin(t, ws)
+	mkdir(t, ws, "weather/vendor", 0o755)
+	gitAt(t, filepath.Join(ws, "weather/vendor"), "clone", "--quiet", lib, "lib")
+	if err := s.Keep(); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(ws, "weather/vendor/lib")
+	editClone := func(turn string) {
+		write(t, clone, "lib.go", "package lib // "+turn+"\n", 0o644)
+		gitAt(t, clone, "commit", "--quiet", "--all", "--message", turn)
+		write(t, clone, "lib.go", "package lib // "+turn+" again\n", 0o644)
+		write(t, clone, turn+".go", "package lib\n", 0o644)
+	}
+
+	for _, decide := range []string{"undo", "keep"} {
+		s = begin(t, ws)
+		want := manifest(t, ws)
+		editClone(decide)
+		inClone := manifest(t, ws)
+		if got := changes(t, s); len(got) != 0 {
+			t.Fatalf("%s: edits inside a nested repository reported: %v", decide, got)
+		}
+		write(t, ws, "weather/view/main.go", "package main // "+decide+"\n", 0o644)
+		var err error
+		if decide == "undo" {
+			err = s.Undo()
+		} else {
+			err = s.Keep()
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", decide, err)
+		}
+		if decide == "undo" {
+			// Everything is as it was at Begin except the clone, which Undo leaves as the turn left it.
+			under := filepath.Join("weather", "vendor", "lib") + string(filepath.Separator)
+			for p := range want {
+				if strings.HasPrefix(p, under) {
+					delete(want, p)
+				}
+			}
+			for p, v := range inClone {
+				if strings.HasPrefix(p, under) {
+					want[p] = v
+				}
+			}
+			assertManifest(t, ws, want)
+		}
+	}
+}
+
+// libRepository is a repository with one commit, for a turn to clone.
+func libRepository(t *testing.T) string {
+	t.Helper()
+	lib := filepath.Join(t.TempDir(), "lib")
+	mkdir(t, lib, "", 0o755)
+	write(t, lib, "lib.go", "package lib\n", 0o644)
+	gitAt(t, lib, "init", "--quiet")
+	gitAt(t, lib, "add", "lib.go")
+	gitAt(t, lib, "commit", "--quiet", "--message", "lib")
+	return lib
 }
 
 // gitAt runs git in dir with no user configuration and a fixed identity, and returns its output.

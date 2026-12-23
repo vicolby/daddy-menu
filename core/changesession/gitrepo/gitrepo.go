@@ -12,8 +12,8 @@
 // filters, or signing, and a fixed commit identity. Commands name the host's artifact exclusions themselves, and Begin
 // also writes them to info/exclude; a .gitignore in the workspace has no say, so it cannot hide a source file
 // from Changes or bring an artifact back. A .git the user puts in a folder is used as it is and gets no special handling.
-// A repository nested deeper is recorded as git records one, by its checked-out commit and not its files, so one with no
-// commit makes Begin or Keep fail with git's message; Undo removes a nested repository the turn created, as any directory.
+// A repository nested deeper gets the same treatment: it is not recorded and not restored, so Changes, Keep, and Undo never
+// depend on what is inside it. Changes reports one the turn created, and Undo removes that one as any directory it created.
 //
 // A turn that deletes a whole widget folder deletes its .git with it. Undo cannot restore that folder, because the history
 // it restores from is gone. Undo restores everything else and then says plainly which folders it could not restore.
@@ -121,6 +121,9 @@ func (Adapter) Begin(workspace string) (changesession.Session, error) {
 			return unusable(f, err)
 		}
 		f.base = base
+		if f.nested, err = s.git.nested(f.repo); err != nil {
+			return unusable(f, err)
+		}
 		return nil
 	})
 	if err != nil {
@@ -143,6 +146,8 @@ type folder struct {
 	kept string
 	// mode is the folder's permission bits at Begin.
 	mode fs.FileMode
+	// nested are the repositories nested in the folder at Begin, which no command records, reports, or removes.
+	nested []string
 }
 
 // topFile is a file or symlink at the workspace top level as Begin found it.
@@ -404,7 +409,7 @@ func (s *session) restoreFolder(f *folder) error {
 }
 
 func (s *session) resetFolder(f *folder) error {
-	if err := s.git.clean(f.repo); err != nil {
+	if err := s.git.clean(f.repo, f.nested); err != nil {
 		return err
 	}
 	if err := s.git.reset(f.repo, f.base); err != nil {

@@ -13,6 +13,21 @@ import "../../../../shell/textfield"
 
 msg_send :: intrinsics.objc_send
 
+foreign import carbon "system:Carbon.framework"
+foreign import core_foundation "system:CoreFoundation.framework"
+
+@(default_calling_convention = "c")
+foreign carbon {
+	kTISPropertyInputSourceID: rawptr
+	TISCopyCurrentASCIICapableKeyboardLayoutInputSource :: proc() -> rawptr ---
+	TISGetInputSourceProperty :: proc(source: rawptr, key: rawptr) -> rawptr ---
+}
+
+@(default_calling_convention = "c")
+foreign core_foundation {
+	CFRelease :: proc(object: rawptr) ---
+}
+
 @(objc_class = "NSNotificationCenter")
 Notification_Center :: struct { using _: NS.Object }
 @(objc_class = "CALayer")
@@ -23,6 +38,7 @@ Key_Event :: struct { using _: NS.Object }
 saved_context: runtime.Context
 c: composer.Composer
 sent: string
+shortcuts: [dynamic]string
 ime_events: int
 ime: ^NS.Object
 
@@ -54,6 +70,10 @@ main :: proc() {
 				r := composer.selected_range_utf16(&c)
 				return {r.start, r.end}
 			},
+			shortcut = proc(_: rawptr, key: string) -> bool {
+				append(&shortcuts, strings.clone(key))
+				return true
+			},
 		},
 	})
 }
@@ -62,6 +82,25 @@ press :: proc(view: ^NS.Object, code: u16, flags: NS.UInteger) {
 	event := msg_send(^NS.Object, Key_Event, "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:", NS.UInteger(10), NS.Point{}, flags, f64(0), NS.Integer(0), rawptr(nil), NS.AT("\r"), NS.AT("\r"), NS.BOOL(false), code)
 	assert(event != nil)
 	msg_send(nil, view, "keyDown:", event)
+}
+
+// command_key sends a command-key press whose characters are what the active keyboard layout makes of the key.
+command_key :: proc(view: ^NS.Object, code: u16, characters: string) -> bool {
+	text := msg_send(^NS.Object, msg_send(^NS.Object, NS.String, "alloc"), "initWithBytes:length:encoding:", raw_data(characters), NS.UInteger(len(characters)), NS.UInteger(4))
+	event := msg_send(^NS.Object, Key_Event, "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:", NS.UInteger(10), NS.Point{}, NS.UInteger(1 << 20), f64(0), NS.Integer(0), rawptr(nil), text, text, NS.BOOL(false), code)
+	assert(event != nil)
+	return bool(msg_send(NS.BOOL, view, "performKeyEquivalent:", event))
+}
+
+// qwerty_latin_layout is whether the ASCII-capable layout a command-key press is read through is US or ABC, both QWERTY.
+qwerty_latin_layout :: proc() -> bool {
+	source := TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+	if source == nil {
+		return false
+	}
+	defer CFRelease(source)
+	id := (^NS.String)(TISGetInputSourceProperty(source, kTISPropertyInputSourceID))
+	return id != nil && (bool(msg_send(NS.BOOL, id, "isEqualToString:", NS.AT("com.apple.keylayout.US"))) || bool(msg_send(NS.BOOL, id, "isEqualToString:", NS.AT("com.apple.keylayout.ABC"))))
 }
 
 exercise_keys :: proc() {
@@ -75,6 +114,24 @@ exercise_keys :: proc() {
 		if candidate != nil && bool(msg_send(NS.BOOL, candidate, "isKindOfClass:", ObjC.objc_lookUpClass("DMTextView"))) { view = candidate }
 	}
 	assert(view != nil)
+	Press :: struct {
+		code:       u16,
+		characters: string,
+		shortcut:   string,
+	}
+	// Cmd+Q, Cmd+A and Cmd+C under a Latin layout name their own characters.
+	presses: [dynamic]Press
+	append(&presses, Press{12, "q", "q"}, Press{0, "a", "a"}, Press{8, "c", "c"})
+	// Russian ЙЦУКЕН types "й", "ф" and "с" on the keys QWERTY types "q", "a" and "c" on. The shortcut is the key's Latin
+	// character, as the menu's Cmd+Q and every Mac app's are, so it is known only when the Latin layout is QWERTY.
+	if qwerty_latin_layout() {
+		append(&presses, Press{12, "й", "q"}, Press{0, "ф", "a"}, Press{8, "с", "c"})
+	}
+	for press in presses {
+		clear(&shortcuts)
+		assert(command_key(view, press.code, press.characters))
+		assert(len(shortcuts) == 1 && shortcuts[0] == press.shortcut)
+	}
 	for code in ([?]u16{36, 76}) {
 		composer.init(&c, {send = proc(_: rawptr, text: string) -> bool { sent = strings.clone(text); return true }})
 		composer.paste_text(&c, "  first\r\nsecond\n\nlast  ")

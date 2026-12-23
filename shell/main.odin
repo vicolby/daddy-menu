@@ -178,6 +178,7 @@ main :: proc() {
 // quit asks to end the shell and the core. The status item's Quit and Cmd+Q in the focused popover both come here.
 quit :: proc(shell: ^Shell) {
 	if !app.request_quit(&shell.app) {
+		fmt.eprintln("shell: quit refused while a turn or a change is unresolved")
 		return
 	}
 	stop(shell)

@@ -199,7 +199,7 @@ perform_key_equivalent :: proc "c" (_: ObjC.id, _: ObjC.SEL, event: ^Event) -> N
 		return false
 	}
 	characters := intrinsics.objc_send(^NS.Object, event, "charactersIgnoringModifiers")
-	key := plain_text(characters)
+	key := shortcut_key(plain_text(characters), intrinsics.objc_send(u16, event, "keyCode"))
 	return NS.BOOL(client().shortcut(client().data, key))
 }
 

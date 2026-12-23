@@ -42,7 +42,9 @@ func TestLiveQuitMenuAndShortcutPreserveUnresolvedChanges(t *testing.T) {
 			ui("open")
 			ui("type", "pid "+agentPID+" ; write NOTES.md hello ; signal "+started+" ; wait "+release)
 			waitFile(t, started)
+			// Each quit must reach the shell and be refused, not just leave an open popover open.
 			ui(input)
+			l.waitFor(`shell: quit refused`)
 			ui("visible")
 			if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
 				t.Fatalf("shell quit during a running turn: %v", err)
@@ -59,6 +61,7 @@ func TestLiveQuitMenuAndShortcutPreserveUnresolvedChanges(t *testing.T) {
 				t.Fatalf("agent did not finish: pid=%q, %v", data, err)
 			}
 			ui(input)
+			l.waitFor(`shell: quit refused`)
 			ui("visible")
 			data, err = os.ReadFile(filepath.Join(workspaceOf(home), "NOTES.md"))
 			if err != nil || string(data) != "hello" {

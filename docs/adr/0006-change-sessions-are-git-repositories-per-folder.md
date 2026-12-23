@@ -12,7 +12,7 @@ Git does the comparison, so Changes is computed from disk and never from what th
 
 ## What is a widget folder
 
-Every top-level directory of the workspace is one, the SDK and the layout included. Dot entries such as `.env` and `.claude/settings.local.json` are recorded too. Only the host's build artifacts and a workspace-root `.git` are excluded, so a `.cache` directory or `.git` at the workspace root is left alone.
+Every top-level directory of the workspace is one, the layout included, except `sdk` and `starter`. Both are host-owned and reseeded on every launch, so they are no widgets and have no repository: Changes does not report it, Keep does not record it, and Undo does not touch it. Dot entries such as `.env` and `.claude/settings.local.json` are recorded too. Only the host's build artifacts and a workspace-root `.git` are excluded, so a `.cache` directory or `.git` at the workspace root is left alone.
 The workspace's own top-level files, such as `AGENTS.md`, are not widgets and have no repository. Begin reads them into memory, and the session reports and restores them from that copy. They are few and small, and a repository for them would be a second kind of folder for the sake of a handful of files.
 
 ## Decisions

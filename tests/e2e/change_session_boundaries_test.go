@@ -129,7 +129,7 @@ func TestChangeSessionKeepClearsFailedAndStoppedStatus(t *testing.T) {
 func TestChangeSessionMarksUnchangedTreeAndRetainsMarksWhenHeadMoves(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
-	d := startComposerIn(t, home)
+	d := startComposerWithMovedFolder(t, home)
 	askForBuiltClock(t, d)
 	d.do("press keep")
 	waitBar(t, d, "phase=closed")

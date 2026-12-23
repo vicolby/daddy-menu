@@ -1,2 +1,2 @@
-// Package watcher is the non-test anchor for the workspace watcher tests, which run real FSEvents on a temp directory.
+// Package watcher is the non-test anchor for workspace path-mapping and FSEvents tests.
 package watcher

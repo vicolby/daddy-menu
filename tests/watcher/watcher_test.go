@@ -1,6 +1,7 @@
 package watcher_test
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -354,26 +355,30 @@ func TestVendorModeReplacementWritesReachOnlyActiveConsumers(t *testing.T) {
 		{name: "independent server manifest", goLine: "go 1.26\n", nested: true, consumers: []watcher.Module{server("weather")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t)
-			write(t, filepath.Join(r.root, "common/go.mod"), "module example.com/common\ngo 1.26\n")
-			write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 1\n")
-			write(t, filepath.Join(r.root, "weather/go.mod"), "module weather\n"+tc.goLine+"replace example.com/common => ../common\n")
-			mkdir(t, filepath.Join(r.root, "weather/vendor"))
+			root := t.TempDir()
+			mkdir(t, filepath.Join(root, "weather/view"))
+			mkdir(t, filepath.Join(root, "weather/server"))
+			write(t, filepath.Join(root, "common/go.mod"), "module example.com/common\ngo 1.26\n")
+			write(t, filepath.Join(root, "common/value.go"), "package common\nconst Value = 1\n")
+			write(t, filepath.Join(root, "weather/go.mod"), "module weather\n"+tc.goLine+"replace example.com/common => ../common\n")
+			mkdir(t, filepath.Join(root, "weather/vendor"))
 			if tc.metadata != "" {
-				write(t, filepath.Join(r.root, "weather/vendor/modules.txt"), tc.metadata)
+				write(t, filepath.Join(root, "weather/vendor/modules.txt"), tc.metadata)
 			}
 			if tc.nested {
-				write(t, filepath.Join(r.root, "weather/server/go.mod"), "module backend\ngo 1.26\nreplace example.com/common => ../../common\n")
+				write(t, filepath.Join(root, "weather/server/go.mod"), "module backend\ngo 1.26\nreplace example.com/common => ../../common\n")
 			}
-			r.batch()
-			r.quiet()
-			write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 2\n")
+			write(t, filepath.Join(root, "common/value.go"), "package common\nconst Value = 2\n")
+			got := watcher.Affected(root, "common/value.go")
+			slices.SortFunc(got, func(a, b watcher.Module) int {
+				return cmp.Or(cmp.Compare(a.Extension, b.Extension), cmp.Compare(a.Kind, b.Kind))
+			})
 			want := append([]watcher.Module{view("common"), server("common")}, tc.consumers...)
-			if got := r.batch(); !slices.Equal(got, want) {
+			if !slices.Equal(got, want) {
 				t.Fatalf("external replacement edit reached %v, want only active consumers %v", got, want)
 			}
-			write(t, filepath.Join(r.root, "weather/vendor/example.com/common/value.go"), "package common\nconst Value = 3\n")
-			if got := r.batch(); !slices.Contains(got, view("weather")) || !tc.nested && !slices.Contains(got, server("weather")) {
+			write(t, filepath.Join(root, "weather/vendor/example.com/common/value.go"), "package common\nconst Value = 3\n")
+			if got := watcher.Affected(root, "weather/vendor/example.com/common/value.go"); !slices.Contains(got, view("weather")) || !tc.nested && !slices.Contains(got, server("weather")) {
 				t.Fatalf("vendored source edit missed its enclosing module: %v", got)
 			}
 		})

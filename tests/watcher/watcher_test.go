@@ -1,10 +1,14 @@
 package watcher_test
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,6 +103,38 @@ func (r *rig) quiet() {
 		r.t.Fatalf("unexpected batch %v", b)
 	case <-time.After(settle):
 	}
+}
+
+// sentinels numbers the marker extensions so each marker is new to the watcher.
+var sentinels atomic.Int64
+
+// through writes a marker extension and returns every module reported until the marker is, without the marker.
+// FSEvents delivers in order, so what the caller wrote before the marker is all reported by then, however a loaded
+// machine splits it across batches. It replaces guessing with a wall-clock gap how long the watcher needs.
+func (r *rig) through() []watcher.Module {
+	r.t.Helper()
+	marker := fmt.Sprintf("zz-marker%d", sentinels.Add(1))
+	write(r.t, filepath.Join(r.root, marker, "view/main.go"), "package main")
+	seen := map[watcher.Module]struct{}{}
+	for {
+		batch := r.batch()
+		reached := false
+		for _, m := range batch {
+			if m.Extension == marker {
+				reached = true
+			} else {
+				seen[m] = struct{}{}
+			}
+		}
+		if reached {
+			break
+		}
+	}
+	mods := slices.Collect(maps.Keys(seen))
+	slices.SortFunc(mods, func(a, b watcher.Module) int {
+		return cmp.Or(cmp.Compare(a.Extension, b.Extension), cmp.Compare(a.Kind, b.Kind))
+	})
+	return mods
 }
 
 func view(ext string) watcher.Module   { return watcher.Module{Extension: ext, Kind: watcher.View} }
@@ -365,15 +401,14 @@ func TestVendorModeReplacementWritesReachOnlyActiveConsumers(t *testing.T) {
 			if tc.nested {
 				write(t, filepath.Join(r.root, "weather/server/go.mod"), "module backend\ngo 1.26\nreplace example.com/common => ../../common\n")
 			}
-			r.batch()
-			r.quiet()
+			r.through()
 			write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 2\n")
 			want := append([]watcher.Module{view("common"), server("common")}, tc.consumers...)
-			if got := r.batch(); !slices.Equal(got, want) {
+			if got := r.through(); !slices.Equal(got, want) {
 				t.Fatalf("external replacement edit reached %v, want only active consumers %v", got, want)
 			}
 			write(t, filepath.Join(r.root, "weather/vendor/example.com/common/value.go"), "package common\nconst Value = 3\n")
-			if got := r.batch(); !slices.Contains(got, view("weather")) || !tc.nested && !slices.Contains(got, server("weather")) {
+			if got := r.through(); !slices.Contains(got, view("weather")) || !tc.nested && !slices.Contains(got, server("weather")) {
 				t.Fatalf("vendored source edit missed its enclosing module: %v", got)
 			}
 		})

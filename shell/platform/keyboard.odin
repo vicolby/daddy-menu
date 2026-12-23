@@ -28,9 +28,8 @@ foreign core_foundation {
 	CFRelease :: proc(object: rawptr) ---
 }
 
-// shortcut_key is the key a command-key press names. A layout that types no Latin letters, such as Russian, gives the
-// key's own character, so the key is read through the ASCII-capable layout the user last had, as AppKit does for menu
-// key equivalents: Cmd+Q is the Q key whatever the layout types. The string is in the temporary allocator.
+// shortcut_key keeps command shortcuts reachable with non-Latin input layouts such as Russian.
+// The string is in the temporary allocator.
 @(private)
 shortcut_key :: proc(characters: string, key_code: u16) -> string {
 	for i in 0 ..< len(characters) {

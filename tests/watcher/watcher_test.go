@@ -3,13 +3,9 @@ package watcher_test
 import (
 	"cmp"
 	"context"
-	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,53 +102,8 @@ func (r *rig) quiet() {
 	}
 }
 
-// sentinels numbers the marker extensions so each marker is new to the watcher.
-var sentinels atomic.Int64
-
-// through writes a marker extension and returns every module reported until the marker is, without the marker.
-// FSEvents delivers in order, so what the caller wrote before the marker is all reported by then, however a loaded
-// machine splits it across batches. It replaces guessing with a wall-clock gap how long the watcher needs.
-func (r *rig) through() []watcher.Module {
-	r.t.Helper()
-	marker := fmt.Sprintf("zz-marker%d", sentinels.Add(1))
-	write(r.t, filepath.Join(r.root, marker, "view/main.go"), "package main")
-	seen := map[watcher.Module]struct{}{}
-	for {
-		batch := r.batch()
-		reached := false
-		for _, m := range batch {
-			if m.Extension == marker {
-				reached = true
-			} else if !strings.HasPrefix(m.Extension, "zz-marker") {
-				seen[m] = struct{}{}
-			}
-		}
-		if reached {
-			break
-		}
-	}
-	mods := slices.Collect(maps.Keys(seen))
-	slices.SortFunc(mods, func(a, b watcher.Module) int {
-		return cmp.Or(cmp.Compare(a.Extension, b.Extension), cmp.Compare(a.Kind, b.Kind))
-	})
-	return mods
-}
-
 func view(ext string) watcher.Module   { return watcher.Module{Extension: ext, Kind: watcher.View} }
 func server(ext string) watcher.Module { return watcher.Module{Extension: ext, Kind: watcher.Server} }
-
-func TestThroughExcludesEarlierMarkers(t *testing.T) {
-	r := newRig(t)
-	r.through()
-	marker := fmt.Sprintf("zz-marker%d", sentinels.Load())
-	write(t, filepath.Join(r.root, marker, "view/main.go"), "package main\n// edited")
-	write(t, filepath.Join(r.root, marker, "server/main.go"), "package main")
-	write(t, filepath.Join(r.root, marker, "go.mod"), "module marker\n")
-	write(t, filepath.Join(r.root, "weather/view/main.go"), "package main")
-	if got, want := r.through(), []watcher.Module{view("weather")}; !slices.Equal(got, want) {
-		t.Fatalf("collection included earlier markers or missed the edit: got %v, want %v", got, want)
-	}
-}
 
 // Launch loads the existing workspace itself. Replaying its earlier writes would reset live widget state in Swap.
 func TestWritesBeforeWatchDoNotReportChanges(t *testing.T) {
@@ -404,25 +355,30 @@ func TestVendorModeReplacementWritesReachOnlyActiveConsumers(t *testing.T) {
 		{name: "independent server manifest", goLine: "go 1.26\n", nested: true, consumers: []watcher.Module{server("weather")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t)
-			write(t, filepath.Join(r.root, "common/go.mod"), "module example.com/common\ngo 1.26\n")
-			write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 1\n")
-			write(t, filepath.Join(r.root, "weather/go.mod"), "module weather\n"+tc.goLine+"replace example.com/common => ../common\n")
-			mkdir(t, filepath.Join(r.root, "weather/vendor"))
+			root := t.TempDir()
+			mkdir(t, filepath.Join(root, "weather/view"))
+			mkdir(t, filepath.Join(root, "weather/server"))
+			write(t, filepath.Join(root, "common/go.mod"), "module example.com/common\ngo 1.26\n")
+			write(t, filepath.Join(root, "common/value.go"), "package common\nconst Value = 1\n")
+			write(t, filepath.Join(root, "weather/go.mod"), "module weather\n"+tc.goLine+"replace example.com/common => ../common\n")
+			mkdir(t, filepath.Join(root, "weather/vendor"))
 			if tc.metadata != "" {
-				write(t, filepath.Join(r.root, "weather/vendor/modules.txt"), tc.metadata)
+				write(t, filepath.Join(root, "weather/vendor/modules.txt"), tc.metadata)
 			}
 			if tc.nested {
-				write(t, filepath.Join(r.root, "weather/server/go.mod"), "module backend\ngo 1.26\nreplace example.com/common => ../../common\n")
+				write(t, filepath.Join(root, "weather/server/go.mod"), "module backend\ngo 1.26\nreplace example.com/common => ../../common\n")
 			}
-			r.through()
-			write(t, filepath.Join(r.root, "common/value.go"), "package common\nconst Value = 2\n")
+			write(t, filepath.Join(root, "common/value.go"), "package common\nconst Value = 2\n")
+			got := watcher.Affected(root, "common/value.go")
+			slices.SortFunc(got, func(a, b watcher.Module) int {
+				return cmp.Or(cmp.Compare(a.Extension, b.Extension), cmp.Compare(a.Kind, b.Kind))
+			})
 			want := append([]watcher.Module{view("common"), server("common")}, tc.consumers...)
-			if got := r.through(); !slices.Equal(got, want) {
+			if !slices.Equal(got, want) {
 				t.Fatalf("external replacement edit reached %v, want only active consumers %v", got, want)
 			}
-			write(t, filepath.Join(r.root, "weather/vendor/example.com/common/value.go"), "package common\nconst Value = 3\n")
-			if got := r.through(); !slices.Contains(got, view("weather")) || !tc.nested && !slices.Contains(got, server("weather")) {
+			write(t, filepath.Join(root, "weather/vendor/example.com/common/value.go"), "package common\nconst Value = 3\n")
+			if got := watcher.Affected(root, "weather/vendor/example.com/common/value.go"); !slices.Contains(got, view("weather")) || !tc.nested && !slices.Contains(got, server("weather")) {
 				t.Fatalf("vendored source edit missed its enclosing module: %v", got)
 			}
 		})

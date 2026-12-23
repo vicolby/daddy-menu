@@ -1059,3 +1059,24 @@ func TestOutputBurstReleasesQueuedCallsAndClose(t *testing.T) {
 		})
 	}
 }
+
+// A widget written before sdk/render imports widget and declares its own render export. It must keep building against
+// the current SDK and render its own tree.
+func TestAWidgetWithItsOwnRenderExportStillBuildsAndRenders(t *testing.T) {
+	h, _ := newHost(t, exthost.Config{Deadlines: deadlines(2 * time.Second)})
+	in := load(t, h, "legacywidget")
+	res, err := in.Call(context.Background(), exthost.Render, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := abi.Decode(res.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tree.Nodes[0].Kind != abi.KindCard {
+		t.Fatalf("root kind %v, want the widget's own card", tree.Nodes[0].Kind)
+	}
+	if _, err := in.Call(context.Background(), exthost.OnEvent, abi.EncodeEvent(abi.Event{Kind: abi.EventPress, Handler: 1})); err != nil {
+		t.Fatalf("on_event from widget: %v", err)
+	}
+}

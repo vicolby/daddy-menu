@@ -19,19 +19,20 @@ import (
 const watchedView = `package main
 import (
 	"fmt"
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 func main() {}
 var shown, presses int
 func init() {
-	widget.Render(render)
+	render.Set(draw)
 	widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
 		if ev.Kind == view.EventShown { shown++; return }
 		presses++
 	})
 }
-func render() view.Node {
+func draw() view.Node {
 	return view.Card("Watched", view.Text(fmt.Sprintf("watch VERSION shown=%d presses=%d", shown, presses)), view.Button("Count", 1, nil))
 }
 `

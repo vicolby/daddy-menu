@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 	"unsafe"
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
@@ -35,7 +36,7 @@ func illegal() {
 	rawInvoke(0, 0, uint32(uintptr(unsafe.Pointer(unsafe.StringData(a)))), uint32(len(a)), 0, 0)
 }
 func init() {
-	widget.Render(render)
+	render.Set(draw)
 	widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
 		if ev.Kind == view.EventShown { SHOWN; return }
 		if ev.Handler == 1 { step++; PRESS }
@@ -49,7 +50,7 @@ func init() {
 		}
 	})
 }
-func render() view.Node {
+func draw() view.Node {
 	RENDER
 	return view.Card("Server probe",
 		view.Text(fmt.Sprintf("probe clicks=%d msgs=%s", clicks, strings.Join(messages, "|"))),

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
@@ -34,7 +35,7 @@ var (
 )
 
 func init() {
-	widget.Render(render)
+	render.Set(draw)
 	widget.OnEvent(onEvent)
 	widget.OnMessage(onMessage)
 }
@@ -77,7 +78,7 @@ func onMessage(m widget.Message) {
 	msgs = append(msgs, "ok:"+string(m.Output))
 }
 
-func render() view.Node {
+func draw() view.Node {
 	return view.Column(view.Text(fmt.Sprintf("clicks=%d msgs=%s kept=%s", clicks, strings.Join(msgs, "|"), kept)))
 }
 `
@@ -132,7 +133,7 @@ func fetcherCaller() string {
 }
 
 func fetcherRenderPanic() string {
-	return strings.Replace(fetcherSource, "func render() view.Node {", "func render() view.Node { if clicks > 0 { panic(\"render failed\") }", 1)
+	return strings.Replace(fetcherSource, "func draw() view.Node {", "func draw() view.Node { if clicks > 0 { panic(\"render failed\") }", 1)
 }
 
 func fetcherMessagePanic() string {
@@ -141,7 +142,7 @@ func fetcherMessagePanic() string {
 
 // fetcherRenderInvalid renders, after a click, a tree that Finish accepts and the host's decoder refuses: an image with no bytes.
 func fetcherRenderInvalid() string {
-	return strings.Replace(fetcherSource, "func render() view.Node {", "func render() view.Node { if clicks > 0 { return view.Image(\"empty\", nil, 1, 1, 0, 0) }", 1)
+	return strings.Replace(fetcherSource, "func draw() view.Node {", "func draw() view.Node { if clicks > 0 { return view.Image(\"empty\", nil, 1, 1, 0, 0) }", 1)
 }
 
 func fetcherCountQueued() string {

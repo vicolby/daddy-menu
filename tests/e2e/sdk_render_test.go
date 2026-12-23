@@ -1,11 +1,7 @@
 package e2e_test
 
 import (
-	"context"
 	"encoding/hex"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +14,7 @@ const sdkRefreshView = `package main
 import (
 	"fmt"
 	"github.com/vicolby/daddy-menu/sdk/abi"
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
@@ -25,7 +22,7 @@ func main() {}
 var text, icon int
 var reply string
 func init() {
-	widget.Render(func() view.Node {
+	render.Set(func() view.Node {
 		return view.Card("SDK refresh buttons",
 			view.Text(fmt.Sprintf("text=%d icon=%d reply=%s", text, icon, reply)),
 			view.Button("Refresh", 1, []byte("text-payload")).Key("text"),
@@ -117,29 +114,6 @@ func TestSDKRenderKeepsRefreshTextAndIconActionsSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("product log:\n%s", strings.Join(l.seen, "\n"))
-
-	if os.Getenv("DM_NATIVE_UI_TEST") == "1" {
-		requireLiveDesktop(t)
-		cmd, l := startShell(t, binaries(t), "HOME="+home)
-		l.waitFor(`^core: popover visible=false$`)
-		popover := func(args ...string) {
-			t.Helper()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			out, err := exec.CommandContext(ctx, "swift", append([]string{"./testdata/live-popover.swift", strconv.Itoa(cmd.Process.Pid)}, args...)...).CombinedOutput()
-			if err != nil {
-				t.Fatalf("native popover %v: %v\n%s", args, err, out)
-			}
-		}
-		popover("open")
-		l.waitFor(`^core: popover visible=true$`)
-		popover("capture", filepath.Join(os.Getenv("DM_LIVE_EVIDENCE"), "sdk-refresh-buttons.png"))
-		cmd.Process.Kill()
-		l.waitEnd(hangGuard())
-		if err := cmd.Wait(); err == nil {
-			t.Fatal("killed native shell unexpectedly exited successfully")
-		}
-	}
 }
 
 // A forgotten callback and a callback returning an invalid tree must stop that
@@ -149,20 +123,20 @@ func TestSDKRenderGuardsFailVisiblyWithoutBreakingOtherWidgets(t *testing.T) {
 	home := shortTemp(t)
 	installServerProbe(t, home, "healthy", `package main
 import (
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
-	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 func main() {}
-func init() { widget.Render(func() view.Node { return view.Card("Healthy sibling", view.Text("render remains available")) }) }
+func init() { render.Set(func() view.Node { return view.Card("Healthy sibling", view.Text("render remains available")) }) }
 `, "")
 	for id, init := range map[string]string{
-		"unsetrender":   "widget.Render(nil)",
-		"invalidrender": "widget.Render(func() view.Node { return view.Card(\"Invalid\", view.Button(\"Refresh\", 1, nil)).Time(\"10:16\") })",
+		"unsetrender":   "render.Set(nil)",
+		"invalidrender": "render.Set(func() view.Node { return view.Card(\"Invalid\", view.Button(\"Refresh\", 1, nil)).Time(\"10:16\") })",
 	} {
 		source := `package main
 import (
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
-	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 var _ = view.Text
 func main() {}

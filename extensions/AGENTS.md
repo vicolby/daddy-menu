@@ -22,9 +22,9 @@ The user can undo your whole turn, so make the change complete and keep it to wh
 
 - `<id>/go.mod`: copy `starter/go.mod`, and change only its `module` line to `<id>`. It points the SDK import at `sdk/`.
 - Each of `<id>/view/main.go` and `<id>/server/main.go` is `package main` with an empty `func main() {}`. The host builds each as its own module.
-- Start the view from `starter/view/main.go`: keep its `widget.Render(Render)` call in `init`, and change what `Render` returns. Write no `go:wasmexport` and no `unsafe` code: the SDK exports the module's entry points.
+- Start the view from `starter/view/main.go`: keep its `render.Set(Render)` call in `init`, and change what `Render` returns. Write no `go:wasmexport` and no `unsafe` code: the SDK exports the module's entry points. Do not name a function `render`, because that is the imported package's name.
 - Shared code goes in a package inside `<id>/` that both modules import. Keep modules small: each has 16 MiB of memory.
-- Import the SDK as `github.com/vicolby/daddy-menu/sdk/view`, `github.com/vicolby/daddy-menu/sdk/widget`, and `github.com/vicolby/daddy-menu/sdk/server`.
+- Import the SDK as `github.com/vicolby/daddy-menu/sdk/view`, `github.com/vicolby/daddy-menu/sdk/render`, `github.com/vicolby/daddy-menu/sdk/widget`, and `github.com/vicolby/daddy-menu/sdk/server`.
 - `time.Local` is the user's time zone in both modules, so `time.Unix(t, 0).Format("15:04")` shows the user's clock time. Never convert to UTC for display.
 - Type-check your work with `go vet ./...` inside `<id>/`. The host rebuilds a module whenever its files change and shows a build failure in the widget's place, so a widget that does not appear has a source error to fix.
 
@@ -32,7 +32,7 @@ The user can undo your whole turn, so make the change complete and keep it to wh
 
 A view describes what to show. It never paints, and it cannot reach the network, a process, or a file.
 
-- `widget.Render` sets the function that returns the tree, as `starter/view/main.go` does from `init`, and the host's `render` encodes it with `view.Finish`. `render` is pure: it reads module variables and builds a tree. It runs often, so keep it cheap.
+- `render.Set` sets the function that returns the tree, as `starter/view/main.go` does from `init`, and the host's `render` encodes it with `view.Finish`. `render` is pure: it reads module variables and builds a tree. It runs often, so keep it cheap.
 - Build the tree with nested constructors from `view`:
   - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
   - Text: `view.Text`.
@@ -75,7 +75,7 @@ A view describes what to show. It never paints, and it cannot reach the network,
 
 ### Events and server data
 
-Set the handlers from `init`, beside `widget.Render`:
+A widget that handles events or answers imports `widget`. Set both handlers from `init`, beside `render.Set`:
 
 - `widget.OnEvent` sets the handler of type `func(*widget.Context, view.Event)`. The `view.Event` has a `Kind`, and for a press, an input or a change its `Handler` and `Payload`, and for the last two its `Value`. `view.DecodeEvent` is the decoder the SDK already applied for you, so you never call it.
 - `view.EventShown` arrives when the widget is shown: at launch, when the popover opens, when the widget is new, and after a rebuild. Fetch fresh data here.

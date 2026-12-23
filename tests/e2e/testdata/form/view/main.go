@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
@@ -23,7 +24,7 @@ var (
 )
 
 func init() {
-	widget.Render(render)
+	render.Set(draw)
 	widget.OnEvent(func(_ *widget.Context, ev view.Event) {
 		switch {
 		case ev.Kind == view.EventInput && ev.Handler == 1:
@@ -52,7 +53,7 @@ func reuseGuestHeap() {
 	}
 }
 
-func render() view.Node {
+func draw() view.Node {
 	reuseGuestHeap()
 	name, city, theme := string(nameVal), string(cityVal), string(themeVal)
 	return view.Card("Form",

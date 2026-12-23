@@ -1,5 +1,5 @@
-// Package widget connects a view module to the host's render, event, and server-action ABI.
-// Importing it exports render, on_event, and on_message, so every view module imports it and sets its tree with Render.
+// Package widget connects a view module to the host's event and server-action ABI.
+// Importing it exports on_event and on_message, so a widget that handles neither does not import it.
 //
 // A widget handles user input and the host's shown event with OnEvent, whose Context is the only place a view can ask a
 // server action to run, and handles the answers with OnMessage. render never invokes, and neither does OnMessage, so a
@@ -41,17 +41,11 @@ type Message struct {
 }
 
 var (
-	render    func() view.Node
 	onEvent   func(*Context, view.Event)
 	onMessage func(Message)
 	//lint:ignore U1000 Used only by the wasip1 exports.
 	out []byte
 )
-
-// Render sets the function that describes what the widget shows. Call it from init.
-// The host calls it whenever the widget needs a frame, so it must be pure and cheap: read module variables and build a tree.
-// A tree view.Finish refuses, or no Render at all, panics inside render, which the host handles as a cut-off.
-func Render(f func() view.Node) { render = f }
 
 // OnEvent sets the handler for user input and the shown event. Call it from init.
 // The handler receives a copy of the event payload and value and may retain them after returning.
@@ -59,18 +53,6 @@ func OnEvent(h func(*Context, view.Event)) { onEvent = h }
 
 // OnMessage sets the handler for server-action answers. Call it from init.
 func OnMessage(h func(Message)) { onMessage = h }
-
-//lint:ignore U1000 Used only by the wasip1 exports.
-func renderTree() []byte {
-	if render == nil {
-		panic("widget: no Render set; call widget.Render from init")
-	}
-	tree, err := view.Finish(render())
-	if err != nil {
-		panic("widget: " + err.Error())
-	}
-	return tree
-}
 
 //lint:ignore U1000 Used only by the wasip1 exports.
 func handleEvent(input []byte) {

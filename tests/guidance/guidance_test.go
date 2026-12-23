@@ -137,7 +137,7 @@ func TestEntryPointsAreTheExportedNamesOfTheSDKPackages(t *testing.T) {
 	}
 	for _, want := range []string{
 		"view.Card", "view.Button", "view.IconButton", "view.Image", "view.Table", "view.TableRow", "view.TableHeader", "view.Flex", "view.Fixed", "view.TableColumn.AlignEnd", "view.TableColumn.Truncate", "view.Status", "view.Field", "view.Select", "view.EventInput", "view.EventChange", "view.Finish", "view.Node.Key", "view.EventShown", "view.DecodeEvent",
-		"widget.Render", "widget.OnEvent", "widget.OnMessage", "widget.Context.Invoke", "widget.Context.InvokeExtension", "widget.Message",
+		"render.Set", "widget.OnEvent", "widget.OnMessage", "widget.Context.Invoke", "widget.Context.InvokeExtension", "widget.Message",
 		"server.Action", "server.Do", "server.Get", "server.Post", "server.Exec", "server.ReadFile", "server.WriteFile", "server.Log",
 		"server.ErrLimit", "server.Header.Set",
 		"abi.StateOK", "abi.StateUnavailable", "abi.StateSignInRequired", "abi.StateStale", "abi.IconRefresh",

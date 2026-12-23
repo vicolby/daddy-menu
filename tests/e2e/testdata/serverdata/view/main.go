@@ -3,6 +3,7 @@
 package main
 
 import (
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
 	"github.com/vicolby/daddy-menu/sdk/widget"
 )
@@ -12,7 +13,7 @@ func main() {}
 var answer = "waiting"
 
 func init() {
-	widget.Render(render)
+	render.Set(draw)
 	widget.OnEvent(func(ctx *widget.Context, ev view.Event) {
 		if ev.Kind == view.EventShown {
 			ctx.Invoke("greet", []byte("popover"))
@@ -27,6 +28,6 @@ func init() {
 	})
 }
 
-func render() view.Node {
+func draw() view.Node {
 	return view.Card("Server", view.Text("answer="+answer))
 }

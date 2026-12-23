@@ -2,13 +2,13 @@
 package main
 
 import (
+	"github.com/vicolby/daddy-menu/sdk/render"
 	"github.com/vicolby/daddy-menu/sdk/view"
-	"github.com/vicolby/daddy-menu/sdk/widget"
 )
 
 func main() {}
 
-func init() { widget.Render(Render) }
+func init() { render.Set(Render) }
 
 // Render describes the starter card.
 func Render() view.Node {

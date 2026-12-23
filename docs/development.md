@@ -26,6 +26,13 @@ To bump a tool, change its row in `toolchain/pins.txt` with the new version, the
 
 Go modules are fetched by `go` into the usual module cache, which an offline machine must already hold.
 
+## Running the suite in parts
+
+`make test` runs everything in one process tree, and it is what to run locally.
+CI runs the same tests as parallel jobs, because the slow packages of the tests module each use most of a runner's CPU: `make test-pkgs PKGS=e2e` and `PKGS=registry` each get a runner, `make test-race` gets two (`RACE_PKGS` split between them), and `make test-rest` (with lint and build) runs every other test.
+`SLOW_TEST_PKGS` in the `Makefile` names the packages with their own job. A package added there, or to `RACE_PKGS`, needs a matching job in `.github/workflows/ci.yml`, which `tests/makefile` checks.
+The `Lint, test, build` job passes only when every job before it did.
+
 ## Embedded agent setup
 
 Running turns in the app requires an installed Claude Code CLI, separate from the build toolchain.

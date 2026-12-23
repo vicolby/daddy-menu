@@ -10,7 +10,12 @@
 #
 # Every key starts with the hash of toolchain/pins.txt, so a changed pin misses every cache. Neither cache has a fallback key.
 # The toolchain key is only that pin hash, and `make setup` still checks each tool's recorded sha256, so a restored tool is the pinned one.
-# The Go and TinyGo build cache key also includes every go.sum, so a dependency change misses. The Go cache also stores test results; before `make test` the job runs `go clean -testcache`, which expires those results and leaves the compiled objects in place.
+# The Go and TinyGo build cache key also includes every go.sum, so a dependency change misses, and the id of the job, because each job compiles a different part of the tree and saves its own cache.
+# The Go cache also stores test results; before the tests the job runs `go clean -testcache`, which expires those results and leaves the compiled objects in place.
+#
+# The suite runs as parallel jobs on separate runners, because the slow test packages (tests/e2e and tests/registry, and the race detector run, which is split in two) each take most of a runner's three cores.
+# The jobs and the Makefile targets they run are the matrix below; SLOW_TEST_PKGS in the Makefile names the test packages with a job of their own, and `make test-rest` runs every other test, so a new package is covered without editing this file. The two race jobs together run RACE_PKGS of the Makefile.
+# The `Lint, test, build` job at the end is the single check that passes only when every job above it passed.
 
 name: CI
 
@@ -25,8 +30,41 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, test, build
+    name: ${{ matrix.name }}
     runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      # Every job's failure is worth seeing, so one failing job does not cancel the others.
+      fail-fast: false
+      matrix:
+        include:
+          - id: rest
+            name: Lint, build, other tests
+            run: |
+              make lint
+              make build
+              go clean -testcache
+              make test-rest
+          - id: e2e
+            name: Test e2e
+            run: |
+              go clean -testcache
+              make test-pkgs PKGS=e2e
+          - id: registry
+            name: Test registry
+            run: |
+              go clean -testcache
+              make test-pkgs PKGS=registry
+          - id: race-registry
+            name: Race detector, registry
+            run: |
+              go clean -testcache
+              make test-race RACE_PKGS=./registry/...
+          - id: race-rest
+            name: Race detector, other packages
+            run: |
+              go clean -testcache
+              make test-race RACE_PKGS="./turn/... ./exthost/... ./watcher/..."
     env:
       # Fail on a go.mod that needs a newer Go instead of downloading an unpinned toolchain.
       GOTOOLCHAIN: local
@@ -46,7 +84,7 @@ jobs:
           path: |
             ~/Library/Caches/go-build
             ~/Library/Caches/tinygo
-          key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}-${{ hashFiles('**/go.sum') }}
+          key: build-${{ matrix.id }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain/pins.txt') }}-${{ hashFiles('**/go.sum') }}
 
       - name: Install pinned toolchain
         run: |
@@ -63,17 +101,22 @@ jobs:
           wasm-opt --version
           shellcheck --version
 
-      - name: Lint
-        run: make lint
-
-      - name: Test
+      - name: ${{ matrix.name }}
         run: |
           set -euo pipefail
-          go clean -testcache
-          make test
+          ${{ matrix.run }}
 
-      - name: Race detector
-        run: make test-race
-
-      - name: Build
-        run: make build
+  # The one check a branch rule needs. It keeps the name of the job this workflow had before it was split.
+  gate:
+    name: Lint, test, build
+    needs: ci
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULT: ${{ needs.ci.result }}
+        run: |
+          set -euo pipefail
+          test "$RESULT" = success || { echo "the jobs finished as: $RESULT" >&2; exit 1; }

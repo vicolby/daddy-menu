@@ -26,7 +26,7 @@ MACOS_MIN := 26.0
 RELEASE_BUNDLE ?= build/Daddy Menu.app
 RELEASE_DMG ?= build/Daddy-Menu-$(VERSION)-arm64.dmg
 
-.PHONY: setup check-toolchain build bundle release-bundle release-dmg verify-release test test-race lint generate check-codegen
+.PHONY: setup check-toolchain build bundle release-bundle release-dmg verify-release test test-rest test-pkgs test-race lint generate check-codegen
 
 # Bare make lints. setup must be asked for by name.
 .DEFAULT_GOAL := lint
@@ -59,12 +59,14 @@ endif
 
 # test runs every Go module and Odin package even after one fails, then fails if any did, so one flake never hides another language's result.
 TEST_FAILED := build/.test-failed
+# TEST_SKIP is a regular expression for the import paths the Go run leaves out. It matches nothing for `make test`; test-rest sets it.
+TEST_SKIP ?= ^$$
 test: check-toolchain
 	@mkdir -p build && rm -f $(TEST_FAILED)
 ifeq ($(GO_DIRS),)
 	@echo "go: no sources, skip"
 else
-	@for d in $(GO_DIRS); do (cd $$d && go test -timeout 30m ./...) || echo $$d >> $(TEST_FAILED); done
+	@for d in $(GO_DIRS); do (cd $$d && go test -timeout 30m $$(go list ./... | grep -Ev '$(TEST_SKIP)')) || echo $$d >> $(TEST_FAILED); done
 endif
 ifeq ($(ODIN_PKGS),)
 	@echo "odin: no sources, skip"
@@ -75,7 +77,19 @@ endif
 	@if [ -s $(TEST_FAILED) ]; then echo "test: failed in:" >&2; sed 's/^/  /' $(TEST_FAILED) >&2; rm -f $(TEST_FAILED); exit 1; fi
 	@rm -f $(TEST_FAILED)
 
-# test-race runs the Go packages that own concurrency under the race detector. CI runs it after test.
+# CI gives each slow package of the tests module its own runner (test-pkgs), and test-rest runs everything else, so every test runs exactly once.
+# They are slow because their tests build Wasm with TinyGo or drive the native shell, so they are CPU bound and a runner has only three cores.
+SLOW_TEST_PKGS := e2e registry
+# The target-specific TEST_SKIP below reaches test, its prerequisite.
+test-rest: TEST_SKIP := /tests/($(shell printf '%s' '$(SLOW_TEST_PKGS)' | tr ' ' '|'))$$
+test-rest: test
+
+# test-pkgs runs the named packages of the tests module, for example make test-pkgs PKGS=e2e.
+test-pkgs: check-toolchain
+	@test -n "$(PKGS)" || { echo "PKGS must name packages of the tests module" >&2; exit 1; }
+	@(cd tests && go test -timeout 30m $(addprefix ./,$(PKGS)))
+
+# test-race runs the Go packages that own concurrency under the race detector. CI runs it as two jobs, each with its own RACE_PKGS.
 RACE_PKGS := ./registry/... ./turn/... ./exthost/... ./watcher/...
 test-race: check-toolchain
 	@(cd tests && go test -race -timeout 30m $(RACE_PKGS))

@@ -18,7 +18,7 @@ quit_waits_for_the_turn_and_for_an_unresolved_change :: proc(t: ^testing.T) {
 			say_to(&r, "close-popover")
 			testing.expect_value(t, say_to(&r, "quit").head, "ok refused")
 			testing.expect(t, !r.d.quit_requested)
-			testing.expect(t, popover.is_visible(&r.p))
+			testing.expect(t, popover.is_visible(&r.a.popover))
 			testing.expect(t, drawn_text(&r, "Wait for the turn before quitting"))
 			core_says(&r, wire.Turn_Status{state = state})
 		}
@@ -26,7 +26,7 @@ quit_waits_for_the_turn_and_for_an_unresolved_change :: proc(t: ^testing.T) {
 		say_to(&r, "close-popover")
 		testing.expect_value(t, say_to(&r, "quit").head, "ok refused")
 		testing.expect(t, !r.d.quit_requested)
-		testing.expect(t, popover.is_visible(&r.p))
+		testing.expect(t, popover.is_visible(&r.a.popover))
 		testing.expect(t, drawn_text(&r, "Keep or Undo the changes before quitting"))
 		command := "press keep" if action == wire.ACTION_KEEP else "press undo"
 		testing.expect_value(t, say_to(&r, command).head, "ok sent")

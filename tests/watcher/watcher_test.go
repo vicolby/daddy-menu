@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -122,7 +123,7 @@ func (r *rig) through() []watcher.Module {
 		for _, m := range batch {
 			if m.Extension == marker {
 				reached = true
-			} else {
+			} else if !strings.HasPrefix(m.Extension, "zz-marker") {
 				seen[m] = struct{}{}
 			}
 		}
@@ -139,6 +140,19 @@ func (r *rig) through() []watcher.Module {
 
 func view(ext string) watcher.Module   { return watcher.Module{Extension: ext, Kind: watcher.View} }
 func server(ext string) watcher.Module { return watcher.Module{Extension: ext, Kind: watcher.Server} }
+
+func TestThroughExcludesEarlierMarkers(t *testing.T) {
+	r := newRig(t)
+	r.through()
+	marker := fmt.Sprintf("zz-marker%d", sentinels.Load())
+	write(t, filepath.Join(r.root, marker, "view/main.go"), "package main\n// edited")
+	write(t, filepath.Join(r.root, marker, "server/main.go"), "package main")
+	write(t, filepath.Join(r.root, marker, "go.mod"), "module marker\n")
+	write(t, filepath.Join(r.root, "weather/view/main.go"), "package main")
+	if got, want := r.through(), []watcher.Module{view("weather")}; !slices.Equal(got, want) {
+		t.Fatalf("collection included earlier markers or missed the edit: got %v, want %v", got, want)
+	}
+}
 
 // Launch loads the existing workspace itself. Replaying its earlier writes would reset live widget state in Swap.
 func TestWritesBeforeWatchDoNotReportChanges(t *testing.T) {

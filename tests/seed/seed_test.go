@@ -180,26 +180,25 @@ func TestSeedRemovesStrayFilesFromHostOwnedDirectories(t *testing.T) {
 	}
 }
 
-// The change session keeps each widget folder's history in a .git inside it, host-owned folders included.
-// Seeding at every launch must not erase that history, and must still remove stray files beside it.
-func TestSeedLeavesTheChangeSessionRepositoryOfAHostOwnedDirectory(t *testing.T) {
+// Host-owned folders are not widget folders, so the change session keeps no repository in them.
+// A .git a previous build left there is a stray like any other, and seeding removes it.
+func TestSeedRemovesARepositoryFromAHostOwnedDirectory(t *testing.T) {
 	set := defaults(t)
 	ws := t.TempDir()
 	for _, p := range []string{"sdk/.git/HEAD", "sdk/.git/objects/ab/cdef", "starter/.git/HEAD"} {
 		writeFile(t, filepath.Join(ws, filepath.FromSlash(p)), "ref: refs/heads/main\n")
 	}
-	writeFile(t, filepath.Join(ws, "starter", "view", "extra.go"), "package main\n")
 	report, err := seed.Seed(ws, set)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertSeeded(t, ws, set)
-	for _, p := range []string{"sdk/.git/HEAD", "sdk/.git/objects/ab/cdef", "starter/.git/HEAD"} {
-		if _, err := os.Lstat(filepath.Join(ws, filepath.FromSlash(p))); err != nil {
-			t.Errorf("seeding removed %s: %v", p, err)
+	for _, p := range []string{"sdk/.git", "starter/.git"} {
+		if _, err := os.Lstat(filepath.Join(ws, filepath.FromSlash(p))); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("seeding left %s: %v", p, err)
 		}
 	}
-	if want := []string{"starter/view/extra.go"}; !reflect.DeepEqual(report.Removed, want) {
+	if want := []string{"sdk/.git/HEAD", "sdk/.git/objects/ab/cdef", "starter/.git/HEAD"}; !reflect.DeepEqual(report.Removed, want) {
 		t.Fatalf("removed %v, want %v", report.Removed, want)
 	}
 }

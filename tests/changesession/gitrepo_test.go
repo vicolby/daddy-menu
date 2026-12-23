@@ -41,6 +41,9 @@ func workspaceFixture(t *testing.T, root string) {
 	write(t, root, "AGENTS.md", "# workspace\n", 0o644)
 	mkdir(t, root, "recipes", 0o755)
 	write(t, root, "recipes/quota.md", "# quota\n", 0o644)
+	mkdir(t, root, "recipes/shared", 0o755)
+	write(t, root, "recipes/shared/base.md", "# base\n", 0o444)
+	chmod(t, root, "recipes/shared", 0o555)
 	mkdir(t, root, "empty", 0o700)
 }
 
@@ -660,6 +663,9 @@ func turn(t *testing.T, ws string) {
 	write(t, ws, "layout/main.go/inner.go", "package inner\n", 0o644)
 	write(t, ws, "empty/new.go", "package empty\n", 0o644)
 	removeAll(t, ws, "recipes/quota.md")
+	chmod(t, ws, "recipes/shared", 0o755)
+	write(t, ws, "recipes/shared/extra.md", "# extra\n", 0o644)
+	chmod(t, ws, "recipes/shared", 0o555)
 	mkdir(t, ws, "locked/deep", 0o755)
 	write(t, ws, "locked/deep/file", "x", 0o444)
 	chmod(t, ws, "locked/deep", 0o555)

@@ -12,8 +12,9 @@
 // filters, or signing, and a fixed commit identity. Commands name the host's artifact exclusions themselves, and Begin
 // also writes them to info/exclude; a .gitignore in the workspace has no say, so it cannot hide a source file
 // from Changes or bring an artifact back. A .git the user puts in a folder is used as it is and gets no special handling.
-// A repository nested deeper gets the same treatment: nested repositories are neither recorded nor restored, and Undo
-// removes untracked directories, nested repositories included, so a nested repository a turn moved can be lost.
+// A repository nested deeper gets the same treatment: nested repositories are neither recorded nor restored. Undo removes
+// untracked directories, nested repositories included, except one that existed at Begin and is still in place, which it
+// leaves as the turn left it; a nested repository a turn moved can be lost.
 //
 // A turn that deletes a whole widget folder deletes its .git with it. Undo cannot restore that folder, because the history
 // it restores from is gone. Undo restores everything else and then says plainly which folders it could not restore.
@@ -23,7 +24,8 @@
 //
 // Git records files, symlinks, and the executable bit, and nothing else. These are outside what Undo restores:
 //   - Directory modes below a widget folder's top level, and empty directories at Begin. Undo removes every directory
-//     git does not record, empty ones included, and leaves one that holds a build artifact.
+//     git does not record, empty ones included, and leaves one that holds a build artifact or a nested repository that is
+//     still where it was at Begin.
 //   - File permission bits other than the executable bit.
 //   - Sockets, named pipes, and device nodes. Git skips them, so Changes never reports one, Keep never records one, and Undo
 //     neither restores nor removes one, whether it existed at Begin or the turn created it, unless it is inside a directory

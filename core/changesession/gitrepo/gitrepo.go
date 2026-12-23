@@ -12,8 +12,8 @@
 // filters, or signing, and a fixed commit identity. Commands name the host's artifact exclusions themselves, and Begin
 // also writes them to info/exclude; a .gitignore in the workspace has no say, so it cannot hide a source file
 // from Changes or bring an artifact back. A .git the user puts in a folder is used as it is and gets no special handling.
-// A repository nested deeper gets the same treatment: it is not recorded and not restored, so Changes, Keep, and Undo never
-// depend on what is inside it. Changes reports one the turn created, and Undo removes that one as any directory it created.
+// A repository nested deeper gets the same treatment: nested repositories are neither recorded nor restored, and Undo
+// removes untracked directories, nested repositories included, so a nested repository a turn moved can be lost.
 //
 // A turn that deletes a whole widget folder deletes its .git with it. Undo cannot restore that folder, because the history
 // it restores from is gone. Undo restores everything else and then says plainly which folders it could not restore.
@@ -146,7 +146,8 @@ type folder struct {
 	kept string
 	// mode is the folder's permission bits at Begin.
 	mode fs.FileMode
-	// nested are the repositories nested in the folder at Begin, which no command records, reports, or removes.
+	// nested are the paths of the repositories nested in the folder at Begin, which Changes does not report and Undo does
+	// not remove while they are still there.
 	nested []string
 }
 

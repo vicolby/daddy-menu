@@ -1,6 +1,6 @@
 // Package changesession is the safety boundary around every turn.
 // A change session records the extension workspace before a turn, then reports the diff on disk, keeps it, or undoes it.
-// Adapters (the snapshot adapter, and the git adapter for tracked source) implement Adapter and Session.
+// The git adapter, which records each extension folder in a git repository the host owns, implements Adapter and Session.
 // Callers depend only on these interfaces; every destructive operation is guarded inside the adapter that performs it.
 package changesession
 
@@ -35,13 +35,9 @@ type Reason uint8
 const (
 	// ReasonWorkspaceUnusable is a workspace that cannot safely be recorded or restored.
 	ReasonWorkspaceUnusable Reason = iota + 1
-	// ReasonUnsupportedEntry is a workspace entry the session cannot record and restore, such as a socket or a device.
-	ReasonUnsupportedEntry
 	// ReasonCompleted is a call on a session that was already kept or undone.
 	ReasonCompleted
-	// ReasonDirtyTree is a tracked-source workspace whose repository had uncommitted changes when the session began.
-	ReasonDirtyTree
-	// ReasonHeadMoved is a tracked-source repository whose HEAD is no longer the commit recorded at Begin.
+	// ReasonHeadMoved is a repository whose HEAD is no longer the commit recorded at Begin.
 	ReasonHeadMoved
 )
 
@@ -50,12 +46,8 @@ func (r Reason) String() string {
 	switch r {
 	case ReasonWorkspaceUnusable:
 		return "workspace unusable"
-	case ReasonUnsupportedEntry:
-		return "unsupported entry"
 	case ReasonCompleted:
 		return "completed"
-	case ReasonDirtyTree:
-		return "dirty tree"
 	case ReasonHeadMoved:
 		return "head moved"
 	}

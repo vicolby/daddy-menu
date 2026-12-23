@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent"
-	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
+	"github.com/vicolby/daddy-menu/core/changesession/gitrepo"
 	"github.com/vicolby/daddy-menu/core/guidance"
 	"github.com/vicolby/daddy-menu/core/turn"
 	"github.com/vicolby/daddy-menu/core/wire"
@@ -34,7 +34,7 @@ func TestEveryTurnCarriesTheAgentPromptAndTheUsersTextUnchanged(t *testing.T) {
 	rec := recordingAgent{requests: make(chan agent.Request, 2)}
 	runner := turn.New(turn.Config{
 		Workspace: workspace,
-		Sessions:  snapshot.Adapter{Store: filepath.Join(scratch, "snapshots")},
+		Sessions:  gitrepo.Adapter{},
 		Agent:     rec,
 		Out:       discard{},
 	})
@@ -105,7 +105,7 @@ func newUndoRig(t *testing.T) *undoRig {
 	r := &undoRig{t: t, agent: editingAgent{requests: make(chan agent.Request, 8), fail: &fail, turns: &turns, stopAfterEdit: &stopAfterEdit, edited: make(chan struct{})}, out: recordingOut{msgs: make(chan any, 64)}}
 	r.runner = turn.New(turn.Config{
 		Workspace: workspace,
-		Sessions:  snapshot.Adapter{Store: filepath.Join(scratch, "snapshots")},
+		Sessions:  gitrepo.Adapter{},
 		Agent:     r.agent,
 		Out:       r.out,
 	})

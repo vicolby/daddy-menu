@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -20,7 +21,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/agent"
 	"github.com/vicolby/daddy-menu/core/agent/fake"
 	"github.com/vicolby/daddy-menu/core/changesession"
-	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
+	"github.com/vicolby/daddy-menu/core/changesession/gitrepo"
 	"github.com/vicolby/daddy-menu/core/turn"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/core/wireserver"
@@ -59,6 +60,20 @@ type countingSessions struct {
 	// invalidName, when set, makes each session report one more change whose name is not valid UTF-8,
 	// as a file on a filesystem that stores arbitrary name bytes would.
 	invalidName atomic.Bool
+	// cleanupFails, when set, makes each session's Keep and Undo complete the session and then report a cleanup failure,
+	// as an adapter whose last step after restoring or keeping can fail would.
+	cleanupFails atomic.Bool
+}
+
+// cleanupFailureSession completes the session and then returns an error, so the session is done and the call still failed.
+type cleanupFailureSession struct{ changesession.Session }
+
+func (s cleanupFailureSession) Keep() error {
+	return errors.Join(s.Session.Keep(), errors.New("discard record: permission denied"))
+}
+
+func (s cleanupFailureSession) Undo() error {
+	return errors.Join(s.Session.Undo(), errors.New("discard record: permission denied"))
 }
 
 // invalidNameSession reports an extra change named by bytes that are not valid UTF-8.
@@ -80,6 +95,9 @@ func (c *countingSessions) Begin(workspace string) (changesession.Session, error
 	session, err := c.inner.Begin(workspace)
 	if err == nil && c.invalidName.Load() {
 		session = invalidNameSession{session}
+	}
+	if err == nil && c.cleanupFails.Load() {
+		session = cleanupFailureSession{session}
 	}
 	return session, err
 }
@@ -161,7 +179,7 @@ func newRigTitled(t *testing.T, titles turn.Titles) *rig {
 		t:         t,
 		workspace: workspace,
 		scratch:   scratch,
-		sessions:  &countingSessions{inner: snapshot.Adapter{Store: filepath.Join(scratch, "snapshots")}},
+		sessions:  &countingSessions{inner: gitrepo.Adapter{}},
 		client:    client,
 		received:  make(chan any, 64),
 	}
@@ -667,36 +685,26 @@ func TestTerminalMessagesAllowImmediateNextRequests(t *testing.T) {
 }
 
 func TestCleanupFailureDoesNotLeaveCompletedActionsPending(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("requires directory permissions to deny cleanup")
-	}
 	for _, action := range []string{"no-op", "keep", "undo"} {
 		t.Run(action, func(t *testing.T) {
 			r := newRig(t)
-			store := filepath.Join(r.scratch, "snapshots")
-			t.Cleanup(func() { _ = os.Chmod(store, 0o700) })
+			r.sessions.cleanupFails.Store(true)
 			before := tree(t, r.workspace)
 			if action == "no-op" {
 				ready, release := r.sentinel("ready"), r.sentinel("release")
 				r.submit("signal "+ready, "wait "+release)
 				r.waitFor(ready)
-				if err := os.Chmod(store, 0o500); err != nil {
-					t.Fatal(err)
-				}
 				writeFile(t, release, "")
 				if got := r.result(); got.Outcome != wire.OutcomeChangedNothing || got.CanKeep || got.CanUndo {
 					t.Fatalf("no-op cleanup: %+v", got)
 				}
 			} else {
 				r.turn("write weather/main.go x")
-				if err := os.Chmod(store, 0o500); err != nil {
-					t.Fatal(err)
-				}
 				var msg any = wire.Keep{}
 				if action == "undo" {
 					msg = wire.Undo{}
 				}
-				if got := r.action(msg); got.Ok || got.Open || !strings.Contains(got.Detail, "discard snapshot") {
+				if got := r.action(msg); got.Ok || got.Open || !strings.Contains(got.Detail, "discard record") {
 					t.Fatalf("cleanup failure: %+v", got)
 				}
 			}
@@ -707,9 +715,7 @@ func TestCleanupFailureDoesNotLeaveCompletedActionsPending(t *testing.T) {
 			} else if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
 				t.Fatalf("workspace %v want %v", after, before)
 			}
-			if err := os.Chmod(store, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			r.sessions.cleanupFails.Store(false)
 			if got := r.turn("write next/main.go x"); got.Outcome != wire.OutcomeChanged {
 				t.Fatalf("next turn: %+v", got)
 			}
@@ -719,29 +725,41 @@ func TestCleanupFailureDoesNotLeaveCompletedActionsPending(t *testing.T) {
 
 func TestUndoFailureBeforeCompletionRemainsRetryable(t *testing.T) {
 	r := newRig(t)
-	writeFile(t, r.path(".git/HEAD"), "user repository")
 	before := tree(t, r.workspace)
 	r.turn("write weather/main.go x")
-	backup := r.sentinel("git")
-	if err := os.Rename(r.path(".git"), backup); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.action(wire.Undo{}); got.Ok || !got.Open || !strings.Contains(got.Detail, "user .git entry") {
+	// Someone commits in a widget folder's repository while the turn waits to be decided, so Undo refuses to reset past it.
+	repository := filepath.Join(r.workspace, "clock", ".git")
+	head := strings.TrimSpace(gitIn(t, repository, "rev-parse", "HEAD"))
+	headTree := strings.TrimSpace(gitIn(t, repository, "rev-parse", "HEAD^{tree}"))
+	moved := strings.TrimSpace(gitIn(t, repository, "commit-tree", headTree, "-p", head, "-m", "someone else"))
+	gitIn(t, repository, "update-ref", "HEAD", moved)
+	if got := r.action(wire.Undo{}); got.Ok || !got.Open || !strings.Contains(got.Detail, "HEAD of") {
 		t.Fatalf("undo refusal: %+v", got)
 	}
 	r.submit("write other/main.go x")
 	if got := r.nextStatus(); got.State != wire.TurnRejected || got.Detail != "keep or undo the last turn's changes first" {
 		t.Fatalf("submit during incomplete undo: %+v", got)
 	}
-	if err := os.Rename(backup, r.path(".git")); err != nil {
-		t.Fatal(err)
-	}
+	gitIn(t, repository, "update-ref", "HEAD", head)
 	if got := r.action(wire.Undo{}); !got.Ok || got.Open {
 		t.Fatalf("undo retry: %+v", got)
 	}
 	if after := tree(t, r.workspace); !reflect.DeepEqual(after, before) {
 		t.Fatalf("workspace %v want %v", after, before)
 	}
+}
+
+// gitIn runs git against the repository at gitdir with no user configuration, and returns its output.
+func gitIn(t *testing.T, gitdir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"--git-dir", gitdir}, args...)...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
 }
 
 func TestFakeAdapterRequiresExactStopReasons(t *testing.T) {
@@ -872,6 +890,13 @@ func tree(t *testing.T, root string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(root, path)
+		// The change session keeps a repository in each widget folder; it is not part of what the tests compare.
+		if parts := strings.Split(rel, string(filepath.Separator)); len(parts) == 2 && parts[1] == ".git" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			out[rel+"/"] = ""
 			return nil

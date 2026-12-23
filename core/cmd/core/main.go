@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/agent/claude"
-	"github.com/vicolby/daddy-menu/core/changesession/snapshot"
+	"github.com/vicolby/daddy-menu/core/changesession/gitrepo"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
@@ -50,8 +50,8 @@ func run(args []string, stderr io.Writer) int {
 			cancel()
 		}()
 	}
-	dir, workspace, store := seedWorkspace(stderr)
-	if err := serve(ctx, *socket, dir, workspace, store, stderr); err != nil {
+	dir, workspace := seedWorkspace(stderr)
+	if err := serve(ctx, *socket, dir, workspace, stderr); err != nil {
 		if ctx.Err() != nil {
 			fmt.Fprintln(stderr, "core: shell gone, exiting")
 			return 0
@@ -62,10 +62,9 @@ func run(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// seedWorkspace restores the managed defaults and returns the state directory, the extension workspace,
-// and the change session snapshot store.
+// seedWorkspace restores the managed defaults and returns the state directory and the extension workspace.
 // A failure is logged with its path and never stops launch; the paths are empty when the state directory is unknown.
-func seedWorkspace(stderr io.Writer) (dir, workspace, store string) {
+func seedWorkspace(stderr io.Writer) (dir, workspace string) {
 	logErr := func(err error) { logSeedErr(stderr, err) }
 	exe, err := os.Executable()
 	if err == nil {
@@ -73,19 +72,19 @@ func seedWorkspace(stderr io.Writer) (dir, workspace, store string) {
 	}
 	if err != nil {
 		logErr(err)
-		return "", "", ""
+		return "", ""
 	}
 	home, _ := os.UserHomeDir()
 	dir, err = statedir.Dir(exe, home)
 	if err != nil {
 		logErr(err)
-		return "", "", ""
+		return "", ""
 	}
-	workspace, store = statedir.Workspace(dir), statedir.Snapshots(dir)
+	workspace = statedir.Workspace(dir)
 	set, err := seed.Defaults()
 	if err != nil {
 		logErr(err)
-		return dir, workspace, store
+		return dir, workspace
 	}
 	report, err := seed.Seed(workspace, set)
 	if report.Workspace != "" {
@@ -94,7 +93,7 @@ func seedWorkspace(stderr io.Writer) (dir, workspace, store string) {
 	if err != nil {
 		logErr(err)
 	}
-	return dir, workspace, store
+	return dir, workspace
 }
 
 // logSeedErr logs each failure joined into err on its own line.
@@ -108,7 +107,7 @@ func logSeedErr(stderr io.Writer, err error) {
 	fmt.Fprintf(stderr, "core: seed: %v\n", err)
 }
 
-func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.Writer) error {
+func serve(ctx context.Context, socket, dir, workspace string, stderr io.Writer) error {
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return err
@@ -143,7 +142,7 @@ func serve(ctx context.Context, socket, dir, workspace, store string, stderr io.
 		Widgets:   gate,
 		Workspace: workspace,
 		Titles:    gate,
-		Sessions:  devSessions(snapshot.Adapter{Store: store}, stderr),
+		Sessions:  gitrepo.Adapter{},
 		Agent:     devAgent(claude.New(claude.Config{StateDir: claudeState}), stderr),
 		Out:       srv,
 	})

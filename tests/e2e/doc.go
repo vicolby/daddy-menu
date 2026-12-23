@@ -87,11 +87,9 @@
 // and `press undo`, and check the disk and a full repaint (`redraw`) for what the bar and the popover draw. They cover
 // Undo (files and widget go), Keep (both stay), the widget's title in the bar and its not-kept-yet mark before and after
 // the decision, that no status is left behind in the composer, a turn that changed nothing, a failed turn with a partial change that Undo
-// takes back, and the two git guards. The guards need the tracked-source change session, which a core built with the
-// devtrigger tag runs when DM_DEV_CHANGE_SESSION is "git", over a workspace that is a clean git work tree: a dirty tree
-// refuses the turn before the agent runs, and Undo is refused once HEAD has moved and goes through when HEAD is back.
-// TestReleaseCoreHasNoTrackedSourceSwitch checks that a core built without the tag stays on the snapshot session when
-// DM_DEV_CHANGE_SESSION is set: it logs no tracked-source session, and a dirty git work tree does not refuse the turn.
+// takes back, and the git guard: a repository whose HEAD moved while a turn waits
+// refuses Keep and Undo, and Undo goes through once HEAD is back. A hand edit made before a turn is not the turn's change and
+// survives its Undo.
 //
 // # Idle
 //

@@ -140,8 +140,8 @@ The [registry's Swap contract](core/registry/swap.go) documents the swap itself.
   A turn does not edit the workspace until the launch render is done; Stop cancels that wait without starting the agent.
 - **Source is not trusted to be well-formed.**
   Symlinks in captured build trees are rejected, absolute local replacement targets are unsupported, and Go workspace mode and user Go configuration are disabled so they cannot redirect compiler inputs.
-- **Change sessions share one interface.**
-  Both implementations satisfy the [`Adapter` and `Session` interfaces](core/changesession/changesession.go); adapter-specific behavior is documented with the [snapshot](core/changesession/snapshot/snapshot.go) and [Git](core/changesession/gitsession/gitsession.go) implementations.
+- **Change sessions are git repositories the host owns.**
+  The [git adapter](core/changesession/gitrepo/gitrepo.go) implements the [`Adapter` and `Session` interfaces](core/changesession/changesession.go) with one git repository per widget folder, a `.git` inside the folder, run with no user git configuration; [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md) records why, and what git cannot restore.
 
 ## Rendering
 
@@ -300,7 +300,7 @@ Calling rules, cancellation behavior, encodings, typed errors, and path protecti
 - The shell holds no credentials, runs no extension code, and parses wire messages as data with no scripting.
 - View modules have no privileged imports; their only route outward is `invoke`, answered with server-action results.
 - Server modules hold secrets in their own linear memory and the core; failure text crossing to the shell is sanitized by the core first.
-- Packaged runtime state lives under `~/.daddy-menu`: extensions, module and compilation caches, preferences, logs, snapshots, and agent sessions.
+- Packaged runtime state lives under `~/.daddy-menu`: extensions, module and compilation caches, preferences, logs, and agent sessions.
   None of it is written into the app bundle, which holds the shell, the core, and the read-only build toolchain in `Contents/Resources/toolchain`; toolchain provisioning follows [ADR-0002](docs/adr/0002-extensions-are-tinygo-wasm-modules.md).
 
 ## Repository layout

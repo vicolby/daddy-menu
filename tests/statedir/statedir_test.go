@@ -65,7 +65,7 @@ func TestAgentStateIsOneDirectoryPerAgentInsideTheStateDirectory(t *testing.T) {
 	if want := filepath.Join(dir, "agents", "claude"); claude != want {
 		t.Fatalf("claude state %s, want %s", claude, want)
 	}
-	if claude == other || claude == statedir.Workspace(dir) || claude == statedir.Snapshots(dir) {
+	if claude == other || claude == statedir.Workspace(dir) {
 		t.Fatalf("agent state must not overlap another directory: %s, %s", claude, other)
 	}
 }

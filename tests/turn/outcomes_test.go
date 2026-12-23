@@ -87,9 +87,6 @@ func TestUnavailableWorkspaceRefusesBeforeStartingAgentAndCanRetry(t *testing.T)
 	if _, err := os.Stat(ran); !os.IsNotExist(err) {
 		t.Fatalf("agent started despite workspace refusal: %v", err)
 	}
-	if _, err := os.Stat(r.sentinel("snapshots")); !os.IsNotExist(err) {
-		t.Fatalf("snapshot store created despite workspace refusal: %v", err)
-	}
 	if err := os.Rename(backup, r.workspace); err != nil {
 		t.Fatal(err)
 	}

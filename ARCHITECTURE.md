@@ -113,7 +113,7 @@ The current [extension host](core/exthost/host.go) loads view and server modules
 
 The core watches the workspace and swaps a rebuilt module in without restarting.
 The [watcher](core/watcher/watcher.go) documents which paths map to which modules, and the [builder](core/builder) documents the captured build inputs, the content-addressed cache, and path sanitizing through the [shared sanitizer](core/sanitize/sanitize.go).
-The [registry](core/registry/registry.go) documents the swap itself.
+The [registry's Swap contract](core/registry/swap.go) documents the swap itself.
 
 - **Build only what changed, once.**
   A burst of writes is one batch, so one build per module, and a content-addressed cache hit skips compilation.

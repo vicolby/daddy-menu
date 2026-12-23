@@ -2,7 +2,7 @@
 
 ## Toolchain
 
-Local machines, the `no-mistakes` pipeline, and CI build with the same pinned toolchain: Go, staticcheck, Odin, TinyGo, and Binaryen on macOS arm64.
+Local machines, the `no-mistakes` pipeline, and CI build with the same pinned toolchain: Go, staticcheck, Odin, TinyGo, Binaryen, and ShellCheck on macOS arm64.
 [`toolchain/pins.txt`](../toolchain/pins.txt) holds the version, archive URL, and sha256 that `make setup` and CI install, and CI reads it through the same script you run.
 
 ```sh

@@ -55,6 +55,7 @@ const (
 	StopFailed
 )
 
+// String returns the stop reason's lowercase name.
 func (r StopReason) String() string {
 	switch r {
 	case StopCompleted:

@@ -18,6 +18,7 @@ type RefusedError struct {
 	reason string
 }
 
+// Error reports why the handshake was refused.
 func (e *RefusedError) Error() string { return e.reason }
 
 // Negotiate applies one side of the handshake: local is this process's hello and peer is the one it received.

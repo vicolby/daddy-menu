@@ -40,7 +40,10 @@ type UnavailableError struct {
 	Err error
 }
 
+// Error reports the cause of the unavailability.
 func (e *UnavailableError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the cause of the unavailability.
 func (e *UnavailableError) Unwrap() error { return e.Err }
 
 // Config configures a Registry.

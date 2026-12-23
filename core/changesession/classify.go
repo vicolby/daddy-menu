@@ -24,6 +24,7 @@ const (
 	SurfaceOther
 )
 
+// String returns the surface's lowercase name.
 func (s Surface) String() string {
 	switch s {
 	case SurfaceExtension:
@@ -54,6 +55,7 @@ const (
 	KindRemoved
 )
 
+// String returns the kind's lowercase name.
 func (k Kind) String() string {
 	switch k {
 	case KindCreated:

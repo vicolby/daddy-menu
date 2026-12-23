@@ -45,6 +45,7 @@ const (
 	ReasonHeadMoved
 )
 
+// String returns the reason's human-readable name.
 func (r Reason) String() string {
 	switch r {
 	case ReasonWorkspaceUnusable:
@@ -72,6 +73,7 @@ func Refuse(reason Reason, detail string) *RefusedError {
 	return &RefusedError{Reason: reason, detail: detail}
 }
 
+// Error reports the refusal's detail message.
 func (e *RefusedError) Error() string { return e.detail }
 
 // RefuseCompleted returns the refusal for op on a change session that already completed.

@@ -29,6 +29,7 @@ const (
 	Server
 )
 
+// String returns the module kind's lowercase name.
 func (k Kind) String() string {
 	switch k {
 	case View:

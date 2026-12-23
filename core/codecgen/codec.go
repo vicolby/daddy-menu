@@ -20,10 +20,12 @@ type UnknownKindError struct {
 	Kind uint16
 }
 
+// Error reports the unknown frame kind.
 func (e *UnknownKindError) Error() string {
 	return fmt.Sprintf("wire: unknown kind %d", e.Kind)
 }
 
+// Unwrap returns ErrProtocol.
 func (e *UnknownKindError) Unwrap() error { return ErrProtocol }
 
 // Prepared is a schema indexed for the frame codec.

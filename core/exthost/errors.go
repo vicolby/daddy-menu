@@ -23,6 +23,7 @@ const (
 	ReasonCanceled
 )
 
+// String returns the reason's lowercase name.
 func (r Reason) String() string {
 	switch r {
 	case ReasonDeadline:
@@ -51,6 +52,7 @@ type CutOff struct {
 	Err error
 }
 
+// Error reports which call was cut off and why.
 func (c *CutOff) Error() string {
 	if c.Dropped {
 		return fmt.Sprintf("%s not run: the instance stopped responding earlier (%v)", c.Export, c.Err)
@@ -66,6 +68,7 @@ func (c *CutOff) Error() string {
 	return fmt.Sprintf("%s stopped responding: %v", c.Export, c.Err)
 }
 
+// Unwrap returns the guest fault, or for a dropped call the CutOff that closed the instance.
 func (c *CutOff) Unwrap() error { return c.Err }
 
 // ABIError is a module refused before instantiation because it does not record an ABI version this core speaks.
@@ -78,11 +81,13 @@ type ABIError struct {
 	Message              string
 }
 
+// Error reports the refusal message.
 func (e *ABIError) Error() string { return e.Message }
 
 // NoExportError is a call to an export that the module does not have or that is not an entry point of its kind.
 type NoExportError struct{ Export string }
 
+// Error reports the export that is not an entry point.
 func (e *NoExportError) Error() string {
 	return fmt.Sprintf("exthost: %q is not an entry point this module exports", e.Export)
 }

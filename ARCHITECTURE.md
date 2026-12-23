@@ -225,7 +225,7 @@ The rendering decision that matters most: **extension code produces a view tree,
   Quit and a new turn both wait for the decision.
 - **Change marks follow the session.**
   While the agent runs, the registry publishes membership through `session_changes` before refreshing widgets, and the shell marks each created or changed widget "New - not kept yet" or "Edited - not kept yet".
-  Keep clears the marks; Undo clears them, removes newly created widgets, restores edited ones, and recreates removed ones.
+  Keep clears the marks; Undo clears them, removes newly created widgets, and restores edited ones. A widget folder the turn deleted, renamed, or replaced cannot be recreated, as [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md) records.
   If the final diff cannot be read, known marks remain while the session is open.
   The [retained store](shell/retained/store.odin) adds the badge to the drawn tree and keeps the core's source tree.
 

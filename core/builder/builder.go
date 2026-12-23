@@ -48,6 +48,7 @@ type Error struct {
 	Message string
 }
 
+// Error reports the build failure message.
 func (e *Error) Error() string { return e.Message }
 
 // Builder builds modules into a cache under the runtime state directory.

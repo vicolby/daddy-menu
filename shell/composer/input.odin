@@ -72,7 +72,7 @@ bytes_of :: proc(c: ^Composer, r: Maybe(textfield.Range)) -> Maybe(textfield.Ran
 
 // command_for_selector is the command a text input client's selector name asks for, and false for a selector the
 // composer has no use for. Up and down navigate visual lines.
-command_for_selector :: proc(selector: string) -> (command: Command, ok: bool) {
+command_for_selector :: proc(selector: string) -> (command: textfield.Command, ok: bool) {
 	switch selector {
 	case "insertNewline:":
 		return .Submit, true

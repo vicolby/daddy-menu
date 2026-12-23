@@ -1,6 +1,6 @@
 # Runs on Apple silicon, the platform the product ships on. The steps below define the checks.
 #
-# Go, staticcheck, Odin, TinyGo, and Binaryen are pinned by exact version and sha256 in toolchain/pins.txt, which `make setup` installs. A missing tool fails the job; nothing is skipped.
+# Go, staticcheck, Odin, TinyGo, Binaryen, and ShellCheck are pinned by exact version and sha256 in toolchain/pins.txt, which `make setup` installs. A missing tool fails the job; nothing is skipped.
 #
 # Also pinned from the current official releases:
 # - Runner macos-26, the arm64 macOS 26 image (https://docs.github.com/en/actions/reference/runners/github-hosted-runners,
@@ -61,6 +61,7 @@ jobs:
           odin version
           tinygo version
           wasm-opt --version
+          shellcheck --version
 
       - name: Lint
         run: make lint

@@ -74,45 +74,6 @@ Host :: struct {
 	changed: proc(data: rawptr),
 }
 
-// Command is a key's meaning to a text field, which the platform maps its own key bindings to.
-Command :: enum {
-	Submit,
-	Newline,
-	Delete_Backward,
-	Delete_Forward,
-	Delete_Word_Backward,
-	Delete_To_Start,
-	Delete_Line_Start,
-	Delete_Line_End,
-	Delete_Paragraph_Start,
-	Delete_Paragraph_End,
-	Move_Line_Start,
-	Move_Line_End,
-	Move_Paragraph_Start,
-	Move_Paragraph_End,
-	Select_Line_Start,
-	Select_Line_End,
-	Select_Paragraph_Start,
-	Select_Paragraph_End,
-	Move_Left,
-	Move_Right,
-	Move_Up,
-	Move_Down,
-	Move_Word_Left,
-	Move_Word_Right,
-	Move_Home,
-	Move_End,
-	Select_Left,
-	Select_Right,
-	Select_Up,
-	Select_Down,
-	Select_Word_Left,
-	Select_Word_Right,
-	Select_Home,
-	Select_End,
-	Select_All,
-}
-
 // Composer is made with init and released with destroy. It is used from the thread that owns the window.
 Composer :: struct {
 	host:        Host,
@@ -275,7 +236,7 @@ cancel_marked_text :: proc(c: ^Composer) {
 
 // run_command is a key command. Submit sends; text edits wait while a turn is in flight; the moves and
 // selections work at any time, so a request in flight can still be selected and copied.
-run_command :: proc(c: ^Composer, command: Command) {
+run_command :: proc(c: ^Composer, command: textfield.Command) {
 	c.manual_scroll = false
 	if command != .Move_Up && command != .Move_Down && command != .Select_Up && command != .Select_Down {
 		c.preferred_x = nil

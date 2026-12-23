@@ -217,7 +217,7 @@ route :: proc(a: ^App) -> textroute.Route {
 }
 
 // run_command runs a key command where the window's text goes, as a key binding's selector does.
-run_command :: proc(a: ^App, command: composer.Command) {
+run_command :: proc(a: ^App, command: textfield.Command) {
 	textroute.command(route(a), command)
 	edited(a)
 }

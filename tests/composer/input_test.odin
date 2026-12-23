@@ -136,7 +136,7 @@ a_point_maps_to_a_utf16_character_index :: proc(t: ^testing.T) {
 selectors_map_to_commands :: proc(t: ^testing.T) {
 	Case :: struct {
 		selector: string,
-		command:  composer.Command,
+		command:  textfield.Command,
 	}
 	cases := [?]Case {
 		{"insertNewline:", .Submit},

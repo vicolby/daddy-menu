@@ -9,8 +9,8 @@ if [ "$#" -ne 2 ]; then
   exit 2
 fi
 VERSION=$1 SHA256=$2
-printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must be x.y.z, got '$VERSION'" >&2; exit 1; }
-printf '%s' "$SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "sha256 must be 64 lowercase hex digits" >&2; exit 1; }
+grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$VERSION" || { echo "version must be x.y.z, got '$VERSION'" >&2; exit 1; }
+grep -Eq '^[0-9a-f]{64}$' <<<"$SHA256" || { echo "sha256 must be 64 lowercase hex digits" >&2; exit 1; }
 
 # The cask's macOS requirement must be the Makefile's MACOS_MIN. Add a row here when MACOS_MIN moves.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

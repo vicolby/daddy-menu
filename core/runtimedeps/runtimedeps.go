@@ -11,9 +11,10 @@ type Kind string
 const (
 	// Bundled tools are copied into the app bundle under Contents/Resources/toolchain.
 	Bundled Kind = "bundled"
-	// Formula and Cask tools are Homebrew packages the cask declares as dependencies.
+	// Formula tools are Homebrew formulae the cask declares as dependencies.
 	Formula Kind = "formula"
-	Cask    Kind = "cask"
+	// Cask tools are Homebrew casks the cask declares as dependencies.
+	Cask Kind = "cask"
 )
 
 // Tool is an external program the app needs at runtime.

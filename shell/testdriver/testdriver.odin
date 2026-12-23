@@ -35,7 +35,7 @@
 //	click-composer <x> <y>        click at a point in the visible field, which places the caret there
 //	compose <text>                set the marked text of the focused field, else the composer, an input method's composition in progress. An open list ignores it
 //	commit-compose, cancel-compose  commit or drop the composition. An open list ignores them
-//	key <name>                    a composer.Command name in lowercase with underscores replaced by hyphens, taken by an open list, else the focused field, else the composer
+//	key <name>                    a textfield.Command name in lowercase with underscores replaced by hyphens, taken by an open list, else the focused field, else the composer
 //	submit                        press Enter in the composer: "ok sent", or "ok ignored" when it sends nothing
 //	composer                      the composer's state, status, text, caret, selection and marked range, as one line
 //	field                         the focused field's widget, key, text, caret, selection and marked range, as one line, or "ok 0"
@@ -563,7 +563,7 @@ press_key :: proc(d: ^Driver, args: string, allocator := context.allocator) -> R
 	if !popover.is_visible(&d.app.popover) {
 		return {err = "the popover is not visible"}
 	}
-	for command in composer.Command {
+	for command in textfield.Command {
 		spelled, _ := strings.replace_all(strings.to_lower(fmt.tprintf("%v", command), context.temp_allocator), "_", "-", context.temp_allocator)
 		if spelled != name {
 			continue
@@ -578,7 +578,7 @@ press_key :: proc(d: ^Driver, args: string, allocator := context.allocator) -> R
 }
 
 // is_edit is whether command changes the text, which a turn in flight does not allow.
-is_edit :: proc(command: composer.Command) -> bool {
+is_edit :: proc(command: textfield.Command) -> bool {
 	#partial switch command {
 	case .Newline, .Delete_Backward, .Delete_Forward, .Delete_Word_Backward, .Delete_To_Start, .Delete_Line_Start, .Delete_Line_End, .Delete_Paragraph_Start, .Delete_Paragraph_End:
 		return true

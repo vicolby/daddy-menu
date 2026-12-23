@@ -29,6 +29,7 @@ const (
 	Server
 )
 
+// String returns the module kind's lowercase name.
 func (k Kind) String() string {
 	switch k {
 	case View:
@@ -246,6 +247,8 @@ func sorted(set map[Module]struct{}) []Module {
 	return mods
 }
 
+// Affected returns the modules a change to entry, a path relative to workspace, affects, as the Watcher would for a write to it.
+// It names the modules without waiting for an event.
 func Affected(workspace, entry string) []Module {
 	w := &Watcher{root: workspace}
 	return w.modules(rawEvent{path: filepath.Join(workspace, entry)})

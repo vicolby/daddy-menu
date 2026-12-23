@@ -1,3 +1,6 @@
+// This test stays beside the code instead of in tests/ because it drives the unexported handleEvent, the entry point the
+// host calls through the module's export, with an input buffer it then overwrites.
+
 package widget
 
 import (

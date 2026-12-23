@@ -2,7 +2,6 @@ package retained
 
 import "core:strings"
 import abi "../abi"
-import "../composer"
 import "../draw"
 import "../kit"
 import "../layout"
@@ -429,7 +428,7 @@ scroll_menu :: proc(s: ^Store, x, y, delta: f32) -> bool {
 	return true
 }
 
-menu_command :: proc(s: ^Store, command: composer.Command) -> bool {
+menu_command :: proc(s: ^Store, command: textfield.Command) -> bool {
 	if s.menu == nil {
 		return false
 	}

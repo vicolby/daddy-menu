@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/vicolby/daddy-menu/core/changesession"
@@ -74,7 +75,7 @@ func (r *Registry) EndTurn(ctx context.Context, changes ...changesession.Change)
 	stop := context.AfterFunc(r.life, cancel)
 	defer stop()
 	var mods []watcher.Module
-	for _, id := range slices.Sorted(mapKeys(touched)) {
+	for _, id := range slices.Sorted(maps.Keys(touched)) {
 		if touched[id].view || touched[id].server {
 			mods = append(mods, watcher.Module{Extension: id, Kind: watcher.View})
 		}

@@ -38,7 +38,8 @@ const (
 	// KindInput is the shell sending a user interaction with a node that takes input.
 	KindInput uint16 = 13
 	// KindTurnStop is the shell canceling the current turn.
-	KindTurnStop       uint16 = 14
+	KindTurnStop uint16 = 14
+	// KindSessionChanges is the core reporting the change session's live diff while a turn runs.
 	KindSessionChanges uint16 = 15
 )
 
@@ -184,6 +185,7 @@ type SessionChanges struct {
 	Changes []ChangeEntry
 }
 
+// Kind reports the session changes frame kind.
 func (SessionChanges) Kind() uint16 { return KindSessionChanges }
 
 // Keep is the shell asking to keep a turn's changes.

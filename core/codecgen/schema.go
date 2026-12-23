@@ -21,6 +21,7 @@ var Little = Order{binary: binary.LittleEndian, odin: "Little"}
 type Scalar int
 
 const (
+	// U8, U16, and U32 are unsigned integers of 1, 2, and 4 bytes in the schema's byte order.
 	U8 Scalar = iota
 	U16
 	U32

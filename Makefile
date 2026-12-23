@@ -4,6 +4,7 @@ GO_DIRS := $(strip $(foreach d,core sdk extensions tests,$(if $(shell find $(d) 
 ODIN_PKGS := $(sort $(patsubst %/,%,$(dir $(shell find shell tests -name '*.odin' 2>/dev/null))))
 ODIN_VET := -vet -strict-style
 GENERATED := wire/codec.odin abi/codec.odin
+SHELL_SCRIPTS := $(wildcard release/*.sh) toolchain/toolchain.sh
 
 # The pinned toolchain (toolchain/pins.txt) is put first on PATH. Every target except setup runs the toolchain check first.
 TOOLCHAIN := toolchain/toolchain.sh
@@ -52,6 +53,8 @@ else
 	@for p in $(ODIN_PKGS); do odin check $$p $(ODIN_VET) -no-entry-point || exit 1; done
 	@odin check shell $(ODIN_VET) -define:DM_TEST_DRIVER=true
 endif
+	@# Through sh so the pinned PATH above finds shellcheck; make resolves a bare command against its own PATH.
+	@sh -c 'shellcheck "$$@"' sh $(SHELL_SCRIPTS)
 	@$(MAKE) check-codegen
 
 # test runs every Go module and Odin package even after one fails, then fails if any did, so one flake never hides another language's result.

@@ -24,6 +24,7 @@ const (
 	SurfaceOther
 )
 
+// String returns the surface's lowercase name.
 func (s Surface) String() string {
 	switch s {
 	case SurfaceExtension:
@@ -46,11 +47,15 @@ func (s Surface) String() string {
 type Kind uint8
 
 const (
+	// KindCreated is a path or surface that did not exist before the change.
 	KindCreated Kind = iota + 1
+	// KindUpdated is one that existed before and after, with different content.
 	KindUpdated
+	// KindRemoved is one that existed before and is gone.
 	KindRemoved
 )
 
+// String returns the kind's lowercase name.
 func (k Kind) String() string {
 	switch k {
 	case KindCreated:

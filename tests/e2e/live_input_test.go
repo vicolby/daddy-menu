@@ -17,10 +17,8 @@ import (
 )
 
 // This test opens the real popover on the real display and presses the counter fixture's Add button with a real mouse
-// click, which reaches the platform's mouseDown, the shell's hit test, the wire, the core and the Wasm view. It requires
-// an unlocked desktop and Accessibility, event-posting and Screen Recording access. Run with DM_NATIVE_UI_TEST=1.
-// DM_LIVE_EVIDENCE names the directory that keeps the screenshots and the log; it defaults to a temporary one that is
-// removed.
+// click, which reaches the platform's mouseDown, the shell's hit test, the wire, the core and the Wasm view.
+// Setup and evidence options are in docs/development.md under Native UI tests.
 func TestLiveClickPressesAKitButton(t *testing.T) {
 	t.Parallel()
 	requireLiveDesktop(t)

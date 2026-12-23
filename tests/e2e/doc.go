@@ -32,10 +32,8 @@
 //
 // # Live runs
 //
-// Most tests here run the dev app bundle (`make bundle`) without a display. The native UI live runs drive the real menu
-// bar and display and skip unless `DM_NATIVE_UI_TEST=1`; what they need and how to run them is in docs/development.md
-// under Native UI tests. Each starts with requireLiveDesktop, which holds one lock for the test's whole run, because they
-// share one menu bar, pointer, and active popover.
+// Most tests here run the dev app bundle (`make bundle`) without a display. For native UI test commands, requirements,
+// and desktop isolation, see docs/development.md under Native UI tests.
 // TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt is the live agent run and does not need a display.
 // Its command is in docs/development.md under Embedded agent setup.
 //

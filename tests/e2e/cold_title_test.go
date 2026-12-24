@@ -20,7 +20,7 @@ func TestColdFirstWidgetUsesItsDisplayTitleInPendingAndKeptRows(t *testing.T) {
 	shim := shortTemp(t)
 	script := `#!/bin/sh
 if [ "$1" = build ]; then
-	case "$PWD" in */starter/view) sleep 31 ;; esac
+	case "$PWD" in */hello/view) sleep 31 ;; esac
 fi
 exec "$DM_REAL_TINYGO" "$@"
 `

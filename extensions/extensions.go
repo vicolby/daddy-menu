@@ -1,11 +1,11 @@
-// Package extensions carries the managed defaults the core seeds into the extension workspace,
-// apart from the SDK, which the sdk module carries.
+// Package extensions carries the managed defaults the core seeds into the extension workspace: the agent instructions.
+// The workspace ships no extension, and the SDK, which the sdk module carries, is seeded beside the workspace.
 package extensions
 
 import "embed"
 
-// Defaults holds the workspace agent instructions and every shipped extension, at their workspace paths.
-// The shipped extensions build here inside this module; the core gives each its own go.mod in the workspace.
+// Defaults holds the workspace agent instructions at its workspace path.
+// The instructions name the SDK directory with placeholders that the core fills in when it seeds them.
 //
-//go:embed AGENTS.md starter
+//go:embed AGENTS.md
 var Defaults embed.FS

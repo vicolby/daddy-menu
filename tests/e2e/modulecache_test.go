@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,8 +15,6 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/builder"
-	"github.com/vicolby/daddy-menu/core/seed"
-	"github.com/vicolby/daddy-menu/core/statedir"
 )
 
 // How launches seed the module cache, and when a test calls coldModuleCache, is documented on the e2e package.
@@ -25,7 +24,6 @@ var (
 	// prebuiltTried holds the inputs already offered to the builder, so a module that does not build is tried once.
 	// Tests that need the same module wait for the one build, and different modules build side by side.
 	prebuiltTried = map[[32]byte]*sync.Once{}
-	defaultsOnce  sync.Once
 	cold          sync.Map
 )
 
@@ -33,40 +31,35 @@ var (
 func coldModuleCache(home string) { cold.Store(home, true) }
 
 // prebuiltCache is the run's shared module cache. It lives beside the dev bundle and is removed with it.
-func prebuiltCache(t *testing.T) *builder.Builder {
+// The builder takes home's SDK, as the core's does, so a module's hash is the one the core computes in that home.
+func prebuiltCache(t *testing.T, home string) *builder.Builder {
 	t.Helper()
 	binaries(t)
-	return builder.New(filepath.Join(buildDir, "prebuilt"))
+	return builder.New(filepath.Join(buildDir, "prebuilt"), builder.WithSDK(sdkOf(home)))
 }
 
 func prebuiltPath() string { return filepath.Join(buildDir, "prebuilt", "cache", "modules") }
 
-// seedModuleCache puts every module built so far, and those of home's workspace and of the shipped defaults, into home's
-// module cache.
+// seedModuleCache puts every module built so far, and those of home's workspace, into home's module cache.
+// The SDK is seeded in home first, as the core seeds it at launch, since a module is built against it.
 func seedModuleCache(t *testing.T, home string) {
 	t.Helper()
 	if _, isCold := cold.Load(home); isCold {
 		return
 	}
-	b := prebuiltCache(t)
-	scratch := filepath.Join(buildDir, "prebuilt", "defaults")
-	defaultsOnce.Do(func() {
-		defaults, err := seed.Defaults()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := seed.Seed(scratch, defaults); err != nil {
-			t.Fatal(err)
-		}
-	})
-	prebuild(t, b, scratch)
-	prebuild(t, b, statedir.Workspace(filepath.Join(home, ".daddy-menu")))
+	seedSDK(t, home)
+	b := prebuiltCache(t, home)
+	prebuild(t, b, workspaceOf(home))
 
 	dst := filepath.Join(home, ".daddy-menu", "cache", "modules")
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(prebuiltPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		// Nothing has been built yet: an empty workspace, and no test has built a module before it.
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +80,7 @@ func prebuild(t *testing.T, b *builder.Builder, workspace string) {
 		return
 	}
 	for _, ext := range extensions {
-		if !ext.IsDir() || ext.Name() == seed.SDKDir {
+		if !ext.IsDir() {
 			continue
 		}
 		for _, module := range []string{"view", "server"} {
@@ -190,6 +183,7 @@ func prepareHome(t *testing.T, env []string) []string {
 	// The compiler cache lives in the run's build directory, which the bundle build creates.
 	binaries(t)
 	shareCompilerCache(t, env)
+	placeHello(home)
 	seedModuleCache(t, home)
 	// Explicit settings come last, so tests of the hook can override its default.
 	return append([]string{"DM_TEST_WASM_DEADLINE=" + wasmCallGuard().String()}, env...)

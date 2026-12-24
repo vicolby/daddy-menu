@@ -56,15 +56,13 @@ func TestClassify(t *testing.T) {
 			want: []cs.Change{{Surface: cs.SurfaceLayout, Name: "layout", Kind: created}},
 		},
 		{
-			name: "sdk, instructions, and recipes are not extensions",
+			name: "instructions and recipes are not extensions",
 			paths: []cs.PathChange{
-				{Path: "sdk/view/view.go", Kind: updated},
 				{Path: "AGENTS.md", Kind: updated},
 				{Path: "recipes", Kind: removed, BeforeDir: true},
 				{Path: "recipes/quota.md", Kind: removed},
 			},
 			want: []cs.Change{
-				{Surface: cs.SurfaceSDK, Name: "sdk", Kind: updated},
 				{Surface: cs.SurfaceInstructions, Name: "AGENTS.md", Kind: updated},
 				{Surface: cs.SurfaceRecipes, Name: "recipes", Kind: removed},
 			},
@@ -108,7 +106,7 @@ func TestClassify(t *testing.T) {
 }
 
 func TestClassifyDirectoryTransitions(t *testing.T) {
-	for _, name := range []string{"weather", "layout", "sdk", "recipes", "AGENTS.md", ".cache"} {
+	for _, name := range []string{"weather", "sdk", "layout", "recipes", "AGENTS.md", ".cache"} {
 		for _, afterDir := range []bool{false, true} {
 			for _, nestedFirst := range []bool{false, true} {
 				paths := []cs.PathChange{
@@ -123,7 +121,7 @@ func TestClassifyDirectoryTransitions(t *testing.T) {
 				}
 				want := cs.Change{Name: name, Kind: cs.KindUpdated}
 				switch name {
-				case "weather":
+				case "weather", "sdk":
 					want.Surface = cs.SurfaceExtension
 					want.Kind = cs.KindRemoved
 					if afterDir {
@@ -131,8 +129,6 @@ func TestClassifyDirectoryTransitions(t *testing.T) {
 					}
 				case "layout":
 					want.Surface = cs.SurfaceLayout
-				case "sdk":
-					want.Surface = cs.SurfaceSDK
 				case "recipes":
 					want.Surface = cs.SurfaceRecipes
 				case "AGENTS.md":

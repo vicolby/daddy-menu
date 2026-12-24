@@ -1,5 +1,6 @@
-// Package seed keeps the managed defaults in the extension workspace.
+// Package seed keeps the managed defaults in the extension workspace and the SDK source in its own directory.
 // The workspace is shared with the user and the embedded agent; the seeder owns only the managed side of it.
+// The SDK directory is the host's alone.
 package seed
 
 import (
@@ -15,27 +16,26 @@ import (
 	"strings"
 )
 
-// Set is the managed side of a workspace.
+// Set is the managed side of a directory.
 type Set struct {
-	// Files maps each managed file's slash-separated workspace path to its content.
+	// Files maps each managed file's slash-separated path in the directory to its content.
 	Files map[string][]byte
 	// Owned names top-level directories the host owns whole: a file in one that Files does not list is removed.
+	// "." names the directory itself, so it holds nothing but Files.
 	Owned []string
-	// Extensions are the ids of the extensions among Files, sorted.
-	Extensions []string
 }
 
 // Report is what one Seed changed on disk.
 type Report struct {
-	// Workspace is the directory written, with symlinks resolved.
+	// Workspace is the directory seeded, with symlinks resolved.
 	Workspace string
 	// Written and Removed are the slash-separated workspace paths created or replaced, and deleted, sorted.
 	Written []string
 	Removed []string
 }
 
-// Seed makes the workspace hold the set's managed files and nothing else in the directories the set owns.
-// It creates a missing workspace and writes through a symlinked one without replacing the link.
+// Seed makes the directory hold the set's managed files and nothing else in the directories the set owns.
+// It creates a missing directory and writes through a symlinked one without replacing the link.
 // A file outside the set and outside its owned directories, such as a user extension, is never touched.
 // Each file is replaced atomically, and only when its content differs.
 // A failure on one path is joined into the error, naming the path, and the rest are still seeded.
@@ -75,6 +75,7 @@ func Seed(workspace string, set Set) (Report, error) {
 }
 
 // prune removes from the owned directory dir every entry the set does not list, and the directories that leaves empty.
+// The directory "." is root itself, which stays.
 // It never follows a symlink: a link at dir or an unlisted path is itself removed.
 // A link at a listed file is left for place to replace atomically.
 func prune(root, dir string, files map[string][]byte) ([]string, error) {
@@ -125,7 +126,9 @@ func prune(root, dir string, files map[string][]byte) ([]string, error) {
 	// Children come after their parents in walk order, so the reverse empties each directory before its parent.
 	// A directory that still holds a file fails to remove and stays.
 	for _, d := range slices.Backward(dirs) {
-		_ = os.Remove(d)
+		if d != root {
+			_ = os.Remove(d)
+		}
 	}
 	return removed, errors.Join(append(errs, walkErr)...)
 }

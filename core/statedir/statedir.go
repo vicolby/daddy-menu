@@ -1,4 +1,4 @@
-// Package statedir locates the core's runtime state: the extension workspace and everything else it keeps on disk.
+// Package statedir locates the core's runtime state: the extension workspace, the SDK source, and everything else it keeps on disk.
 package statedir
 
 import (
@@ -32,6 +32,10 @@ func Dir(exe string, home string) (string, error) {
 
 // Workspace returns the extension workspace inside the runtime state directory dir.
 func Workspace(dir string) string { return filepath.Join(dir, "extensions") }
+
+// SDK returns where the core keeps the SDK source that extensions build against, inside the runtime state directory dir.
+// It sits beside the workspace, never inside it: the agent reads it and the host owns it.
+func SDK(dir string) string { return filepath.Join(dir, "sdk") }
 
 // Agent returns where the agent adapter called name keeps its CLI's own state inside the runtime state directory dir,
 // such as session transcripts. It sits beside the workspace, never inside it.

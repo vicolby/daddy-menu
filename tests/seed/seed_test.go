@@ -2,7 +2,6 @@ package seed_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io/fs"
 	"maps"
@@ -15,14 +14,31 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/sdk"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
-func defaults(t *testing.T) seed.Set {
+// sdkDir is where the tests place the SDK, outside any workspace.
+func sdkDir(t *testing.T) string {
 	t.Helper()
-	set, err := seed.Defaults()
+	return filepath.Join(t.TempDir(), "sdk")
+}
+
+// defaults is the managed side of a workspace whose SDK is at dir.
+func defaults(t *testing.T, dir string) seed.Set {
+	t.Helper()
+	set, err := seed.Defaults(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return set
+}
+
+// sdkSet is the managed side of the SDK directory.
+func sdkSet(t *testing.T) seed.Set {
+	t.Helper()
+	set, err := seed.SDK()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,121 +106,225 @@ func tree(t *testing.T, dir string) map[string]string {
 	return entries
 }
 
+func TestWorkspaceDefaultsAreTheAgentInstructionsAndNoExtension(t *testing.T) {
+	dir := sdkDir(t)
+	set := defaults(t, dir)
+	if got := slices.Sorted(maps.Keys(set.Files)); !reflect.DeepEqual(got, []string{"AGENTS.md"}) {
+		t.Fatalf("workspace defaults %v, want only AGENTS.md", got)
+	}
+	if len(set.Owned) != 0 {
+		t.Fatalf("the workspace owns directories %v, want none", set.Owned)
+	}
+	text := string(set.Files["AGENTS.md"])
+	if !strings.Contains(text, dir) {
+		t.Fatalf("the instructions do not name the SDK directory %s", dir)
+	}
+	if strings.Contains(text, "{{") {
+		t.Fatalf("the instructions leave a placeholder unfilled:\n%s", text)
+	}
+	if strings.Contains(strings.ToLower(text), "starter") {
+		t.Fatal("the instructions still send the agent to a starter")
+	}
+}
+
+// The go.mod the instructions show must be one the SDK accepts: its go directive is the SDK's own.
+func TestInstructionsShowTheSDKsGoDirective(t *testing.T) {
+	goMod, err := fs.ReadFile(sdk.Source, "go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var goLine string
+	for _, line := range strings.Split(string(goMod), "\n") {
+		if strings.HasPrefix(line, "go ") {
+			goLine = line
+		}
+	}
+	text := string(defaults(t, sdkDir(t)).Files["AGENTS.md"])
+	if goLine == "" || !strings.Contains(text, "\n"+goLine+"\n") {
+		t.Fatalf("the instructions' go.mod lacks the SDK's %q", goLine)
+	}
+}
+
+func TestInstructionsQuoteAnSDKDirectoryThatNeedsIt(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Jo Smith", "sdk")
+	text := string(defaults(t, dir).Files["AGENTS.md"])
+	if want := "replace " + sdk.Module + " => " + `"` + dir + `"`; !strings.Contains(text, want) {
+		t.Fatalf("the go.mod example does not quote the path:\n%s", text)
+	}
+}
+
+func TestSDKSetIsTheCoreSDKOwnedWhole(t *testing.T) {
+	set := sdkSet(t)
+	if !reflect.DeepEqual(set.Owned, []string{"."}) {
+		t.Fatalf("owned %v, want the whole directory", set.Owned)
+	}
+	for _, path := range []string{"go.mod", "sdk.go", "abi/view_tree.go", "view/view.go"} {
+		if _, ok := set.Files[path]; !ok {
+			t.Fatalf("the SDK set lacks %s", path)
+		}
+	}
+	repoSDK := filepath.Join("..", "..", "sdk")
+	shipped := map[string]bool{}
+	err := filepath.WalkDir(repoSDK, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(repoSDK, path)
+		key := filepath.ToSlash(rel)
+		shipped[key] = true
+		want, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(set.Files[key], want) {
+			t.Errorf("%s is not the core's copy", key)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path := range set.Files {
+		if !shipped[path] {
+			t.Errorf("%s is not in the core's SDK", path)
+		}
+	}
+}
+
+func TestSeedFillsAFreshSDKDirectory(t *testing.T) {
+	set := sdkSet(t)
+	dir := filepath.Join(t.TempDir(), "state", "sdk")
+	report, err := seed.Seed(dir, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSeeded(t, dir, set)
+	if want := slices.Sorted(maps.Keys(set.Files)); !reflect.DeepEqual(report.Written, want) {
+		t.Fatalf("written %v, want %v", report.Written, want)
+	}
+	if len(report.Removed) != 0 {
+		t.Fatalf("removed %v", report.Removed)
+	}
+}
+
 func TestSeedFillsAFreshWorkspace(t *testing.T) {
-	set := defaults(t)
+	set := defaults(t, sdkDir(t))
 	ws := filepath.Join(t.TempDir(), "extensions")
 	report, err := seed.Seed(ws, set)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertSeeded(t, ws, set)
-	want := slices.Sorted(maps.Keys(set.Files))
-	if !reflect.DeepEqual(report.Written, want) {
+	if want := []string{"AGENTS.md"}; !reflect.DeepEqual(report.Written, want) {
 		t.Fatalf("written %v, want %v", report.Written, want)
 	}
 	if len(report.Removed) != 0 {
 		t.Fatalf("removed %v", report.Removed)
 	}
-	for _, path := range []string{"AGENTS.md", "sdk/go.mod", "sdk/abi/view_tree.go", "sdk/view/view.go", "starter/go.mod", "starter/view/main.go"} {
-		if _, ok := set.Files[path]; !ok {
-			t.Fatalf("defaults lack %s", path)
-		}
+}
+
+func TestSeedWritesNothingWhenTheDirectoryIsCurrent(t *testing.T) {
+	for name, set := range map[string]seed.Set{"sdk": sdkSet(t), "workspace": defaults(t, sdkDir(t))} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, err := seed.Seed(dir, set); err != nil {
+				t.Fatal(err)
+			}
+			before := tree(t, dir)
+			report, err := seed.Seed(dir, set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Written)+len(report.Removed) != 0 {
+				t.Fatalf("report %+v", report)
+			}
+			if after := tree(t, dir); !reflect.DeepEqual(before, after) {
+				t.Fatal("a current directory was rewritten")
+			}
+		})
 	}
 }
 
-func TestSeedWritesNothingWhenTheWorkspaceIsCurrent(t *testing.T) {
-	set := defaults(t)
-	ws := t.TempDir()
-	if _, err := seed.Seed(ws, set); err != nil {
+func TestSeedRestoresModifiedAndDeletedSDKFiles(t *testing.T) {
+	set := sdkSet(t)
+	dir := t.TempDir()
+	if _, err := seed.Seed(dir, set); err != nil {
 		t.Fatal(err)
 	}
-	before := tree(t, ws)
-	report, err := seed.Seed(ws, set)
+	writeFile(t, filepath.Join(dir, "abi", "view_tree.go"), "package abi\n")
+	if err := os.RemoveAll(filepath.Join(dir, "view")); err != nil {
+		t.Fatal(err)
+	}
+	report, err := seed.Seed(dir, set)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Written)+len(report.Removed) != 0 {
-		t.Fatalf("report %+v", report)
-	}
-	if after := tree(t, ws); !reflect.DeepEqual(before, after) {
-		t.Fatal("a current workspace was rewritten")
-	}
-}
-
-func TestSeedRestoresModifiedAndDeletedManagedFiles(t *testing.T) {
-	set := defaults(t)
-	ws := t.TempDir()
-	if _, err := seed.Seed(ws, set); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(ws, "starter", "view", "main.go"), "package main\n")
-	writeFile(t, filepath.Join(ws, "sdk", "abi", "view_tree.go"), "package abi\n")
-	if err := os.Remove(filepath.Join(ws, "AGENTS.md")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(filepath.Join(ws, "sdk", "view")); err != nil {
-		t.Fatal(err)
-	}
-	report, err := seed.Seed(ws, set)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertSeeded(t, ws, set)
-	for _, path := range []string{"AGENTS.md", "sdk/abi/view_tree.go", "sdk/view/view.go", "starter/view/main.go"} {
+	assertSeeded(t, dir, set)
+	for _, path := range []string{"abi/view_tree.go", "view/view.go"} {
 		if !slices.Contains(report.Written, path) {
 			t.Fatalf("written %v lacks %s", report.Written, path)
 		}
 	}
-	if slices.Contains(report.Written, "sdk/go.mod") {
+	if slices.Contains(report.Written, "go.mod") {
 		t.Fatalf("an intact file was rewritten: %v", report.Written)
 	}
 }
 
-func TestSeedRemovesStrayFilesFromHostOwnedDirectories(t *testing.T) {
-	set := defaults(t)
+func TestSeedRestoresDeletedInstructions(t *testing.T) {
+	set := defaults(t, sdkDir(t))
 	ws := t.TempDir()
-	writeFile(t, filepath.Join(ws, "sdk", "view", "stale.go"), "package view\n")
-	writeFile(t, filepath.Join(ws, "sdk", "gone", "gone.go"), "package gone\n")
-	writeFile(t, filepath.Join(ws, "starter", "view", "extra.go"), "package main\n")
+	writeFile(t, filepath.Join(ws, "AGENTS.md"), "edited\n")
 	report, err := seed.Seed(ws, set)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertSeeded(t, ws, set)
-	want := []string{"sdk/gone/gone.go", "sdk/view/stale.go", "starter/view/extra.go"}
+	if !slices.Contains(report.Written, "AGENTS.md") {
+		t.Fatalf("written %v lacks AGENTS.md", report.Written)
+	}
+}
+
+func TestSeedRemovesStrayFilesFromTheSDKDirectory(t *testing.T) {
+	set := sdkSet(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "view", "stale.go"), "package view\n")
+	writeFile(t, filepath.Join(dir, "gone", "gone.go"), "package gone\n")
+	writeFile(t, filepath.Join(dir, "notes.txt"), "stray\n")
+	report, err := seed.Seed(dir, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSeeded(t, dir, set)
+	want := []string{"gone/gone.go", "notes.txt", "view/stale.go"}
 	if !reflect.DeepEqual(report.Removed, want) {
 		t.Fatalf("removed %v, want %v", report.Removed, want)
 	}
-	if _, err := os.Lstat(filepath.Join(ws, "sdk", "gone")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(dir, "gone")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("emptied directory left behind: %v", err)
 	}
 }
 
-// Host-owned folders are not extension folders, so the change session keeps no repository in them.
-// A .git a previous build left there is a stray like any other, and seeding removes it.
-func TestSeedRemovesARepositoryFromAHostOwnedDirectory(t *testing.T) {
-	set := defaults(t)
-	ws := t.TempDir()
-	for _, p := range []string{"sdk/.git/HEAD", "sdk/.git/objects/ab/cdef", "starter/.git/HEAD"} {
-		writeFile(t, filepath.Join(ws, filepath.FromSlash(p)), "ref: refs/heads/main\n")
+func TestSeedRemovesARepositoryFromTheSDKDirectory(t *testing.T) {
+	set := sdkSet(t)
+	dir := t.TempDir()
+	for _, p := range []string{".git/HEAD", ".git/objects/ab/cdef"} {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(p)), "ref: refs/heads/main\n")
 	}
-	report, err := seed.Seed(ws, set)
+	report, err := seed.Seed(dir, set)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSeeded(t, ws, set)
-	for _, p := range []string{"sdk/.git", "starter/.git"} {
-		if _, err := os.Lstat(filepath.Join(ws, filepath.FromSlash(p))); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("seeding left %s: %v", p, err)
-		}
+	assertSeeded(t, dir, set)
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("seeding left .git: %v", err)
 	}
-	if want := []string{"sdk/.git/HEAD", "sdk/.git/objects/ab/cdef", "starter/.git/HEAD"}; !reflect.DeepEqual(report.Removed, want) {
+	if want := []string{".git/HEAD", ".git/objects/ab/cdef"}; !reflect.DeepEqual(report.Removed, want) {
 		t.Fatalf("removed %v, want %v", report.Removed, want)
 	}
 }
 
 func TestSeedNeverTouchesUserExtensions(t *testing.T) {
-	set := defaults(t)
+	set := defaults(t, sdkDir(t))
 	ws := t.TempDir()
 	outside := t.TempDir()
 	writeFile(t, filepath.Join(outside, "secret.txt"), "outside\n")
@@ -213,6 +333,9 @@ func TestSeedNeverTouchesUserExtensions(t *testing.T) {
 	writeFile(t, filepath.Join(ws, "mine", "go.mod"), "module mine\n")
 	writeFile(t, filepath.Join(ws, "layout", "main.go"), "package main\n")
 	writeFile(t, filepath.Join(ws, "notes.md"), "mine\n")
+	// These names were host-owned once. The workspace owns no directory now, so they are a user's like any other.
+	writeFile(t, filepath.Join(ws, "sdk", "mine.go"), "package mine\n")
+	writeFile(t, filepath.Join(ws, "starter", "view", "main.go"), "package main\n")
 	if err := os.Symlink(outside, filepath.Join(ws, "mine", "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -238,10 +361,10 @@ func TestSeedNeverTouchesUserExtensions(t *testing.T) {
 	}
 }
 
-func TestSeedWritesThroughASymlinkedWorkspace(t *testing.T) {
-	set := defaults(t)
+func TestSeedWritesThroughASymlinkedDirectory(t *testing.T) {
+	set := sdkSet(t)
 	real := t.TempDir()
-	link := filepath.Join(t.TempDir(), "extensions")
+	link := filepath.Join(t.TempDir(), "sdk")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +377,7 @@ func TestSeedWritesThroughASymlinkedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if info.Mode()&fs.ModeSymlink == 0 {
-		t.Fatal("the workspace symlink was replaced")
+		t.Fatal("the symlink was replaced")
 	}
 	if target, _ := os.Readlink(link); target != real {
 		t.Fatalf("link now points at %s", target)
@@ -264,52 +387,52 @@ func TestSeedWritesThroughASymlinkedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if report.Workspace != resolved {
-		t.Fatalf("workspace %s, want %s", report.Workspace, resolved)
+		t.Fatalf("directory %s, want %s", report.Workspace, resolved)
 	}
 	assertSeeded(t, real, set)
 }
 
-func TestSeedRefusesADanglingWorkspaceSymlink(t *testing.T) {
+func TestSeedRefusesADanglingSymlink(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	link := filepath.Join(t.TempDir(), "extensions")
 	if err := os.Symlink(missing, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := seed.Seed(link, defaults(t))
+	_, err := seed.Seed(link, defaults(t, sdkDir(t)))
 	if err == nil || !strings.Contains(err.Error(), link) {
 		t.Fatalf("err %v does not name %s", err, link)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
-		t.Fatalf("the workspace symlink was replaced: %v", err)
+		t.Fatalf("the symlink was replaced: %v", err)
 	}
 	if _, err := os.Lstat(missing); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the link target was created: %v", err)
 	}
 }
 
-func TestSeedReplacesASymlinkInsideAHostOwnedDirectoryWithoutFollowingIt(t *testing.T) {
-	set := defaults(t)
-	ws := t.TempDir()
+func TestSeedReplacesASymlinkInsideTheSDKDirectoryWithoutFollowingIt(t *testing.T) {
+	set := sdkSet(t)
+	dir := t.TempDir()
 	outside := t.TempDir()
-	writeFile(t, filepath.Join(outside, "abi", "view_tree.go"), "package abi\n")
-	if err := os.Symlink(outside, filepath.Join(ws, "sdk")); err != nil {
+	writeFile(t, filepath.Join(outside, "view", "view.go"), "package view\n")
+	if err := os.Symlink(outside, filepath.Join(dir, "abi")); err != nil {
 		t.Fatal(err)
 	}
 	before := tree(t, outside)
-	if _, err := seed.Seed(ws, set); err != nil {
+	if _, err := seed.Seed(dir, set); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Lstat(filepath.Join(ws, "sdk")); err != nil || !info.IsDir() {
-		t.Fatalf("sdk is not a directory: %v", err)
+	if info, err := os.Lstat(filepath.Join(dir, "abi")); err != nil || !info.IsDir() {
+		t.Fatalf("abi is not a directory: %v", err)
 	}
-	assertSeeded(t, ws, set)
+	assertSeeded(t, dir, set)
 	if after := tree(t, outside); !reflect.DeepEqual(before, after) {
-		t.Fatal("seeding wrote through a symlink out of the workspace")
+		t.Fatal("seeding wrote through a symlink out of the SDK directory")
 	}
 }
 
 func TestSeedReportsAFailureWithItsPathAndSeedsTheRest(t *testing.T) {
-	set := defaults(t)
+	set := defaults(t, sdkDir(t))
 	ws := t.TempDir()
 	writeFile(t, filepath.Join(ws, "AGENTS.md", "mine.md"), "mine\n")
 	report, err := seed.Seed(ws, set)
@@ -320,59 +443,11 @@ func TestSeedReportsAFailureWithItsPathAndSeedsTheRest(t *testing.T) {
 	if data, rerr := os.ReadFile(filepath.Join(ws, "AGENTS.md", "mine.md")); rerr != nil || string(data) != "mine\n" {
 		t.Fatalf("user file under AGENTS.md changed: %q %v", data, rerr)
 	}
-	delete(set.Files, "AGENTS.md")
-	assertSeeded(t, ws, set)
 }
 
-func TestDefaultInventoryIsExactlyTheStarterWidget(t *testing.T) {
-	set := defaults(t)
-	if got := set.Extensions; !reflect.DeepEqual(got, []string{"starter"}) {
-		t.Fatalf("shipped extensions %v, want only the starter widget", got)
-	}
-	top := map[string]bool{}
-	for path := range set.Files {
-		top[strings.SplitN(path, "/", 2)[0]] = true
-	}
-	want := map[string]bool{"AGENTS.md": true, "sdk": true, "starter": true}
-	if !reflect.DeepEqual(top, want) {
-		t.Fatalf("top-level entries %v, want %v", top, want)
-	}
-	if _, ok := set.Files["starter/server/main.go"]; ok {
-		t.Fatal("the starter widget has a server module")
-	}
-}
-
-func TestDefaultSDKIsTheCoreSDK(t *testing.T) {
-	set := defaults(t)
-	repoSDK := filepath.Join("..", "..", "sdk")
-	shipped := map[string]bool{}
-	err := filepath.WalkDir(repoSDK, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel(repoSDK, path)
-		key := "sdk/" + filepath.ToSlash(rel)
-		shipped[key] = true
-		want, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(set.Files[key], want) {
-			t.Errorf("%s is not the core's copy", key)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path := range set.Files {
-		if strings.HasPrefix(path, "sdk/") && !shipped[path] {
-			t.Errorf("%s is not in the core's SDK", path)
-		}
-	}
-
-	ws := t.TempDir()
-	if _, err := seed.Seed(ws, set); err != nil {
+func TestSeededSDKSpeaksTheCoresABI(t *testing.T) {
+	dir := sdkDir(t)
+	if _, err := seed.Seed(dir, sdkSet(t)); err != nil {
 		t.Fatal(err)
 	}
 	probe, err := filepath.Abs(filepath.Join("testdata", "abi-version", "main.go"))
@@ -380,7 +455,7 @@ func TestDefaultSDKIsTheCoreSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := exec.Command("go", "run", probe)
-	run.Dir = filepath.Join(ws, "sdk")
+	run.Dir = dir
 	run.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
 	data, err := run.CombinedOutput()
 	if err != nil {
@@ -395,65 +470,129 @@ func TestDefaultSDKIsTheCoreSDK(t *testing.T) {
 	}
 }
 
-func TestStarterWidgetBuildsAndRendersACard(t *testing.T) {
+// legacyWorkspace is a workspace as an earlier build left it: the SDK and the starter seeded inside it, a repository in
+// each, and extensions whose go.mod points the SDK at ../sdk.
+func legacyWorkspace(t *testing.T) string {
+	t.Helper()
 	ws := t.TempDir()
-	if _, err := seed.Seed(ws, defaults(t)); err != nil {
+	if _, err := seed.Seed(filepath.Join(ws, "sdk"), sdkSet(t)); err != nil {
 		t.Fatal(err)
 	}
-	starter := filepath.Join(ws, "starter")
-	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	writeFile(t, filepath.Join(ws, "sdk", ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, filepath.Join(ws, "starter", "go.mod"), legacyGoMod("starter"))
+	writeFile(t, filepath.Join(ws, "starter", "view", "main.go"), "package main\nfunc main() {}\n")
+	writeFile(t, filepath.Join(ws, "starter", ".git", "HEAD"), "ref: refs/heads/main\n")
+	for _, id := range []string{"chatgptusage", "claudeusage"} {
+		writeFile(t, filepath.Join(ws, id, "go.mod"), legacyGoMod(id))
+		writeFile(t, filepath.Join(ws, id, "view", "main.go"), "package main\nfunc main() {}\n")
+	}
+	return ws
+}
 
-	// The seeded widget builds offline against the seeded SDK alone, as the builder builds a view module.
-	wasm := filepath.Join(t.TempDir(), "view.wasm")
-	build := exec.Command("tinygo", "build", "-target=wasip1", "-buildmode=c-shared", "-no-debug", "-o", wasm, "./view")
-	build.Dir, build.Env = starter, env
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("tinygo build: %v\n%s", err, out)
-	}
-	module, err := os.ReadFile(wasm)
-	if err != nil {
-		t.Fatal(err)
-	}
+func legacyGoMod(module string) string {
+	return "module " + module + "\n\ngo 1.26\n\nrequire " + sdk.Module + " v0.0.0\n\nreplace " + sdk.Module + " => ../sdk\n"
+}
 
-	ctx := context.Background()
-	host, err := exthost.New(ctx, t.TempDir(), exthost.Config{})
+func TestMigrateRetiresTheSDKAndStarterAnEarlierBuildSeeded(t *testing.T) {
+	ws := legacyWorkspace(t)
+	dir := sdkDir(t)
+	changed, err := seed.Migrate(ws, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { host.Close(ctx) })
-	in, err := host.Load(ctx, module, exthost.KindView)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { in.Close(ctx) })
-	res, err := in.Call(ctx, exthost.Render, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree, err := abi.Decode(res.Output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := tree.Nodes[0]
-	if root.Kind != abi.KindCard || text(root) != "Ask for a widget" {
-		t.Fatalf("root %+v", root)
-	}
-	var body []string
-	for _, n := range tree.Nodes[1:] {
-		if n.Kind == abi.KindText {
-			body = append(body, text(n))
+	for _, name := range []string{"sdk", "starter"} {
+		if _, err := os.Lstat(filepath.Join(ws, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is still in the workspace: %v", name, err)
 		}
 	}
-	if !strings.Contains(strings.Join(body, " "), "Describe the widget you want in plain English.") {
-		t.Fatalf("the card does not explain how to ask: %q", body)
+	for _, want := range []string{"sdk", "starter"} {
+		if !slices.Contains(changed, want) {
+			t.Errorf("changed %v lacks %s", changed, want)
+		}
 	}
 }
 
-func text(n abi.Node) string {
-	for _, p := range n.Props {
-		if p.ID == abi.PropText {
-			return p.Str
+func TestMigrateRepointsAnExtensionsSDKAtTheSDKDirectory(t *testing.T) {
+	ws := legacyWorkspace(t)
+	dir := sdkDir(t)
+	other := filepath.Join(ws, "claudeusage", "view", "main.go")
+	writeFile(t, other, "package main\n// untouched\nfunc main() {}\n")
+	if _, err := seed.Migrate(ws, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"chatgptusage", "claudeusage"} {
+		got, err := os.ReadFile(filepath.Join(ws, id, "go.mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "module " + id + "\n\ngo 1.26\n\nrequire " + sdk.Module + " v0.0.0\n\nreplace " + sdk.Module + " => " + dir + "\n"
+		if string(got) != want {
+			t.Errorf("%s/go.mod:\n%s\nwant:\n%s", id, got, want)
 		}
 	}
-	return ""
+	if data, _ := os.ReadFile(other); string(data) != "package main\n// untouched\nfunc main() {}\n" {
+		t.Fatalf("migrating a go.mod changed other source: %q", data)
+	}
+}
+
+func TestMigrateIsANoOpOnAMigratedWorkspace(t *testing.T) {
+	ws := legacyWorkspace(t)
+	dir := sdkDir(t)
+	if _, err := seed.Migrate(ws, dir); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, ws)
+	changed, err := seed.Migrate(ws, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 0 {
+		t.Fatalf("a second migration changed %v", changed)
+	}
+	if after := tree(t, ws); !reflect.DeepEqual(before, after) {
+		t.Fatal("a second migration rewrote the workspace")
+	}
+}
+
+// A person's extension may be called sdk or starter once the host stops owning those names, so only the exact shape an
+// earlier build seeded is retired.
+func TestMigrateKeepsAUserExtensionNamedLikeAnOldDefault(t *testing.T) {
+	ws := t.TempDir()
+	dir := sdkDir(t)
+	mine := "module " + "starter" + "\n\ngo 1.26\n\nrequire " + sdk.Module + " v0.0.0\n\nreplace " + sdk.Module + " => " + dir + "\n"
+	writeFile(t, filepath.Join(ws, "starter", "go.mod"), mine)
+	writeFile(t, filepath.Join(ws, "starter", "view", "main.go"), "package main\n")
+	writeFile(t, filepath.Join(ws, "sdk", "go.mod"), "module sdk\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(ws, "sdk", "view", "main.go"), "package main\n")
+	before := tree(t, ws)
+	changed, err := seed.Migrate(ws, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 0 {
+		t.Fatalf("migrating changed %v", changed)
+	}
+	if after := tree(t, ws); !reflect.DeepEqual(before, after) {
+		t.Fatal("migrating touched a user's extension")
+	}
+}
+
+func TestMigrateLeavesAnUnrelatedGoModAlone(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, filepath.Join(ws, "plain", "go.mod"), "module plain\n\ngo 1.26\n")
+	writeFile(t, filepath.Join(ws, "shared", "go.mod"), "module shared\n\ngo 1.26\n\nrequire example.com/other v1.0.0\n\nreplace example.com/other => ../other\n")
+	writeFile(t, filepath.Join(ws, "broken", "go.mod"), "this is not a go.mod\n")
+	before := tree(t, ws)
+	if _, err := seed.Migrate(ws, sdkDir(t)); err != nil {
+		t.Fatal(err)
+	}
+	if after := tree(t, ws); !reflect.DeepEqual(before, after) {
+		t.Fatal("migrating touched a go.mod that does not replace the SDK")
+	}
+}
+
+func TestMigrateAnAbsentWorkspaceIsNotAnError(t *testing.T) {
+	if _, err := seed.Migrate(filepath.Join(t.TempDir(), "missing"), sdkDir(t)); err != nil {
+		t.Fatal(err)
+	}
 }

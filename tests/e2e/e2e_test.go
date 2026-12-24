@@ -561,24 +561,37 @@ func TestShellRefusesAMismatchedCore(t *testing.T) {
 	}
 }
 
-func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
+func TestLaunchSeedsTheWorkspaceAndTheSDKAndRepairsThemOnEveryCoreStart(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
 	coldModuleCache(home)
-	ws := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
-	set, err := seed.Defaults()
+	ws := workspaceOf(home)
+	sdkDir := sdkOf(home)
+	set, err := seed.Defaults(sdkDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdkSet, err := seed.SDK()
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, l := startShell(t, binaries(t), "HOME="+home)
 	m := l.waitFor(`shell: connected to core pid=(\d+)`)
+	if !containsLine(l.seen, `core: seeded SDK .*sdk: wrote \d+, removed 0`) {
+		t.Fatalf("no SDK seed report, saw:\n%s", strings.Join(l.seen, "\n"))
+	}
 	if !containsLine(l.seen, `core: seeded workspace .*extensions: wrote \d+, removed 0`) {
 		t.Fatalf("no seed report, saw:\n%s", strings.Join(l.seen, "\n"))
 	}
 	assertSeeded(t, ws, set)
+	assertSeeded(t, sdkDir, sdkSet)
+	// The SDK is beside the workspace, never in it.
+	for _, name := range []string{"sdk", "starter"} {
+		requireExists(t, filepath.Join(ws, name), false)
+	}
 
-	starterView := filepath.Join(ws, "starter", "view", "main.go")
-	if err := os.WriteFile(starterView, []byte("package main\n"), 0o644); err != nil {
+	sdkView := filepath.Join(sdkDir, "view", "view.go")
+	if err := os.WriteFile(sdkView, []byte("package view\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(ws, "AGENTS.md")); err != nil {
@@ -600,9 +613,11 @@ func TestLaunchSeedsTheWorkspaceAndRepairsItOnEveryCoreStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.waitFor(`shell: core restarting`)
-	l.waitFor(`core: seeded workspace .*extensions: wrote 2, removed 0`)
+	l.waitFor(`core: seeded SDK .*sdk: wrote 1, removed 0`)
+	l.waitFor(`core: seeded workspace .*extensions: wrote 1, removed 0`)
 	l.waitFor(`shell: connected to core`)
 	assertSeeded(t, ws, set)
+	assertSeeded(t, sdkDir, sdkSet)
 	if data, err := os.ReadFile(mine); err != nil || string(data) != "package main\n" {
 		t.Fatalf("user extension changed: %q %v", data, err)
 	}
@@ -628,8 +643,8 @@ func TestLaunchContinuesWhenSeedingFails(t *testing.T) {
 			}
 			cmd, l := startShell(t, binaries(t), "HOME="+home)
 			l.waitFor(`shell: connected to core`)
-			if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(statedir.Workspace(state))) {
-				t.Fatalf("no seed failure naming the workspace, saw:\n%s", strings.Join(l.seen, "\n"))
+			if !containsLine(l.seen, `core: seed: .*`+regexp.QuoteMeta(path)) {
+				t.Fatalf("no seed failure naming %s, saw:\n%s", path, strings.Join(l.seen, "\n"))
 			}
 			l.waitForAll(`^core: popover visible=false$`, `^core: launch render: `)
 			if containsLine(l.seen, `shell: core restarting`) {
@@ -1073,7 +1088,7 @@ func TestQuitEndsTheShellAndTheCoreWithNoOrphan(t *testing.T) {
 	t.Parallel()
 	cmd, l, d := startDriver(t)
 	pid := corePID(t, l)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	if reply := d.do("quit"); reply != "ok" {
 		t.Fatalf("quit answered %q", reply)
 	}
@@ -1093,7 +1108,7 @@ func TestQuitEndsTheShellAndTheCoreWithNoOrphan(t *testing.T) {
 func TestQuitWhileTheCoreIsRestartingStartsNoNewCore(t *testing.T) {
 	t.Parallel()
 	cmd, l, d := startDriver(t, coreRestartBackoff)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	killCore(t, l)
 	waitCoreState(t, d, "restarting")
 	if reply := d.do("quit"); reply != "ok" {
@@ -1119,7 +1134,7 @@ func TestQuitWhileTheCoreIsRestartingStartsNoNewCore(t *testing.T) {
 func TestQuitWorksWhenTheCoreIsDown(t *testing.T) {
 	t.Parallel()
 	cmd, l, d := startDriver(t, "DM_TEST_BACKOFF_MS=10,80")
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	for {
 		killCore(t, l)
 		if restartAttempt(l.seen) >= 4 {

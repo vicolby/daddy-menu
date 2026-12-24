@@ -25,7 +25,8 @@ const liveTurnGuard = 15 * time.Minute
 const livePumpGuard = 2 * time.Minute
 
 // This test drives the real core with the real, signed-in Claude Code CLI: a plain-English request for a widget backed by a
-// server action must build and appear with the server's answer, and Undo must remove it again.
+// server action, made in a workspace that holds no widget, must build and appear with the server's answer, and Undo must
+// remove it again. The agent has no starter to copy: it reads the SDK where the instructions say it is.
 // Run it with DADDY_MENU_TEST_LIVE_AGENT=1 and -timeout 25m on a machine where `claude` is signed in.
 func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 	t.Parallel()
@@ -39,7 +40,7 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 		}
 	}
 	const (
-		widget = "hello"
+		widget = "greeting"
 		answer = "hello from the live server action"
 	)
 	// The CLI finds its login through the real home directory, so the core runs as a source build with the real home and
@@ -90,6 +91,7 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 		}
 	}()
 	type observed struct {
+		listed  bool
 		widgets []string
 		trees   map[string][]byte
 		removed map[string]bool
@@ -111,6 +113,7 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 				}
 				switch m := msg.(type) {
 				case wire.WidgetList:
+					ui.listed = true
 					ui.widgets = ui.widgets[:0]
 					for _, w := range m.Widgets {
 						ui.widgets = append(ui.widgets, w.ExtensionID)
@@ -127,13 +130,16 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 					return msg
 				}
 			case <-deadline:
-				t.Fatalf("timed out; widgets %v, hello tree %q", ui.widgets, ui.trees[widget])
+				t.Fatalf("timed out; widgets %v, %s tree %q", ui.widgets, widget, ui.trees[widget])
 				return nil
 			}
 		}
 	}
 
-	pump(hangGuard(), func(any) bool { return slices.Contains(ui.widgets, "starter") && ui.trees["starter"] != nil })
+	pump(hangGuard(), func(any) bool { return ui.listed })
+	if len(ui.widgets) != 0 {
+		t.Fatalf("a fresh workspace launched with widgets %v, want none", ui.widgets)
+	}
 	if err := client.Send(wire.Visibility{Visible: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +186,7 @@ func TestARealAgentBuildsAServerBackedWidgetAndUndoRemovesIt(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workspace, widget)); !os.IsNotExist(err) {
 		t.Fatalf("undo left the extension on disk: %v", err)
 	}
-	if !slices.Contains(ui.widgets, "starter") {
-		t.Fatalf("undo removed the starter widget: %v", ui.widgets)
+	if len(ui.widgets) != 0 {
+		t.Fatalf("undo left widgets %v in a workspace that had none", ui.widgets)
 	}
 }

@@ -227,7 +227,7 @@ func TestADeletedExtensionDirectoryRemovesItsWidget(t *testing.T) {
 	if !slices.Contains(got, any(wire.WidgetRemoved{ExtensionID: "counter"})) {
 		t.Fatalf("no removal in %v", got)
 	}
-	if ids := list(t, got); !slices.Equal(ids, []string{"starter"}) {
+	if ids := list(t, got); len(ids) != 0 {
 		t.Fatalf("widget list %v", ids)
 	}
 	if slices.Contains(reg.Extensions(), "counter") {
@@ -250,7 +250,7 @@ func TestSwapAfterCloseFails(t *testing.T) {
 	r := newRig(t)
 	reg := r.start()
 	reg.Close()
-	if err := reg.Swap(context.Background(), []watcher.Module{viewOf("starter")}); err == nil {
+	if err := reg.Swap(context.Background(), []watcher.Module{viewOf("counter")}); err == nil {
 		t.Fatal("a closed registry swapped")
 	}
 }
@@ -479,7 +479,7 @@ func TestAnOldActionCutOffDoesNotFailTheReplacementsShownFetch(t *testing.T) {
 	defer srv.Close()
 	defer releaseOld()
 	r.install(modFeedCountQueuedV2)
-	if _, err := builder.New(r.stateDir).Build(context.Background(), filepath.Join(r.workspace, "feed", "server")); err != nil {
+	if _, err := builder.New(r.stateDir, builder.WithSDK(r.sdkDir)).Build(context.Background(), filepath.Join(r.workspace, "feed", "server")); err != nil {
 		t.Fatal(err)
 	}
 	r.server("feed", strings.Replace(fetcherServer, `time.Sleep(300 * time.Millisecond); panic("action panic")`, fmt.Sprintf(`server.Get(%q); panic("action panic")`, srv.URL), 1))
@@ -723,5 +723,37 @@ func TestServerNoticesUpdateWhileTheViewShowsAnErrorCard(t *testing.T) {
 	card = strings.Join(texts(t, seen[len(seen)-1].(wire.WidgetTree).Tree), "\n")
 	if strings.Contains(card, "viewUndefined") || !strings.Contains(card, "undefinedName") {
 		t.Fatalf("view recovery did not clear only its own failure: %q", card)
+	}
+}
+
+// The host ships no widget, so a workspace with no extension launches with an empty widget list and no tree.
+func TestAnEmptyWorkspaceLaunchesWithNoWidget(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	reg := r.start()
+	got := r.drain()
+	if ids := list(t, got); len(ids) != 0 {
+		t.Fatalf("widget list %v, want none", ids)
+	}
+	for _, msg := range got {
+		if _, ok := msg.(wire.WidgetTree); ok {
+			t.Fatalf("an empty workspace sent a tree: %v", got)
+		}
+	}
+	if ids := reg.Extensions(); len(ids) != 0 {
+		t.Fatalf("extensions %v, want none", ids)
+	}
+}
+
+// Names the host used to own are a person's like any other, so an extension called starter or sdk runs beside the rest.
+func TestExtensionsNamedLikeFormerHostFoldersRunAsWidgets(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.widget("starter", "my own starter")
+	r.widget("sdk", "my own sdk")
+	r.widget("clock", "clock")
+	r.start()
+	if ids := list(t, r.drain()); !slices.Equal(ids, []string{"clock", "sdk", "starter"}) {
+		t.Fatalf("widget list %v", ids)
 	}
 }

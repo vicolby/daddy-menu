@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/builder"
-	"github.com/vicolby/daddy-menu/core/seed"
 	"golang.org/x/mod/modfile"
 )
 
@@ -121,7 +120,7 @@ func Watch(ctx context.Context, workspace string, cfg Config) (*Watcher, error) 
 			// Entries can disappear during the scan; leave those without a baseline.
 			return nil
 		}
-		if path != root && (strings.HasPrefix(entry.Name(), ".") || path == filepath.Join(root, seed.SDKDir)) {
+		if path != root && strings.HasPrefix(entry.Name(), ".") {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -273,7 +272,7 @@ func (w *Watcher) modules(e rawEvent) []Module {
 		return nil
 	}
 	ext := parts[0]
-	if ext == seed.SDKDir || (len(parts) == 1 && e.isFile) {
+	if len(parts) == 1 && e.isFile {
 		return nil
 	}
 	mods := w.dependents(e)
@@ -343,7 +342,7 @@ func (w *Watcher) all() []Module {
 	var mods []Module
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() || name == seed.SDKDir || strings.HasPrefix(name, ".") {
+		if !e.IsDir() || strings.HasPrefix(name, ".") {
 			continue
 		}
 		mods = append(mods, Module{name, View}, Module{name, Server})

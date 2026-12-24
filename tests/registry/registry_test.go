@@ -21,8 +21,10 @@ import (
 	"github.com/vicolby/daddy-menu/core/exthost"
 	"github.com/vicolby/daddy-menu/core/registry"
 	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/core/wireserver"
+	"github.com/vicolby/daddy-menu/sdk"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 	"github.com/vicolby/daddy-menu/tests/wireclient"
 )
@@ -79,9 +81,11 @@ type rig struct {
 	scratch   string
 	workspace string
 	stateDir  string
-	srv       *wireserver.Server
-	client    *wireclient.Client
-	received  chan any
+	// sdkDir is where the SDK source is: in the state directory, beside the workspace, as the core keeps it.
+	sdkDir   string
+	srv      *wireserver.Server
+	client   *wireclient.Client
+	received chan any
 }
 
 // prebuiltModules is the module cache TestMain builds once, before any test runs.
@@ -122,27 +126,25 @@ func runTests(m *testing.M) int {
 	return m.Run()
 }
 
-// prebuildSeeded builds the seeded extensions and every fixed fixture, so each test's cache can start from the result.
+// prebuildSeeded builds every fixed fixture, so each test's cache can start from the result.
+// The module hash covers where the workspace and the SDK sit relative to each other, so each worker lays them out as a rig
+// does: the workspace as extensions/ and the SDK as state/sdk under one root.
 func prebuildSeeded(scratch string) error {
-	set, err := seed.Defaults()
+	return prebuildFixtures(filepath.Join(scratch, "state"))
+}
+
+// sdkSeeded seeds the SDK source into dir.
+func sdkSeeded(dir string) error {
+	set, err := seed.SDK()
 	if err != nil {
 		return err
 	}
-	workspace := filepath.Join(scratch, "extensions")
-	if _, err := seed.Seed(workspace, set); err != nil {
-		return err
-	}
-	b := builder.New(filepath.Join(scratch, "state"))
-	for _, id := range set.Extensions {
-		if _, err := b.Build(context.Background(), filepath.Join(workspace, id, "view")); err != nil {
-			return fmt.Errorf("%s: %w", id, err)
-		}
-	}
-	return prebuildFixtures(set, b)
+	_, err = seed.Seed(dir, set)
+	return err
 }
 
-// prebuildFixtures builds moduleFixtures into b. Each worker has its own workspace, so fixture trees cannot leak into each other.
-func prebuildFixtures(set seed.Set, b *builder.Builder) error {
+// prebuildFixtures builds moduleFixtures into the module cache of stateDir. Each worker has its own workspace, so fixture trees cannot leak into each other.
+func prebuildFixtures(stateDir string) error {
 	if len(moduleFixtures) == 0 {
 		return nil
 	}
@@ -152,26 +154,25 @@ func prebuildFixtures(set seed.Set, b *builder.Builder) error {
 		return err
 	}
 	defer os.RemoveAll(root)
-	spaces := make([]string, n)
-	for i := range spaces {
-		spaces[i] = filepath.Join(root, strconv.Itoa(i))
-		if _, err := seed.Seed(spaces[i], set); err != nil {
-			return err
-		}
-	}
 	jobs := make(chan moduleFixture)
 	errs := make(chan error, len(moduleFixtures))
 	var wg sync.WaitGroup
-	for i := range spaces {
+	for i := range n {
+		worker := filepath.Join(root, strconv.Itoa(i))
+		sdkDir := filepath.Join(worker, "state", "sdk")
+		if err := sdkSeeded(sdkDir); err != nil {
+			return err
+		}
+		b := builder.New(stateDir, builder.WithSDK(sdkDir))
 		wg.Add(1)
-		go func(ws string) {
+		go func(ws, sdkDir string) {
 			defer wg.Done()
 			for m := range jobs {
-				if err := prebuildFixture(ws, set, b, m); err != nil {
+				if err := prebuildFixture(ws, sdkDir, b, m); err != nil {
 					errs <- err
 				}
 			}
-		}(spaces[i])
+		}(filepath.Join(worker, "extensions"), sdkDir)
 	}
 	for _, m := range moduleFixtures {
 		jobs <- m
@@ -188,12 +189,12 @@ func prebuildFixtures(set seed.Set, b *builder.Builder) error {
 
 // prebuildFixture writes m into workspace and builds each side that compiles.
 // A broken side is still written when its sibling compiles, because the sibling's hash covers it.
-func prebuildFixture(workspace string, set seed.Set, b *builder.Builder, m moduleFixture) error {
+func prebuildFixture(workspace, sdkDir string, b *builder.Builder, m moduleFixture) error {
 	dir := filepath.Join(workspace, m.id)
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := placeModule(workspace, set, m.id, m.view, m.server); err != nil {
+	if err := placeModule(workspace, sdkDir, m.id, m.view, m.server); err != nil {
 		return err
 	}
 	built := false
@@ -294,11 +295,11 @@ func newRigWith(t *testing.T, prebuilt bool) *rig {
 	}
 	t.Cleanup(func() { os.RemoveAll(scratch) })
 	r := &rig{t: t, scratch: scratch, workspace: filepath.Join(scratch, "extensions"), stateDir: filepath.Join(scratch, "state"), received: make(chan any, 64)}
-	set, err := seed.Defaults()
-	if err != nil {
+	r.sdkDir = statedir.SDK(r.stateDir)
+	if err := sdkSeeded(r.sdkDir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := seed.Seed(r.workspace, set); err != nil {
+	if err := os.MkdirAll(r.workspace, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if prebuilt {
@@ -354,14 +355,10 @@ func (r *rig) connect() {
 	}()
 }
 
-// extension writes a view module for extension id, with the go.mod the seeder gives shipped extensions.
+// extension writes a view module for extension id, with the go.mod the instructions teach.
 func (r *rig) extension(id, source string) {
 	r.t.Helper()
-	set, err := seed.Defaults()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if err := placeModule(r.workspace, set, id, source, ""); err != nil {
+	if err := placeModule(r.workspace, r.sdkDir, id, source, ""); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -369,23 +366,19 @@ func (r *rig) extension(id, source string) {
 // install writes the view and server files of one shared fixture.
 func (r *rig) install(m moduleFixture) {
 	r.t.Helper()
-	set, err := seed.Defaults()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if err := placeModule(r.workspace, set, m.id, m.view, m.server); err != nil {
+	if err := placeModule(r.workspace, r.sdkDir, m.id, m.view, m.server); err != nil {
 		r.t.Fatal(err)
 	}
 }
 
 // placeModule writes the extension files tests and the prebuild both hash.
 // An empty view or server is left unwritten. A non-empty view also writes the extension go.mod.
-func placeModule(workspace string, set seed.Set, id, view, server string) error {
+func placeModule(workspace, sdkDir, id, view, server string) error {
 	if view != "" {
 		if err := os.MkdirAll(filepath.Join(workspace, id, "view"), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(workspace, id, "go.mod"), []byte(extensionGoMod(set, id)), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(workspace, id, "go.mod"), []byte(extensionGoMod(sdkDir, id)), 0o644); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(workspace, id, "view", "main.go"), []byte(view), 0o644); err != nil {
@@ -403,8 +396,9 @@ func placeModule(workspace string, set seed.Set, id, view, server string) error 
 	return nil
 }
 
-func extensionGoMod(set seed.Set, id string) string {
-	return strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
+// extensionGoMod is the go.mod the workspace instructions teach, for extension id and the SDK in sdkDir.
+func extensionGoMod(sdkDir, id string) string {
+	return "module " + id + "\n\ngo 1.26\n\nrequire " + sdk.Module + " v0.0.0\n\nreplace " + sdk.Module + " => " + sdkDir + "\n"
 }
 
 func widgetText(text string) string { return fmt.Sprintf(widgetSource, text) }

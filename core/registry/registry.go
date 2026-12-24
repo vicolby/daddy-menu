@@ -21,7 +21,7 @@ import (
 
 	"github.com/vicolby/daddy-menu/core/builder"
 	"github.com/vicolby/daddy-menu/core/exthost"
-	"github.com/vicolby/daddy-menu/core/seed"
+	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/watcher"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
@@ -53,7 +53,8 @@ type Config struct {
 	BeforeRefresh func() error
 	// Workspace is the extension workspace.
 	Workspace string
-	// StateDir is the runtime state directory, which holds the module and compilation caches.
+	// StateDir is the runtime state directory, which holds the module and compilation caches and the SDK source every
+	// module is built against.
 	StateDir string
 	// Out receives wire.WidgetList, wire.WidgetTree, wire.WidgetStopped, and wire.WidgetRemoved messages.
 	Out Sender
@@ -139,7 +140,7 @@ func Start(ctx context.Context, cfg Config) (*Registry, error) {
 		life:      life,
 		cancel:    cancel,
 		cfg:       cfg,
-		builder:   builder.New(cfg.StateDir),
+		builder:   builder.New(cfg.StateDir, builder.WithSDK(statedir.SDK(cfg.StateDir))),
 		host:      host,
 		sanitizer: sanitize.New(cfg.Workspace, cfg.StateDir),
 		widgets:   map[string]*widget{},
@@ -697,7 +698,7 @@ func (w *widget) close(ctx context.Context) {
 }
 
 // discover returns the ids of the widgets to run in built-in column order.
-// An extension is a directory with a view/ directory inside; the host-owned SDK is not one.
+// An extension is a directory with a view/ directory inside. An empty workspace has no widgets: the host ships none.
 func discover(workspace string) ([]string, error) {
 	entries, err := os.ReadDir(workspace)
 	if errors.Is(err, os.ErrNotExist) {
@@ -709,7 +710,7 @@ func discover(workspace string) ([]string, error) {
 	ids := []string{}
 	for _, e := range entries {
 		name := e.Name()
-		if name == seed.SDKDir || name[0] == '.' || !utf8.ValidString(name) {
+		if name[0] == '.' || !utf8.ValidString(name) {
 			continue
 		}
 		if info, err := os.Stat(filepath.Join(workspace, name, "view")); err == nil && info.IsDir() {
@@ -717,10 +718,5 @@ func discover(workspace string) ([]string, error) {
 		}
 	}
 	sort.Strings(ids)
-	// The managed starter is onboarding for an empty workspace. Keep its source
-	// on disk as a template, but run it only while there are no user widgets.
-	if len(ids) > 1 {
-		ids = slices.DeleteFunc(ids, func(id string) bool { return id == "starter" })
-	}
 	return ids, nil
 }

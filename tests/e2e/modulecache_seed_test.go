@@ -8,9 +8,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-
-	"github.com/vicolby/daddy-menu/core/seed"
-	"github.com/vicolby/daddy-menu/core/statedir"
 )
 
 // These tests drive the dev bundle's shell and core. The oracle for a cache hit is the core's own TinyGo:
@@ -18,19 +15,19 @@ import (
 // when the running core does not compile it and still draws the widget that module renders. A plausible
 // wrong behavior is the core compiling anyway, or drawing a module whose source no longer matches the cache.
 
-func TestSeededHomeDrawsTheStarterFromThePrebuiltModule(t *testing.T) {
+func TestSeededHomeDrawsTheWidgetFromThePrebuiltModule(t *testing.T) {
 	t.Parallel()
 	logPath, env := tinygoShim(t)
 	home := shortTemp(t)
 	_, l, d := startDriverIn(t, home, env...)
 	l.waitFor(`shell: connected to core`)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	if reply := d.do("open-popover"); reply != "ok" {
 		t.Fatalf("open-popover answered %q", reply)
 	}
 	list := strings.Join(d.query("draw-list"), "\n")
-	if !strings.Contains(list, `"Ask for a widget"`) {
-		t.Fatalf("seeded launch did not draw the starter:\n%s", list)
+	if !strings.Contains(list, `"`+helloTitle+`"`) {
+		t.Fatalf("seeded launch did not draw the widget:\n%s", list)
 	}
 	versions, builds := readTinygoLog(t, logPath)
 	if versions < 1 {
@@ -44,7 +41,7 @@ func TestSeededHomeDrawsTheStarterFromThePrebuiltModule(t *testing.T) {
 		t.Fatal("the home module cache has no hard link to the prebuilt module")
 	}
 	target := cacheSymlinkTarget(t, home)
-	t.Logf("seeded starter: draw has the starter card, tinygo builds=0 versions=%d linked modules=%d compiler cache=%s", versions, linked, target)
+	t.Logf("seeded widget: draw has its card, tinygo builds=0 versions=%d linked modules=%d compiler cache=%s", versions, linked, target)
 	t.Logf("draw-list:\n%s", list)
 }
 
@@ -58,20 +55,20 @@ func TestColdHomesCompileIntoTheSharedCompilerCache(t *testing.T) {
 		coldModuleCache(home)
 		_, l, d := startDriverIn(t, home, env...)
 		l.waitFor(`shell: connected to core`)
-		waitForStarter(t, d)
+		waitForHello(t, d)
 		if reply := d.do("open-popover"); reply != "ok" {
 			t.Fatalf("open-popover answered %q", reply)
 		}
 		list := strings.Join(d.query("draw-list"), "\n")
-		if !strings.Contains(list, `"Ask for a widget"`) {
-			t.Fatalf("cold launch did not draw the starter:\n%s", list)
+		if !strings.Contains(list, `"`+helloTitle+`"`) {
+			t.Fatalf("cold launch did not draw the widget:\n%s", list)
 		}
 		versions, builds := readTinygoLog(t, logPath)
 		if versions < 1 || len(builds) != 1 {
-			t.Fatalf("cold launch versions=%d builds=%+v, want one real starter build", versions, builds)
+			t.Fatalf("cold launch versions=%d builds=%+v, want one real build", versions, builds)
 		}
-		if !strings.Contains(builds[0].pwd, "/starter/view") {
-			t.Fatalf("cold build ran in %q, want the starter view", builds[0].pwd)
+		if !strings.Contains(builds[0].pwd, "/"+helloID+"/view") {
+			t.Fatalf("cold build ran in %q, want the %s view", builds[0].pwd, helloID)
 		}
 		for _, name := range wasmNames(t, filepath.Join(home, ".daddy-menu", "cache", "modules")) {
 			_, nlink := fileID(t, filepath.Join(home, ".daddy-menu", "cache", "modules", name))
@@ -89,7 +86,7 @@ func TestColdHomesCompileIntoTheSharedCompilerCache(t *testing.T) {
 		if entries < 1 {
 			t.Fatalf("GOCACHE %s has no compiler output after a cold build", got)
 		}
-		t.Logf("cold starter: builds=1 gocache=%s entries=%d compiler cache=%s", got, entries, targets[len(targets)-1])
+		t.Logf("cold widget: builds=1 gocache=%s entries=%d compiler cache=%s", got, entries, targets[len(targets)-1])
 	}
 	if resolved[0] != resolved[1] {
 		t.Fatalf("cold launches used different GOCACHEs: %s and %s", resolved[0], resolved[1])
@@ -153,27 +150,8 @@ func TestAChangedModuleIsCompiledInsteadOfTheSeededOne(t *testing.T) {
 func TestAnUncompilableModuleIsLeftForTheCore(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
-	workspace := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
-	set, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Seed(workspace, set); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(workspace, "broken")
-	if err := os.MkdirAll(filepath.Join(dir, "view"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module broken", 1)
-	for name, content := range map[string]string{
-		"go.mod":       gomod,
-		"view/main.go": "package main\nfunc main() { undefinedName() }\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	installUserView(t, home, "steady", "Steady")
+	writeExtension(t, home, "broken", map[string]string{"view/main.go": "package main\nfunc main() { undefinedName() }\n"})
 
 	logPath, env := tinygoShim(t)
 	_, l, d := startDriverIn(t, home, env...)
@@ -191,39 +169,20 @@ func TestAnUncompilableModuleIsLeftForTheCore(t *testing.T) {
 	}
 	_, builds := readTinygoLog(t, logPath)
 	if len(builds) != 1 || !strings.Contains(builds[0].pwd, "/broken/view") {
-		t.Fatalf("uncompilable module builds=%+v, want one build of broken/view with onboarding hidden", builds)
+		t.Fatalf("uncompilable module builds=%+v, want one build of broken/view", builds)
 	}
 	if linkedModuleCount(t, home) < 1 {
-		t.Fatal("the starter template was not seeded into the module cache")
+		t.Fatal("the steady widget was not seeded into the module cache")
 	}
-	t.Logf("uncompilable module: notice %q, starter template stayed seeded", notice)
+	t.Logf("uncompilable module: notice %q, the steady widget stayed seeded", notice)
 	t.Logf("draw-list:\n%s", list)
 }
 
-// installUserView seeds the shipped starter and adds one extension the host does not own, titled title.
-// It returns that extension's directory.
+// installUserView seeds the SDK and the instructions and adds one extension, titled title. It returns that extension's directory.
 func installUserView(t *testing.T, home, id, title string) string {
 	t.Helper()
-	workspace := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
-	set, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Seed(workspace, set); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(workspace, id)
-	if err := os.MkdirAll(filepath.Join(dir, "view"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	source := strings.ReplaceAll(string(set.Files["starter/view/main.go"]), "Ask for a widget", title)
-	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
-	for name, content := range map[string]string{"go.mod": gomod, "view/main.go": source} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return dir
+	seedWorkspace(t, home)
+	return writeExtension(t, home, id, map[string]string{"view/main.go": strings.ReplaceAll(helloSource, helloTitle, title)})
 }
 
 // startDriverUnprepared is startDriverIn without seeding again, so a test can change source after the cache was filled.

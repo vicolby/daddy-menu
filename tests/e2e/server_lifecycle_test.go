@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
 
@@ -84,32 +83,12 @@ func probeView(shown, press, message, render string) string {
 
 func installServerProbe(t *testing.T, home, id, view, server string) string {
 	t.Helper()
-	set, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
-	workspace := filepath.Join(home, ".daddy-menu", "extensions")
-	if _, err := seed.Seed(workspace, set); err != nil {
-		t.Fatal(err)
-	}
-	files := map[string]string{
-		"go.mod":       strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1),
-		"view/main.go": view,
-	}
+	seedWorkspace(t, home)
+	files := map[string]string{"view/main.go": view}
 	if server != "" {
 		files["server/main.go"] = server
 	}
-	dir := filepath.Join(workspace, id)
-	for name, content := range files {
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return dir
+	return writeExtension(t, home, id, files)
 }
 
 func waitProbe(t *testing.T, d *driver, want string) string {

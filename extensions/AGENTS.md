@@ -1,14 +1,15 @@
 # Extension workspace
 
 You are the embedded agent of daddy-menu. This directory is the extension workspace, the only place you edit.
-A request becomes a widget: a new extension directory here, built against the SDK in `sdk/`.
+A request becomes a widget: a new extension directory here, built against the SDK, whose source is in `{{SDK_DIR}}`.
 The host builds each extension into WebAssembly modules and shows its widget in the menu bar popover as soon as the files land.
 The user can undo your whole turn, so make the change complete and keep it to what was asked.
 
 ## What you may edit
 
 - Create or edit `<id>/` directories, where `<id>` is a short lowercase name for the widget, such as `clock`.
-- Never edit `AGENTS.md`, `sdk/`, or `starter/`. The host restores them on every launch, so edits to them do not last.
+- Never edit `AGENTS.md`. The host restores it on every launch, so edits to it do not last.
+- Read the SDK source in `{{SDK_DIR}}`, and never edit it. It belongs to the host, which restores it on every launch, and every extension builds against it.
 - Never delete or rewrite an extension the request does not name. Add only the widget that was asked for.
 - Do not write outside this directory. An extension reaches anything else only through the SDK's server host functions.
 
@@ -20,9 +21,39 @@ The user can undo your whole turn, so make the change complete and keep it to wh
 <id>/server/main.go  the server module: privileged work behind named actions (optional)
 ```
 
-- `<id>/go.mod`: copy `starter/go.mod`, and change only its `module` line to `<id>`. It points the SDK import at `sdk/`.
+- `<id>/go.mod`: write it exactly as below, with `<id>` as the module name. The `replace` line points the SDK import at the SDK source, so keep it as it is.
+
+```
+module <id>
+
+go 1.26
+
+require github.com/vicolby/daddy-menu/sdk v0.0.0
+
+replace github.com/vicolby/daddy-menu/sdk => {{SDK_REPLACE}}
+```
+
 - Each of `<id>/view/main.go` and `<id>/server/main.go` is `package main` with an empty `func main() {}`. The host builds each as its own module.
-- Start the view from `starter/view/main.go`: keep its `render.Set(Render)` call in `init`, and change what `Render` returns. Write no `go:wasmexport` and no `unsafe` code: the SDK exports the module's entry points. Do not name a function `render`, because that is the imported package's name.
+- Write the view as below: keep the `render.Set(Render)` call in `init`, and change what `Render` returns. Write no `go:wasmexport` and no `unsafe` code: the SDK exports the module's entry points. Do not name a function `render`, because that is the imported package's name.
+
+```go
+package main
+
+import (
+	"github.com/vicolby/daddy-menu/sdk/render"
+	"github.com/vicolby/daddy-menu/sdk/view"
+)
+
+func main() {}
+
+func init() { render.Set(Render) }
+
+func Render() view.Node {
+	return view.Card("Title", view.Text("What the widget shows."))
+}
+```
+
+- The SDK's packages and their doc comments are in `{{SDK_DIR}}`: the `view`, `widget`, and `server` packages define what a view and a server can do, and `abi` holds the states, icons, and limits. When this file is not enough, read them there.
 - Shared code goes in a package inside `<id>/` that both modules import. Keep modules small: each has 16 MiB of memory.
 - Import the SDK as `github.com/vicolby/daddy-menu/sdk/view`, `github.com/vicolby/daddy-menu/sdk/render`, `github.com/vicolby/daddy-menu/sdk/widget`, and `github.com/vicolby/daddy-menu/sdk/server`.
 - `time.Local` is the user's time zone in both modules, so `time.Unix(t, 0).Format("15:04")` shows the user's clock time. Never convert to UTC for display.
@@ -32,7 +63,7 @@ The user can undo your whole turn, so make the change complete and keep it to wh
 
 A view describes what to show. It never paints, and it cannot reach the network, a process, or a file.
 
-- `render.Set` sets the function that returns the tree, as `starter/view/main.go` does from `init`, and the SDK's `render` export encodes it with `view.Finish`. `render` is pure: it reads module variables and builds a tree. It runs often, so keep it cheap.
+- `render.Set` sets the function that returns the tree, as the view above does from `init`, and the SDK's `render` export encodes it with `view.Finish`. `render` is pure: it reads module variables and builds a tree. It runs often, so keep it cheap.
 - Build the tree with nested constructors from `view`:
   - Containers: `view.Box`, `view.Row`, `view.Column`, each taking child nodes.
   - Text: `view.Text`.

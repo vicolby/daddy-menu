@@ -368,7 +368,7 @@ func TestATurnThatChangesNothingSaysSo(t *testing.T) {
 
 func TestStatusStreamsAgentActivity(t *testing.T) {
 	r := newRig(t)
-	r.submit("text reading the starter", "tool editing clock")
+	r.submit("text reading the docs", "tool editing clock")
 	var details []string
 	for {
 		switch m := r.next().(type) {
@@ -383,7 +383,7 @@ func TestStatusStreamsAgentActivity(t *testing.T) {
 		}
 		break
 	}
-	if !reflect.DeepEqual(details, []string{"reading the starter", "editing clock"}) {
+	if !reflect.DeepEqual(details, []string{"reading the docs", "editing clock"}) {
 		t.Fatalf("details %q", details)
 	}
 }

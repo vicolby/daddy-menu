@@ -8,11 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 
-	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/tests/wireclient"
@@ -45,16 +43,8 @@ func installHostDemo(t *testing.T, home string) { installFixture(t, home, hostDe
 // installFixture seeds home's workspace and adds the testdata fixture id to it.
 func installFixture(t *testing.T, home, id string) {
 	t.Helper()
-	workspace := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
-	set, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Seed(workspace, set); err != nil {
-		t.Fatal(err)
-	}
-	gomod := strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1)
-	files := map[string]string{"go.mod": gomod}
+	seedWorkspace(t, home)
+	files := map[string]string{}
 	for _, module := range []string{"view", "server"} {
 		source, err := os.ReadFile(filepath.Join("testdata", id, module, "main.go"))
 		if errors.Is(err, fs.ErrNotExist) && module == "server" {
@@ -65,15 +55,7 @@ func installFixture(t *testing.T, home, id string) {
 		}
 		files[module+"/main.go"] = string(source)
 	}
-	for name, content := range files {
-		path := filepath.Join(workspace, id, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeExtension(t, home, id, files)
 }
 
 // treeOf returns the next message, which must be a tree for widget.
@@ -153,12 +135,11 @@ func TestDevTriggerDropsHeldTreeBeforeRelease(t *testing.T) {
 			t.Fatalf("message = %v, want removed for %s", msg, hostDemoID)
 		}
 		list, ok := startupReceive(t, client).(wire.WidgetList)
-		if !ok || len(list.Widgets) != 1 || list.Widgets[0].ExtensionID != "starter" {
-			t.Fatalf("after removal message = %v, want a list of starter", list)
+		if !ok || len(list.Widgets) != 0 {
+			t.Fatalf("after removal message = %v, want an empty list", list)
 		}
 		signal(t, cmd, syscall.SIGUSR1)
-		awaitRelease(t, l, 1)
-		treeOf(t, client, "starter")
+		awaitRelease(t, l, 0)
 	})
 	t.Run("rendered again", func(t *testing.T) {
 		cmd, l, client, _ := startHeld(t, bin)

@@ -6,9 +6,12 @@ import (
 	"go/version"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/modfile"
+
+	"github.com/vicolby/daddy-menu/sdk"
 )
 
 type inputTree struct {
@@ -22,7 +25,9 @@ type inputSnapshot struct {
 	sourceRoot string
 }
 
-func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnapshot, error) {
+// snapshotInputs copies the inputs of the module at dir into dst. A replace of the SDK module is captured from sdkDir,
+// when there is one, wherever the manifest says it points, and the copy's manifest is rewritten to name the captured copy.
+func snapshotInputs(ctx context.Context, dir, dst, cacheDir, sdkDir string) (*inputSnapshot, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read module source %s: %w", dir, err)
@@ -85,26 +90,41 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnaps
 	}
 	ancestor := moduleDir
 	sources := []string{moduleDir}
+	// sdkSource is the captured SDK, once a replace of the SDK module has been mapped to it.
+	sdkSource := ""
 	for _, replacement := range mod.Replace {
 		if replacement.New.Version != "" {
 			continue
 		}
-		if filepath.IsAbs(replacement.New.Path) {
-			return nil, fmt.Errorf("local replacement %s must use a relative path for snapshot builds", replacement.Old.Path)
-		}
-		if vendorMode {
-			continue
-		}
-		source := filepath.Join(moduleDir, replacement.New.Path)
-		if resolved, err := filepath.EvalSymlinks(source); err == nil {
-			if resolved != source {
-				rel, err := filepath.Rel(dir, source)
-				if err != nil {
-					return nil, err
-				}
-				return nil, fmt.Errorf("module source %s: symlinks are not supported", rel)
+		var source string
+		if sdkDir != "" && replacement.Old.Path == sdk.Module && replacement.Old.Version == "" {
+			if vendorMode {
+				continue
 			}
+			resolved, err := filepath.EvalSymlinks(sdkDir)
+			if err != nil {
+				return nil, fmt.Errorf("the SDK source %s cannot be read: %w", sdkDir, err)
+			}
+			source, sdkSource = resolved, resolved
 			sources = append(sources, source)
+		} else {
+			if filepath.IsAbs(replacement.New.Path) {
+				return nil, fmt.Errorf("local replacement %s must use a relative path for snapshot builds", replacement.Old.Path)
+			}
+			if vendorMode {
+				continue
+			}
+			source = filepath.Join(moduleDir, replacement.New.Path)
+			if resolved, err := filepath.EvalSymlinks(source); err == nil {
+				if resolved != source {
+					rel, err := filepath.Rel(dir, source)
+					if err != nil {
+						return nil, err
+					}
+					return nil, fmt.Errorf("module source %s: symlinks are not supported", rel)
+				}
+				sources = append(sources, source)
+			}
 		}
 		for {
 			rel, err := filepath.Rel(ancestor, source)
@@ -137,7 +157,44 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir string) (*inputSnaps
 			return nil, err
 		}
 	}
+	if sdkSource != "" {
+		if err := pointSDKAtCapture(mod, moduleCopy, dst, ancestor, sdkSource); err != nil {
+			return nil, err
+		}
+	}
 	return &inputSnapshot{root: dst, dir: filepath.Join(moduleCopy, target), sourceRoot: ancestor}, nil
+}
+
+// pointSDKAtCapture rewrites the copied manifest of the module in moduleCopy so its replace of the SDK names the copy of
+// sdkSource under dst, by a path relative to the module, as every other local replacement is.
+func pointSDKAtCapture(mod *modfile.File, moduleCopy, dst, ancestor, sdkSource string) error {
+	rel, err := filepath.Rel(ancestor, sdkSource)
+	if err != nil {
+		return err
+	}
+	path, err := filepath.Rel(moduleCopy, filepath.Join(dst, rel))
+	if err != nil {
+		return err
+	}
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "../") {
+		path = "./" + path
+	}
+	for _, r := range slices.Clone(mod.Replace) {
+		if r.Old.Path == sdk.Module && r.Old.Version == "" && r.New.Version == "" {
+			if err := mod.DropReplace(r.Old.Path, r.Old.Version); err != nil {
+				return err
+			}
+		}
+	}
+	if err := mod.AddReplace(sdk.Module, "", path, ""); err != nil {
+		return err
+	}
+	data, err := mod.Format()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(moduleCopy, "go.mod"), data, 0o644)
 }
 
 // VendorMode reports whether builds of mod in dir use its vendor directory.

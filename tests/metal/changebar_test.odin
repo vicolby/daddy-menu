@@ -40,7 +40,7 @@ bar_scenes := [?]Bar_Scene {
 				{surface = wire.SURFACE_EXTENSION, name = "weather", kind = wire.CHANGE_CREATED},
 				{surface = wire.SURFACE_EXTENSION, name = "notes", kind = wire.CHANGE_UPDATED},
 				{surface = wire.SURFACE_LAYOUT, name = "layout.toml", kind = wire.CHANGE_UPDATED},
-				{surface = wire.SURFACE_EXTENSION, name = "starter", kind = wire.CHANGE_REMOVED},
+				{surface = wire.SURFACE_EXTENSION, name = "hello", kind = wire.CHANGE_REMOVED},
 			}
 			changebar.apply(b, wire.Turn_Result{outcome = wire.OUTCOME_CHANGED, changes = changes[:], can_keep = true, can_undo = true})
 		}},

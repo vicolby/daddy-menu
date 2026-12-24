@@ -95,11 +95,11 @@ a_turn_that_changed_things_names_each_one_and_offers_keep_and_undo :: proc(t: ^t
 	testing.expect(t, changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
 		entry(wire.CHANGE_CREATED, "clock"),
 		entry(wire.CHANGE_CREATED, "weather"),
-		entry(wire.CHANGE_UPDATED, "starter"),
+		entry(wire.CHANGE_UPDATED, "hello"),
 		entry(wire.CHANGE_REMOVED, "layout", wire.SURFACE_LAYOUT),
 	)))
 	testing.expect_value(t, changebar.phase(&r.b), changebar.Phase.Pending)
-	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Created weather | Updated starter | Removed layout | " + DECIDE_FIRST)
+	testing.expect_value(t, row_texts(&r), "Changed on disk | Created clock | Created weather | Updated hello | Removed layout | " + DECIDE_FIRST)
 	testing.expect(t, changebar.enabled(&r.b, .Keep))
 	testing.expect(t, changebar.enabled(&r.b, .Undo))
 	testing.expect(t, changebar.height(&r.b) > 0)
@@ -133,13 +133,13 @@ a_change_is_named_by_the_display_title_with_the_slug_beside_it :: proc(t: ^testi
 	defer teardown(&r)
 	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
 		titled(wire.CHANGE_CREATED, "claudeusage", "Claude usage - Pro"),
-		titled(wire.CHANGE_UPDATED, "starter", "Ask for a widget"),
+		titled(wire.CHANGE_UPDATED, "hello", "Hello"),
 		titled(wire.CHANGE_REMOVED, "clock", "Clock"),
 	))
 	testing.expect_value(
 		t,
 		row_texts(&r),
-		"Changed on disk | Created Claude usage - Pro (claudeusage) | Updated Ask for a widget (starter) | Removed Clock (clock) | " + DECIDE_FIRST,
+		"Changed on disk | Created Claude usage - Pro (claudeusage) | Updated Hello (hello) | Removed Clock (clock) | " + DECIDE_FIRST,
 	)
 	// The title is the row's text and the slug is its secondary text, so the slug is drawn quieter beside it.
 	rows := changebar.lines(&r.b)
@@ -154,14 +154,14 @@ a_change_with_no_title_falls_back_to_its_slug_and_repeats_nothing :: proc(t: ^te
 	defer teardown(&r)
 	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
 		entry(wire.CHANGE_CREATED, "claudeusage"),
-		titled(wire.CHANGE_UPDATED, "starter", "starter"),
+		titled(wire.CHANGE_UPDATED, "hello", "hello"),
 		entry(wire.CHANGE_UPDATED, "AGENTS.md", wire.SURFACE_INSTRUCTIONS),
 		titled(wire.CHANGE_CREATED, "blank", " \n "),
 	))
 	testing.expect_value(
 		t,
 		row_texts(&r),
-		"Changed on disk | Created claudeusage | Created blank | Updated starter | Updated AGENTS.md | " + DECIDE_FIRST,
+		"Changed on disk | Created claudeusage | Created blank | Updated hello | Updated AGENTS.md | " + DECIDE_FIRST,
 	)
 	for row in changebar.lines(&r.b)[1:5] {
 		testing.expect_value(t, row.detail, "")
@@ -321,15 +321,15 @@ a_kept_or_undone_turn_ends_the_decision_with_rows_that_say_what_happened :: proc
 		want:   string,
 	}
 	for c in ([?]Case {
-			{wire.ACTION_KEEP, "Kept new Claude usage - Pro (claudeusage) | Kept changes to Ask for a widget (starter) | Kept removal of Clock (clock)"},
-			{wire.ACTION_UNDO, "Removed Claude usage - Pro (claudeusage) | Reverted starter | Restored clock"},
+			{wire.ACTION_KEEP, "Kept new Claude usage - Pro (claudeusage) | Kept changes to Hello (hello) | Kept removal of Clock (clock)"},
+			{wire.ACTION_UNDO, "Removed Claude usage - Pro (claudeusage) | Reverted hello | Restored clock"},
 		}) {
 		r: Rig
 		setup(&r)
 		defer teardown(&r)
 		changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
 			titled(wire.CHANGE_CREATED, "claudeusage", "Claude usage - Pro"),
-			titled(wire.CHANGE_UPDATED, "starter", "Ask for a widget"),
+			titled(wire.CHANGE_UPDATED, "hello", "Hello"),
 			titled(wire.CHANGE_REMOVED, "clock", "Clock"),
 		))
 		testing.expect(t, changebar.press(&r.b, .Keep if c.action == wire.ACTION_KEEP else .Undo))
@@ -463,7 +463,7 @@ widgets_from_the_open_change_session_are_marked_until_it_is_decided :: proc(t: ^
 	testing.expect_value(t, len(changebar.widget_marks(&r.b)), 0)
 	changebar.apply(&r.b, result(wire.OUTCOME_CHANGED,
 		entry(wire.CHANGE_CREATED, "clock"),
-		entry(wire.CHANGE_UPDATED, "starter"),
+		entry(wire.CHANGE_UPDATED, "hello"),
 		entry(wire.CHANGE_REMOVED, "weather"),
 		entry(wire.CHANGE_CREATED, "notes", wire.SURFACE_RECIPES),
 		entry(wire.CHANGE_CREATED, "layout", wire.SURFACE_LAYOUT),
@@ -472,7 +472,7 @@ widgets_from_the_open_change_session_are_marked_until_it_is_decided :: proc(t: ^
 	// Only an extension that is still there is a widget the user is deciding about: not a removed one, not a file.
 	testing.expect_value(t, len(marks), 2)
 	testing.expect_value(t, marks[0], changebar.Widget_Mark{"clock", .New})
-	testing.expect_value(t, marks[1], changebar.Widget_Mark{"starter", .Edited})
+	testing.expect_value(t, marks[1], changebar.Widget_Mark{"hello", .Edited})
 
 	// An action under way, and a refusal that leaves the session open, keep the marks.
 	testing.expect(t, changebar.press(&r.b, .Keep))

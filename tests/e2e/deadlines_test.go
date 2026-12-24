@@ -17,16 +17,16 @@ func TestWasmSchedulingAllowanceIsDevelopmentOnly(t *testing.T) {
 			_, logs, client, _ := startStartupCore(t, buildCore(t, tags), shortTemp(t), "DM_TEST_WASM_DEADLINE=1ns")
 			for {
 				msg := startupReceive(t, client)
-				if stopped, ok := msg.(wire.WidgetStopped); ok && stopped.ExtensionID == "starter" {
+				if stopped, ok := msg.(wire.WidgetStopped); ok && stopped.ExtensionID == "hello" {
 					limit := "50ms"
 					if tags != "" {
 						limit = "1ns"
 					}
-					logs.waitFor(`^registry: starter: render stopped responding: it ran past its ` + limit + ` hard deadline$`)
+					logs.waitFor(`^registry: hello: render stopped responding: it ran past its ` + limit + ` hard deadline$`)
 					break
 				}
 				tree, ok := msg.(wire.WidgetTree)
-				if !ok || tree.ExtensionID != "starter" {
+				if !ok || tree.ExtensionID != "hello" {
 					continue
 				}
 				decoded, err := abi.Decode(tree.Tree)
@@ -46,7 +46,7 @@ func TestWasmSchedulingAllowanceIsDevelopmentOnly(t *testing.T) {
 					if !strings.Contains(text, "1ns hard deadline") {
 						t.Fatalf("development core ignored the call allowance: %q", text)
 					}
-				} else if !strings.Contains(text, "Ask for a widget") && !strings.Contains(text, "50ms hard deadline") {
+				} else if !strings.Contains(text, "Hello") && !strings.Contains(text, "50ms hard deadline") {
 					t.Fatalf("release inherited test limits: %q", text)
 				}
 				break

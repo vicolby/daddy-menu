@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/vicolby/daddy-menu/core/registry"
-	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -111,7 +110,7 @@ func init() {
 // server writes a server module for extension id, next to its view.
 func (r *rig) server(id, source string) {
 	r.t.Helper()
-	if err := placeModule(r.workspace, seed.Set{}, id, "", source); err != nil {
+	if err := placeModule(r.workspace, r.sdkDir, id, "", source); err != nil {
 		r.t.Fatal(err)
 	}
 }

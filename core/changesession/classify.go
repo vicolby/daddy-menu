@@ -14,8 +14,6 @@ const (
 	SurfaceExtension Surface = iota + 1
 	// SurfaceLayout is the root layout directory.
 	SurfaceLayout
-	// SurfaceSDK is the SDK the host ships into the workspace.
-	SurfaceSDK
 	// SurfaceInstructions is the workspace agent instructions file.
 	SurfaceInstructions
 	// SurfaceRecipes is the recipes directory.
@@ -31,8 +29,6 @@ func (s Surface) String() string {
 		return "extension"
 	case SurfaceLayout:
 		return "layout"
-	case SurfaceSDK:
-		return "sdk"
 	case SurfaceInstructions:
 		return "instructions"
 	case SurfaceRecipes:
@@ -88,7 +84,6 @@ type PathChange struct {
 // Top-level names that are workspace surfaces rather than extensions.
 const (
 	layoutName       = "layout"
-	sdkName          = "sdk"
 	instructionsName = "AGENTS.md"
 	recipesName      = "recipes"
 )
@@ -139,8 +134,6 @@ func surfaceOf(name string, dir bool) Surface {
 	switch {
 	case name == layoutName:
 		return SurfaceLayout
-	case name == sdkName:
-		return SurfaceSDK
 	case name == instructionsName:
 		return SurfaceInstructions
 	case name == recipesName:

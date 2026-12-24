@@ -227,18 +227,18 @@ exec "$DM_REAL_TINYGO" "$@"
 	}
 }
 
-func TestCoreStartupRendersStarterWhileHandlingInput(t *testing.T) {
+func TestCoreStartupRendersTheWidgetWhileHandlingInput(t *testing.T) {
 	t.Parallel()
 	cmd, l, client, _ := startStartupCore(t, startupCoreBinary(t), shortTemp(t))
 	if err := client.Send(wire.Visibility{Visible: true}); err != nil {
 		t.Fatal(err)
 	}
 	list, ok := startupReceive(t, client).(wire.WidgetList)
-	if !ok || len(list.Widgets) != 1 || list.Widgets[0].ExtensionID != "starter" {
+	if !ok || len(list.Widgets) != 1 || list.Widgets[0].ExtensionID != helloID {
 		t.Fatalf("launch widget list = %v", list)
 	}
 	widget, ok := startupReceive(t, client).(wire.WidgetTree)
-	if !ok || widget.ExtensionID != "starter" {
+	if !ok || widget.ExtensionID != helloID {
 		t.Fatalf("launch widget tree = %v", widget)
 	}
 	tree, err := abi.Decode(widget.Tree)
@@ -246,9 +246,9 @@ func TestCoreStartupRendersStarterWhileHandlingInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	if tree.Nodes[0].Kind != abi.KindCard || !slices.ContainsFunc(tree.Nodes[0].Props, func(p abi.Prop) bool {
-		return p.Str == "Ask for a widget"
+		return p.Str == helloTitle
 	}) {
-		t.Fatalf("starter root = %v", tree.Nodes[0])
+		t.Fatalf("%s root = %v", helloID, tree.Nodes[0])
 	}
 	l.waitFor(`^core: popover visible=true$`)
 	client.Close()

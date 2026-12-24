@@ -1,6 +1,9 @@
 package guidance_test
 
 import (
+	"io/fs"
+	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,9 +19,13 @@ import (
 
 const instructionsPath = "AGENTS.md"
 
+// sdkDir is where the seeded instructions say the SDK source is. It is outside the workspace, and a test fixes it so the
+// instructions' text is the same on every run.
+var sdkDir = filepath.Join(string(filepath.Separator), "state", "sdk")
+
 func seeded(t *testing.T) seed.Set {
 	t.Helper()
-	set, err := seed.Defaults()
+	set, err := seed.Defaults(sdkDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +67,12 @@ func workspacePaths(text string) []string {
 	return paths
 }
 
-func TestGuidanceReferencesOnlyWorkspacePaths(t *testing.T) {
+func TestGuidanceReferencesOnlyWorkspacePathsAndTheSDKSource(t *testing.T) {
 	set := seeded(t)
 	for name, text := range texts(t) {
 		t.Run(name, func(t *testing.T) {
+			// The SDK source directory is the one place outside the workspace the guidance names.
+			text = strings.ReplaceAll(text, sdkDir, "<sdk>")
 			for _, bad := range []string{"://", "www.", ".com", "ARCHITECTURE", "VISION", "GLOSSARY", "docs/", "core/", "shell/", "tests/", "~/", ".daddy-menu", "wazero", "Odin", "TinyGo", "tinygo", "baby-menu"} {
 				// The SDK's import path is the one external-looking name an extension must write.
 				if strings.Contains(strings.ReplaceAll(text, importBase, ""), bad) {
@@ -75,10 +84,16 @@ func TestGuidanceReferencesOnlyWorkspacePaths(t *testing.T) {
 				t.Fatal("the instructions name no workspace file")
 			}
 			for _, p := range paths {
-				// An import path is the SDK's, which the workspace holds under sdk/, or the standard library's.
+				// An import path is the SDK's, whose source is in the SDK directory, or the standard library's.
 				if rest, ok := strings.CutPrefix(p, importBase); ok {
-					p = "sdk" + rest
+					p = "<sdk>" + rest
 				} else if slices.Contains([]string{"encoding/json"}, p) {
+					continue
+				}
+				if rest, ok := strings.CutPrefix(p, "<sdk>"); ok {
+					if rest != "" && !hasSDKPath(strings.TrimPrefix(rest, "/")) {
+						t.Errorf("%q does not exist in the SDK source", p)
+					}
 					continue
 				}
 				if strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
@@ -91,11 +106,6 @@ func TestGuidanceReferencesOnlyWorkspacePaths(t *testing.T) {
 					if !slices.Contains([]string{"", "go.mod", "view", "server"}, part) {
 						t.Errorf("%q is not part of an extension's layout", p)
 					}
-					if part == "go.mod" || part == "view" {
-						if !hasPath(set, set.Extensions[0]+"/"+rest) {
-							t.Errorf("%q has no counterpart in the shipped extension", p)
-						}
-					}
 					continue
 				}
 				if !hasPath(set, p) {
@@ -104,6 +114,12 @@ func TestGuidanceReferencesOnlyWorkspacePaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hasSDKPath reports whether the SDK source holds the file or directory p.
+func hasSDKPath(p string) bool {
+	_, err := fs.Stat(sdk.Source, strings.TrimSuffix(p, "/"))
+	return err == nil
 }
 
 // hasPath reports whether the seeded workspace holds the file or directory p.
@@ -199,8 +215,8 @@ func TestCoverageFailsWhenAnEntryPointIsAddedWithoutGuidance(t *testing.T) {
 
 func TestGuidanceShipsNoProviderSpecificDefaultWidget(t *testing.T) {
 	set := seeded(t)
-	if !slices.Equal(set.Extensions, []string{"starter"}) {
-		t.Fatalf("shipped extensions %v, want only the starter widget", set.Extensions)
+	if got := slices.Sorted(maps.Keys(set.Files)); !slices.Equal(got, []string{instructionsPath}) {
+		t.Fatalf("shipped files %v, want only the instructions", got)
 	}
 	providers := []string{
 		"openai", "anthropic", "claude", "codex", "gemini", "copilot", "cursor", "github", "gitlab", "linear", "jira", "slack", "stripe",
@@ -232,7 +248,8 @@ func TestInstructionsTeachTheContract(t *testing.T) {
 		{"the view module", "`<id>/view/main.go`"},
 		{"the optional server module", "`<id>/server/main.go`"},
 		{"the extension manifest", "`<id>/go.mod`"},
-		{"the starter to copy", "`starter/"},
+		{"the go.mod to write", "replace " + importBase + " => " + sdkDir},
+		{"a view to start from", "render.Set(Render)"},
 		{"the unavailable state", "unavailable"},
 		{"the sign-in state", "sign-in required"},
 		{"the stale state", "stale"},
@@ -241,7 +258,8 @@ func TestInstructionsTeachTheContract(t *testing.T) {
 		{"verifying against the source", "verify the finished widget"},
 		{"fetching on shown", "shown"},
 		{"a render that never invokes", "render"},
-		{"the sdk is host owned", "sdk/"},
+		{"the SDK source to read", "read the sdk source in `" + sdkDir + "`"},
+		{"the SDK is not to be edited", "never edit it"},
 		{"the host restores managed files", "restores"},
 	} {
 		if !strings.Contains(text, strings.ToLower(want.phrase)) {
@@ -286,5 +304,20 @@ func TestPromptPointsAtTheInstructionsAndKeepsTheTruthfulRules(t *testing.T) {
 	}
 	if len(prompt) > 2500 {
 		t.Errorf("the agent prompt is %d bytes: it rides every turn, so keep the detail in the instructions", len(prompt))
+	}
+}
+
+// The workspace ships no starter and holds no SDK copy, so neither is a place the agent is sent to.
+func TestGuidanceNamesNoStarterAndNoSDKInTheWorkspace(t *testing.T) {
+	for name, text := range texts(t) {
+		lower := strings.ToLower(strings.ReplaceAll(text, sdkDir, "<sdk>"))
+		for _, gone := range []string{"starter", "`sdk/", "sdk/go.mod", "../sdk"} {
+			if strings.Contains(lower, gone) {
+				t.Errorf("%s still names %q", name, gone)
+			}
+		}
+	}
+	if !strings.Contains(strings.ToLower(guidance.Prompt()), "sdk source is for reading only") {
+		t.Error("the agent prompt does not keep the SDK source read-only")
 	}
 }

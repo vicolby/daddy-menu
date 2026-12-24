@@ -60,7 +60,7 @@ Extensions never reach the filesystem, network, or a process except through host
   The [Claude Code adapter](core/agent/claude/claude.go) documents its process flags, settings isolation, state directory, sign-in handling, typed failures, and cancellation.
   The scripted [fake adapter](core/agent/fake/fake.go) is reachable only in a `devtrigger` build; a release build ignores `DM_FAKE_AGENT`.
 - **The agent prompt names only the workspace.**
-  The prompt and managed workspace instructions describe only the host ABI and name only files inside the workspace.
+  The prompt and managed workspace instructions describe only the host ABI and name only files inside the workspace, apart from the SDK source directory, which the instructions name by its absolute path.
   [`core/guidance`](core/guidance/guidance.go) documents prompt assembly and the reference to the workspace instructions seeded from [`extensions/AGENTS.md`](extensions/AGENTS.md).
   [`tests/guidance`](tests/guidance) fails when either points outside it, names a provider, or leaves an SDK entry point unmentioned.
 - **Agent failures and progress carry nothing raw.**
@@ -72,7 +72,9 @@ Extensions never reach the filesystem, network, or a process except through host
 
 ## Extensions
 
-An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/extensions` packaged, `<checkout>/.daddy-menu/extensions` in source mode, gitignored), holding Go source against the SDK that the host ships into the workspace.
+An extension is a directory `<id>/` in the active workspace (`~/.daddy-menu/extensions` packaged, `<checkout>/.daddy-menu/extensions` in source mode, gitignored), holding Go source against the SDK, whose source the host keeps in the state directory beside the workspace (`~/.daddy-menu/sdk` packaged, `<checkout>/.daddy-menu/sdk` in source mode).
+The core restores that directory from the SDK embedded in its binary on every launch, and the agent reads it there.
+An extension's `go.mod` replaces the SDK module with that directory, but the [builder](core/builder/builder.go) takes the SDK from the directory it was given and ignores where the replace points, so a stale path never decides which SDK a module is built with.
 At each core start, the [seeder](core/seed/seed.go) restores the [managed set](core/seed/defaults.go) before the shell connects, and never touches user extensions outside host-owned directories.
 
 The module table below is the target contract.
@@ -139,7 +141,7 @@ The [registry's Swap contract](core/registry/swap.go) documents the swap itself.
 - **Turns wait for the launch render.**
   A turn does not edit the workspace until the launch render is done; Stop cancels that wait without starting the agent.
 - **Source is not trusted to be well-formed.**
-  Symlinks in captured build trees are rejected, absolute local replacement targets are unsupported, and Go workspace mode and user Go configuration are disabled so they cannot redirect compiler inputs.
+  Symlinks in captured build trees are rejected, absolute local replacement targets are unsupported except for the SDK, which comes from the builder's own SDK directory, and Go workspace mode and user Go configuration are disabled so they cannot redirect compiler inputs.
 - **Change sessions are git repositories the host owns.**
   The [git adapter](core/changesession/gitrepo/gitrepo.go) implements the [`Adapter` and `Session` interfaces](core/changesession/changesession.go) with one git repository per recorded workspace folder, a `.git` inside the folder, run with no user git configuration; [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md) records why, and what git cannot restore.
 
@@ -309,8 +311,8 @@ Calling rules, cancellation behavior, encodings, typed errors, and path protecti
 | --- | --- |
 | `shell/` | Odin shell: platform layer (AppKit through Objective-C interop), renderer, layout, component kit, generated wire codec and ABI decoder |
 | `core/` | Go core: workspace seeder, agent runtime and adapters, change sessions, builder, wazero host, scheduler, socket server |
-| `sdk/` | Go SDK shipped into each workspace |
-| `extensions/` | Shipped managed defaults (starter widget), recipes, and the workspace `AGENTS.md` |
+| `sdk/` | Go SDK, embedded in the core and restored beside the workspace on every launch |
+| `extensions/` | Shipped managed defaults, recipes, and the workspace `AGENTS.md`; no widget ships |
 | `release/` | Release packaging and Homebrew tap scripts; see [Releasing](docs/development.md#releasing) |
 | `tests/` | Unit, end-to-end, and packaged-app budget tests |
 

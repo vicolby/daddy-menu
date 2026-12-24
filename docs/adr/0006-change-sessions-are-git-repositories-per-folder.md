@@ -31,7 +31,7 @@ The session does not defend against an agent that deliberately works around it: 
 
 ## Consequences
 
-Git does not record empty directories, directory modes, or permission bits other than the executable bit, so Undo does not restore them below an extension folder's top level, and a restored file takes the default mode. A extension folder's own mode is recorded at Begin, reported when it changes, and restored by Undo.
+Git does not record empty directories, directory modes, or permission bits other than the executable bit, so Undo does not restore them below an extension folder's top level, and a restored file takes the default mode. An extension folder's own mode is recorded at Begin, reported when it changes, and restored by Undo.
 On a case-insensitive volume git treats a rename that changes only a name's case as no change, so Changes does not report one inside a folder.
 Undo removes untracked files and untracked directories, empty ones included, with `git clean -fd`, so a directory the turn created does not outlive Undo unless it holds a build artifact or a nested repository, which `git clean -fd` leaves in place. Changes does not report an empty directory.
 A folder that cannot be written to cannot hold a repository, so Begin refuses a workspace with one and names the folder.

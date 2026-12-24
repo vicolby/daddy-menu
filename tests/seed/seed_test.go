@@ -180,7 +180,7 @@ func TestSeedRemovesStrayFilesFromHostOwnedDirectories(t *testing.T) {
 	}
 }
 
-// Host-owned folders are not widget folders, so the change session keeps no repository in them.
+// Host-owned folders are not extension folders, so the change session keeps no repository in them.
 // A .git a previous build left there is a stray like any other, and seeding removes it.
 func TestSeedRemovesARepositoryFromAHostOwnedDirectory(t *testing.T) {
 	set := defaults(t)

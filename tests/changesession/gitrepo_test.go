@@ -96,9 +96,9 @@ func TestGitEachFolderHasItsOwnRepositoryInsideIt(t *testing.T) {
 	}
 }
 
-// The SDK and the starter are host-owned and reseeded on every launch, so they are no widgets: they have no repository,
+// The SDK and the starter are host-owned and reseeded on every launch, so they are not extensions: they have no repository,
 // Changes does not report them, Keep does not record them, and Undo leaves the turn's edits to them in place.
-func TestGitHostOwnedFoldersAreNotWidgetFolders(t *testing.T) {
+func TestGitHostOwnedFoldersAreNotExtensionFolders(t *testing.T) {
 	for _, tc := range []string{"keep", "undo"} {
 		t.Run(tc, func(t *testing.T) {
 			ws := t.TempDir()

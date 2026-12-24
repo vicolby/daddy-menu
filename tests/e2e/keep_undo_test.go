@@ -288,7 +288,7 @@ func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *test
 	waitComposer(t, d, `tone=none status=""`)
 }
 
-// movedFolder is the widget folder whose repository the tests move HEAD in. The host-owned sdk and starter folders have
+// movedFolder is the extension folder whose repository the tests move HEAD in. The host-owned sdk and starter folders have
 // no repository, so the test workspace gets a folder of its own before the first turn, and it has a repository from the
 // first turn on, whatever the turn itself does.
 const movedFolder = "moved"

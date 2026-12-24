@@ -1,13 +1,13 @@
 // Package gitrepo is the change session adapter for the extension workspace.
-// A widget is one folder, and each widget folder is its own git repository: a .git created inside the folder on first use,
+// An extension is one folder, and each extension folder is its own git repository: a .git created inside the folder on first use,
 // owned by Daddy Menu. Begin commits what is on disk, so the last commit is the state before the turn; Changes compares the
 // folder with that commit; Keep commits the turn's changes; and Undo resets the folder to its Begin commit and removes the
 // files and directories git does not record.
 //
-// Every top-level directory of the workspace is a widget folder, the layout included, except sdk and starter. The SDK and
-// the starter are owned by the host, which reseeds them on every launch, so they are no widgets: Changes does not report
+// Every top-level directory of the workspace is an extension folder, the layout included, except sdk and starter. The SDK and
+// the starter are owned by the host, which reseeds them on every launch, so they are not extensions: Changes does not report
 // them, Keep does not record them, and Undo does not touch them. Build artifacts and the workspace-root .git are excluded
-// too. The workspace's own top-level files, such as its instructions file, are not widgets and have no repository. Begin
+// too. The workspace's own top-level files, such as its instructions file, are not extensions and have no repository. Begin
 // reads them into memory, and the session reports and restores them from that copy.
 //
 // Every command runs against one folder through GIT_DIR and GIT_WORK_TREE, with no user or system configuration, hooks,
@@ -17,14 +17,14 @@
 // A repository nested deeper gets the same treatment: nested repositories are neither recorded, reported, restored, nor
 // removed, and Undo leaves them in place.
 //
-// A turn that deletes a whole widget folder deletes its .git with it. Undo cannot restore that folder, because the history
+// A turn that deletes a whole extension folder deletes its .git with it. Undo cannot restore that folder, because the history
 // it restores from is gone. Undo restores everything else and then says plainly which folders it could not restore.
 //
 // The session does not defend against an agent that deliberately works around it, by rewriting a .git, staging files by hand,
 // or swapping the workspace root for a link. That risk is accepted, and so is git's default file permissions in the repository.
 //
 // Git records files, symlinks, and the executable bit, and nothing else. These are outside what Undo restores:
-//   - Directory modes below a widget folder's top level, and empty directories at Begin. Undo removes every directory
+//   - Directory modes below an extension folder's top level, and empty directories at Begin. Undo removes every directory
 //     git does not record, empty ones included, and leaves one that holds a build artifact or a nested repository.
 //   - File permission bits other than the executable bit.
 //   - Sockets, named pipes, and device nodes. Git skips them, so Changes never reports one, Keep never records one, and Undo

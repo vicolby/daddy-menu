@@ -1,4 +1,4 @@
-// Package hostcounters is what the core counts about itself for the development test driver and the budget test: wire
+// Package hostcounters is what the core counts about itself for the development test driver: wire
 // messages, calls into extension Wasm, and the process's own wakeups and resident size.
 //
 // The counters are plain integers bumped where the work happens, so counting costs nothing while the core is idle, and

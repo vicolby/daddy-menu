@@ -9,6 +9,7 @@ import Vision
 //	swift live-popover.swift <shell pid> close           click the tray button if the popover is open
 //	swift live-popover.swift <shell pid> width           print the open popover's width in points
 //	swift live-popover.swift <shell pid> capture <png>   save the popover window, which must be open
+//	swift live-popover.swift <shell pid> read-text <png> print text recognized in a screenshot
 //	swift live-popover.swift <shell pid> click <x> <y>   left-click at a point in points from the popover's top-left corner
 //	swift live-popover.swift <shell pid> scroll <lines> <count>   scroll the open popover's widget column with real wheel events, then restore the pointer
 

@@ -283,7 +283,7 @@ func (d driver) run(t *testing.T, pid int, args ...string) string {
 }
 
 // isolatedHome makes the HOME the app runs with: a private directory, so the state directory, the module and compilation
-// caches and the Go build cache are the run's own. TMPDIR is inside it, short enough to hold the socket path.
+// caches and the Go build cache are the run's own. launch chooses a temporary root that fits the socket path.
 func isolatedHome(t *testing.T, work string) string {
 	t.Helper()
 	home := filepath.Join(work, "home")
@@ -354,8 +354,14 @@ func launch(t *testing.T, bundle, home, logName string) *app {
 	t.Cleanup(func() { f.Close() })
 	cmd := exec.Command(filepath.Join(bundle, "Contents", "MacOS", "shell"))
 	cmd.Dir = home
+	tmp := filepath.Join(home, "tmp")
+	// macOS Unix socket names must fit in sun_path[104]. The shell appends /dm-XXXXXX/core.sock.
+	// A deeply nested test HOME can exceed that limit; use the test runner's temporary root in that case.
+	if len(tmp)+len("/dm-XXXXXX/core.sock") >= 104 {
+		tmp = os.TempDir()
+	}
 	// GOPROXY=off and GOTOOLCHAIN=local make a widget build that would reach the network fail instead.
-	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + filepath.Join(home, "tmp"), "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "GOPROXY=off", "GOTOOLCHAIN=local"}
+	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + tmp, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "GOPROXY=off", "GOTOOLCHAIN=local"}
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

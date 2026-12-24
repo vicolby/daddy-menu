@@ -233,7 +233,7 @@ The rendering decision that matters most: **extension code produces a view tree,
 ## Budgets
 
 These are the targets the design is built to meet.
-They are measured on the packaged app on Apple silicon, held by an automated budget test against the packaged build, and treated as regressions when exceeded.
+Measurements use the packaged app on Apple silicon, and exceeding a target is a regression; current automated coverage is described below.
 The first implementation spike either confirms each number or revises it in this file with the measurement that justified the change.
 
 | Metric | Target | Basis |
@@ -248,17 +248,16 @@ The first implementation spike either confirms each number or revises it in this
 | Input to updated pixels | ≤ 16 ms p95 | One socket round trip plus one `on_event` and `render` call, each bounded by the limits below |
 | Save to updated widget | ≤ 3 s p50 | TinyGo build time dominates; wazero compile, swap, and the view's next `render` are milliseconds, and its data follows from the `shown` event |
 
-Every number above is read from the product rather than estimated.
-Each process counts its own resident size and wakeups from the kernel's accounting, plus what it does ([`shell/hostcounters`](shell/hostcounters/hostcounters.odin), [`core/hostcounters`](core/hostcounters/hostcounters.go)).
+The development test driver reads each process's resident size and wakeups from the kernel's accounting, plus what it does ([`shell/hostcounters`](shell/hostcounters/hostcounters.odin), [`core/hostcounters`](core/hostcounters/hostcounters.go)); resident size is not the memory budget's metric.
 The counters are plain integers bumped where the work happens, so they cost nothing at idle, and a release core serves none to the test driver.
 [`tests/e2e/idle_test.go`](tests/e2e/idle_test.go) holds the idle rows to them: after launch, after the popover closes, and after a kept turn with the popover closed, nothing paints, no frame is requested, no Wasm call runs, no wire message moves, and wakeups stay at a sleeping process's baseline.
 A dev build can be told to run a polling timer, and a second test requires the idle check to report it, so the check is known to catch the regression it exists for.
 
-[`tests/budget`](tests/budget/doc.go) holds the memory and wakeup rows to the packaged app itself, which the idle test cannot: it launches the release bundle with ten view-only widgets on the real menu bar and display, and reads the shell's and the core's `phys_footprint` and wakeups from the kernel at fixed points of opening, scrolling and closing the popover (`make test-budget`).
-The memory rows are footprint, not resident size, because resident size counts the clean pages of the shared system libraries every graphical process maps, so it would fail the budget for any app that draws a window.
-The wakeup check holds the shell to a few wakeups in a minute with the popover closed and nothing due, and logs the core's count without holding it to a number, because the Go runtime wakes the core in bursts after activity.
-The shell's check is written and measures on every run, but is known to fail: the packaged shell wakes about 21 times a minute while idle, because of the state `metal.init` creates ([#152](https://github.com/vicolby/daddy-menu/issues/152)).
-The test does not measure the latency rows yet.
+[`tests/budget`](tests/budget/doc.go) enforces the memory row on the packaged app's real window path, using decimal MB (10^6 bytes).
+The metric is footprint, not resident size, because resident size counts the clean pages of the shared system libraries every graphical process maps, so it would fail the budget for any app that draws a window.
+The test also measures shell idle wakeups, with the known failure tracked in [#152](https://github.com/vicolby/daddy-menu/issues/152); [`wakeupsKnownFailing`](tests/budget/checks_test.go) owns the enforcement transition.
+Core wakeups are logged without enforcement because the Go runtime wakes the core in bursts after activity.
+Packaged-app idle CPU and latency checks are not implemented yet. See the [test protocol](tests/budget/doc.go) and [run instructions](docs/development.md#packaged-app-budget-test).
 
 ## Extension limits
 

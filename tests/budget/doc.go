@@ -1,5 +1,5 @@
 // Package budget holds the packaged-app budget test: it launches the release app bundle, with ten typical view-only widgets,
-// and holds the memory and idle wakeup rows of the Budgets table in ARCHITECTURE.md to what the kernel accounts to the
+// and checks the memory and idle wakeup rows of the Budgets table in ARCHITECTURE.md against what the kernel accounts to the
 // running shell and core.
 //
 // The test is budget_test.go, and checks_test.go holds the budgets, the checks that apply them and the unit tests of those, which
@@ -8,7 +8,8 @@
 // # What runs
 //
 // The test builds the release bundle with `make release-bundle`, gives the copy under test its own bundle identifier and an
-// ad hoc signature, and launches its shell with a private HOME, TMPDIR and PATH. It never touches the installed app, its
+// ad hoc signature, and launches its shell with a private HOME and a minimal PATH. launch in budget_test.go chooses a
+// temporary socket root that fits the macOS socket path limit. It never touches the installed app, its
 // preferences, the user's workspace or the network, and no turn runs, so it needs no credentials. The ten widgets are
 // static (testdata/widgets): the shapes of a typical workspace, covering every node kind but Box, with the text and the
 // data fixed so that two runs show the same trees. A first launch builds them. The measured launch starts from the warm
@@ -18,15 +19,12 @@
 //
 // It drives the real popover on the real display, as a person would, with the Swift driver of the native UI tests
 // (../e2e/testdata/live-popover.swift): it opens and closes the popover through its tray button and scrolls it with real
-// wheel events. It therefore has the requirements of the native UI tests in docs/development.md: a logged-in macOS
-// session with the desktop unlocked, Accessibility and Screen Recording access for the terminal that runs it, and hands off
-// the mouse. It skips unless DM_NATIVE_UI_TEST=1 is set, and `make test-budget` sets it.
+// wheel events. Run instructions and desktop requirements are in docs/development.md under Packaged-app budget test.
 //
 // # What is measured
 //
-// Memory is phys_footprint from proc_pid_rusage(RUSAGE_INFO_V4), the charge Activity Monitor and footprint(1) show, for the
-// shell and the core together. It is never the resident size: that counts the clean pages of the shared system libraries
-// every graphical process maps, and would fail the budget for any app that draws a window.
+// ReadUsage in usage_darwin.go reads the memory footprint and wakeups from the kernel. Memory samples sum the shell and
+// core footprints; ARCHITECTURE.md under Budgets defines the metric and targets.
 //
 // The samples are taken at fixed points, in this order, with the popover:
 //
@@ -45,14 +43,9 @@
 //
 // Wakeups are the interrupt and package idle wakeups of the shell over the 60 s between closed-warm and closed-long: the
 // popover is closed, no turn runs, and the widgets declare no background task, so nothing is due. The core's are logged
-// beside them and not held to the budget, because the Go runtime wakes it in bursts after activity, so its count over one
-// window varies from a few to dozens.
+// beside them; enforcement coverage is described in ARCHITECTURE.md under Budgets.
 //
-// # The idle wakeup check is known to fail
+// # Wakeup enforcement
 //
-// The packaged shell wakes about 21 to 23 times a minute with the popover closed, because the Metal state that metal.init
-// creates keeps a timer alive. The check that holds it to the budget is written and measures on every run, and
-// wakeupsKnownFailing in checks_test.go records that the shell does not meet it yet: the run logs the violation and passes.
-// The check is not skipped. When the shell is fixed the run fails, and says to set wakeupsKnownFailing to false, which makes
-// the check enforced.
+// wakeupsKnownFailing in checks_test.go documents the known failure and the transition to enforcement.
 package budget

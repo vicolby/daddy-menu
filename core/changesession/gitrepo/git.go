@@ -164,7 +164,7 @@ func isExit(err error, code int) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == code
 }
 
-// repo is one git repository: the .git inside a widget folder, recording the work tree at tree.
+// repo is one git repository: the .git inside a recorded workspace folder, recording the work tree at tree.
 type repo struct {
 	gitdir string
 	tree   string

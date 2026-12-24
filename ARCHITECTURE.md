@@ -141,7 +141,7 @@ The [registry's Swap contract](core/registry/swap.go) documents the swap itself.
 - **Source is not trusted to be well-formed.**
   Symlinks in captured build trees are rejected, absolute local replacement targets are unsupported, and Go workspace mode and user Go configuration are disabled so they cannot redirect compiler inputs.
 - **Change sessions are git repositories the host owns.**
-  The [git adapter](core/changesession/gitrepo/gitrepo.go) implements the [`Adapter` and `Session` interfaces](core/changesession/changesession.go) with one git repository per widget folder, a `.git` inside the folder, run with no user git configuration; [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md) records why, and what git cannot restore.
+  The [git adapter](core/changesession/gitrepo/gitrepo.go) implements the [`Adapter` and `Session` interfaces](core/changesession/changesession.go) with one git repository per recorded workspace folder, a `.git` inside the folder, run with no user git configuration; [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md) records why, and what git cannot restore.
 
 ## Rendering
 

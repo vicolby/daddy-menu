@@ -19,9 +19,9 @@ Privileged work - filesystem, process, network, credentials, tokens - lives in e
 ## The user can always undo
 
 An agent that edits running software is only acceptable if the user can take it back.
-Every accepted turn runs inside a change session, and the diff that session records is what the Keep/Undo bar reports.
+Every accepted turn runs inside a change session, and the diff that session records is what the Keep/Undo bar reports. Its scope follows [ADR-0006](docs/adr/0006-change-sessions-are-git-repositories-per-folder.md#what-the-session-records).
 Ultimate control sits with the user, so the guarantee is the ability to undo rather than a mandatory confirmation: a user may opt into keeping turns automatically, and may never be opted out of being able to undo them.
-The captain-accepted exception is a turn that deletes, renames, or replaces a whole widget folder or removes its `.git`: its history goes with it, so Undo restores what remains and reports what it could not restore, as specified in ADR-0006.
+The captain-accepted exception is a turn that deletes, renames, or replaces a whole recorded folder or removes its `.git`: its history goes with it, so Undo restores what remains and reports what it could not restore, as specified in ADR-0006.
 Keep and Undo refuse once a change session repository's `HEAD` has moved, because undo runs `git reset --hard`.
 A guard like that may be made more precise about which paths a turn can touch, and it is not removed for convenience.
 Overlapping turns are rejected rather than queued or interleaved.

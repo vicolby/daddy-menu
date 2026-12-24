@@ -535,6 +535,62 @@ func TestMigrateRepointsAnExtensionsSDKAtTheSDKDirectory(t *testing.T) {
 	}
 }
 
+func TestMigratePreservesVendoredExtension(t *testing.T) {
+	ws := legacyWorkspace(t)
+	ext := filepath.Join(ws, "chatgptusage")
+	manifest := legacyGoMod("chatgptusage")
+	writeFile(t, filepath.Join(ext, "view", "main.go"), "package main\nimport _ \""+sdk.Module+"/abi\"\nfunc main() {}\n")
+	output := filepath.Join(t.TempDir(), "view.wasm")
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Dir = ext
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOENV=off", "GOFLAGS=", "GOTOOLCHAIN=local", "GOPROXY=off", "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
+		if data, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %v: %v\n%s", args, err, data)
+		}
+	}
+	run("mod", "vendor")
+	run("build", "-o", output, "./view")
+	before := tree(t, filepath.Join(ext, "vendor"))
+	changed, err := seed.Migrate(ws, sdkDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run("build", "-o", output, "./view")
+	got, err := os.ReadFile(filepath.Join(ext, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != manifest {
+		t.Fatalf("migration changed a vendored extension's go.mod:\n%s", got)
+	}
+	if after := tree(t, filepath.Join(ext, "vendor")); !reflect.DeepEqual(before, after) {
+		t.Fatal("migration changed a vendored extension's vendor directory")
+	}
+	if slices.Contains(changed, "chatgptusage/go.mod") {
+		t.Fatalf("migration reported an unchanged manifest: %v", changed)
+	}
+}
+
+func TestMigratePreservesManifestWithEmptyVendorDirectory(t *testing.T) {
+	ws := t.TempDir()
+	ext := filepath.Join(ws, "mine")
+	manifest := legacyGoMod("mine")
+	writeFile(t, filepath.Join(ext, "go.mod"), manifest)
+	if err := os.Mkdir(filepath.Join(ext, "vendor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, ws)
+	changed, err := seed.Migrate(ws, sdkDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 0 || !reflect.DeepEqual(before, tree(t, ws)) {
+		t.Fatalf("migration changed an extension with a vendor directory: %v", changed)
+	}
+}
+
 func TestMigrateIsANoOpOnAMigratedWorkspace(t *testing.T) {
 	ws := legacyWorkspace(t)
 	dir := sdkDir(t)

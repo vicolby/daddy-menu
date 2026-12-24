@@ -59,6 +59,14 @@ func Migrate(workspace, sdkDir string) ([]string, error) {
 				changed = append(changed, name)
 			}
 		case replacesLegacy(mod):
+			vendor, err := os.Stat(filepath.Join(dir, "vendor"))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+				continue
+			}
+			if err == nil && vendor.IsDir() {
+				continue
+			}
 			if err := repoint(dir, mod, sdkDir); err != nil {
 				errs = append(errs, err)
 			} else {

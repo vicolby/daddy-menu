@@ -84,11 +84,10 @@ func WithBundledToolchain(dir string) Option {
 	return func(b *Builder) { b.bundleDir = dir }
 }
 
-// WithSDK sets the directory of the SDK source every module is built against. A module's go.mod names the SDK with a
-// replace, as its author or an earlier build wrote it, and the builder ignores where that replace points: the compiler
-// is handed a snapshot of dir under the replace's place. So a stale or wrong path in a go.mod never decides which SDK a
-// module is built with, and the SDK's content is part of the module's hash. Without WithSDK the replace is honored as
-// written, like any other local replacement.
+// WithSDK sets the source directory used for an unversioned local replacement of the SDK module in a non-vendored build.
+// The compiler receives a snapshot of dir regardless of the replacement's target, and that snapshot contributes to the
+// module's hash. In vendor mode the builder preserves the manifest and vendor metadata and uses the vendored SDK.
+// Without WithSDK the replacement is honored as written, like any other local replacement.
 func WithSDK(dir string) Option {
 	return func(b *Builder) { b.sdkDir = dir }
 }

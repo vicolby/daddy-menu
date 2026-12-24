@@ -12,7 +12,7 @@ Git does the comparison, so Changes is computed from disk and never from what th
 
 ## What the session records
 
-The [gitrepo package documentation](../../core/changesession/gitrepo/gitrepo.go) defines the recorded workspace entries, host-owned exclusions, and treatment of top-level files. Those files are few and small, and a repository for them would be a second kind of folder for the sake of a handful of files.
+The [gitrepo package documentation](../../core/changesession/gitrepo/gitrepo.go) defines the recorded workspace entries, exclusions, and treatment of top-level files. Those files are few and small, and a repository for them would be a second kind of folder for the sake of a handful of files.
 
 ## Decisions
 

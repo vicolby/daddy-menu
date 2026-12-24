@@ -88,8 +88,8 @@ type Watcher struct {
 }
 
 // Watch starts watching workspace. Writes to a module's files, and the creation or removal of an extension directory,
-// are reported through Changes as one batch once the workspace has been quiet for the debounce. The SDK, the
-// workspace's own files such as the agent instructions, and anything under a dot-named entry are ignored.
+// are reported through Changes as one batch once the workspace has been quiet for the debounce. The workspace's own
+// files such as the agent instructions, and anything under a dot-named entry are ignored.
 // Events that arrive while the consumer is busy join the next batch, so none is lost and a slow consumer sees fewer,
 // larger batches. The watcher stops when ctx ends or Close is called.
 func Watch(ctx context.Context, workspace string, cfg Config) (*Watcher, error) {

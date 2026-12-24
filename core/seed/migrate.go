@@ -20,10 +20,11 @@ const legacySDKReplacement = "../sdk"
 
 // Migrate retires what an earlier build placed in the workspace and returns the slash paths it changed, sorted.
 // That build seeded the SDK into the workspace as sdk/ and a starter widget as starter/, and had each extension's
-// go.mod replace the SDK with ../sdk. Migrate removes both directories and points each such replace at sdkDir, so an
-// extension builds and type-checks against the SDK where it is now. It touches nothing else, and a directory that only
-// has one of those names is a person's own extension, which Migrate leaves alone. A failure on one path is joined into
-// the error, naming the path, and the rest are still migrated. A missing workspace has nothing to migrate.
+// go.mod replace the SDK with ../sdk. Migrate removes both directories and points each such replace at sdkDir unless
+// the extension has a vendor directory. Those manifests stay unchanged so their replacement records remain consistent
+// with vendor/modules.txt. It touches nothing else, and a directory that only has one of those names is a person's own
+// extension, which Migrate leaves alone. A failure on one path is joined into the error, naming the path, and the rest
+// are still migrated. A missing workspace has nothing to migrate.
 func Migrate(workspace, sdkDir string) ([]string, error) {
 	root, err := filepath.EvalSymlinks(workspace)
 	if errors.Is(err, fs.ErrNotExist) {

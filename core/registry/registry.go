@@ -53,8 +53,8 @@ type Config struct {
 	BeforeRefresh func() error
 	// Workspace is the extension workspace.
 	Workspace string
-	// StateDir is the runtime state directory, which holds the module and compilation caches and the SDK source every
-	// module is built against.
+	// StateDir is the runtime state directory, which holds the module and compilation caches and the SDK source
+	// supplied to builder.WithSDK.
 	StateDir string
 	// Out receives wire.WidgetList, wire.WidgetTree, wire.WidgetStopped, and wire.WidgetRemoved messages.
 	Out Sender

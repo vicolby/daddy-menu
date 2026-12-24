@@ -25,8 +25,8 @@ type inputSnapshot struct {
 	sourceRoot string
 }
 
-// snapshotInputs copies the inputs of the module at dir into dst. A replace of the SDK module is captured from sdkDir,
-// when there is one, wherever the manifest says it points, and the copy's manifest is rewritten to name the captured copy.
+// snapshotInputs copies the inputs of the module at dir into dst, applying WithSDK's source-selection contract.
+// When it captures sdkDir, only the copied manifest is rewritten to name the captured SDK.
 func snapshotInputs(ctx context.Context, dir, dst, cacheDir, sdkDir string) (*inputSnapshot, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {

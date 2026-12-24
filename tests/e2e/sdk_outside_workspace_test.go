@@ -127,3 +127,81 @@ func TestLaunchMigratesAWorkspaceAnEarlierBuildSeeded(t *testing.T) {
 	}
 	t.Logf("legacy workspace migrated; the %s module is now in %s", sdk.Module, sdkOf(home))
 }
+
+// The upgrade must preserve a valid vendored build after retiring ../sdk. Both the view and server must still run,
+// and a subsequent server edit must rebuild without inconsistent vendoring errors.
+func TestLaunchMigratesAVendoredWidgetAndItsServerStillRebuilds(t *testing.T) {
+	t.Parallel()
+	home := shortTemp(t)
+	coldModuleCache(home)
+	dir := installServerProbe(t, home, "probe", probeView(`ctx.Invoke("echo", []byte("shown"))`, `ctx.Invoke("echo", []byte("press"))`, "", ""), serverProbeServer)
+	set, err := seed.SDK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Seed(filepath.Join(workspaceOf(home), "sdk"), set); err != nil {
+		t.Fatal(err)
+	}
+	writeSource(t, filepath.Join(dir, "go.mod"), legacyGoMod("probe"))
+	vendor := exec.Command("go", "mod", "vendor")
+	vendor.Dir = dir
+	vendor.Env = append(os.Environ(), "GOWORK=off", "GOENV=off", "GOPROXY=off", "GOFLAGS=")
+	if out, err := vendor.CombinedOutput(); err != nil {
+		t.Fatalf("vendor legacy widget: %v\n%s", err, out)
+	}
+	_, d := startProbe(t, home)
+	waitProbe(t, d, ":ok:echo:shown")
+	requireExists(t, filepath.Join(workspaceOf(home), "sdk"), false)
+	requireExists(t, filepath.Join(sdkOf(home), "go.mod"), true)
+	pressProbe(t, d, "Run")
+	waitProbe(t, d, ":ok:echo:press")
+	writeSource(t, filepath.Join(dir, "server", "main.go"), strings.Replace(serverProbeServer, `[]byte("echo:")`, `[]byte("upgraded:")`, 1))
+	waitProbe(t, d, ":ok:upgraded:shown")
+	probeDrawing(t, d, ":ok:upgraded:shown")
+}
+
+// The host's SDK is authoritative even when a widget's manifest names a stale or unusable copy. The public oracle is
+// a working view/server round trip; compiling the named broken SDK would instead fail before any response appeared.
+func TestTheCoreBuildsViewAndServerWithItsSDKDespiteAStaleReplacement(t *testing.T) {
+	t.Parallel()
+	for _, replacement := range []string{"../missing-sdk", "../broken-sdk"} {
+		t.Run(replacement, func(t *testing.T) {
+			home := shortTemp(t)
+			coldModuleCache(home)
+			dir := installServerProbe(t, home, "probe", probeView(`ctx.Invoke("echo", []byte("shown"))`, `ctx.Invoke("echo", []byte("press"))`, "", ""), serverProbeServer)
+			manifest := goModFor("probe", replacement)
+			writeSource(t, filepath.Join(dir, "go.mod"), manifest)
+			writeSource(t, filepath.Join(workspaceOf(home), "broken-sdk", "go.mod"), "module "+sdk.Module+"\n\ngo 1.26\n")
+			writeSource(t, filepath.Join(workspaceOf(home), "broken-sdk", "view", "view.go"), "this cannot compile")
+			_, d := startProbe(t, home)
+			waitProbe(t, d, ":ok:echo:shown")
+			pressProbe(t, d, "Run")
+			waitProbe(t, d, ":ok:echo:press")
+			got, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+			if err != nil || string(got) != manifest {
+				t.Fatalf("building changed the author's manifest: %q, %v", got, err)
+			}
+			requireExists(t, filepath.Join(workspaceOf(home), "sdk"), false)
+		})
+	}
+}
+
+// These names now belong to users. Launch must retain both widgets and the watcher must rebuild either one on edit.
+func TestUserWidgetsNamedSDKAndStarterSurviveLaunchAndRebuild(t *testing.T) {
+	t.Parallel()
+	home := shortTemp(t)
+	coldModuleCache(home)
+	for _, id := range []string{"sdk", "starter"} {
+		writeExtension(t, home, id, map[string]string{"view/main.go": strings.ReplaceAll(helloSource, "Hello", "User "+id)})
+	}
+	d := startComposerIn(t, home)
+	for _, id := range []string{"sdk", "starter"} {
+		waitWidget(t, d, id, "User ", "User "+id)
+		writeSource(t, filepath.Join(workspaceOf(home), id, "view", "main.go"), strings.ReplaceAll(helloSource, "Hello", "Edited "+id))
+		waitWidget(t, d, id, "Edited ", "Edited "+id)
+	}
+	if got := d.query("tree-summary"); len(got) != 2 {
+		t.Fatalf("user widgets were removed or hidden: %q", got)
+	}
+	requireDrawn(t, d, "Edited sdk", "Edited starter")
+}

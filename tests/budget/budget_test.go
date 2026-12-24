@@ -4,8 +4,6 @@ package budget_test
 
 import (
 	"bytes"
-	"image"
-	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,10 +75,11 @@ func TestThePackagedAppStaysWithinTheMemoryAndIdleBudgets(t *testing.T) {
 	warm := launch(t, bundle, home, "warm-up.log")
 	warm.waitForModules(t, widgets)
 	time.Sleep(5 * time.Second)
+	popover.run(t, warm.cmd.Process.Pid, "open")
+	requireWorkload(t, warm, popover, filepath.Join(evidence, "warm-up"))
 	warm.stop(t)
 
 	app := launch(t, bundle, home, "run.log")
-	defer app.stop(t)
 	samples := runProtocol(t, app, popover, evidence)
 
 	t.Logf("%-14s %-6s %9s %9s %10s %10s", "sample", "popover", "shell MiB", "core MiB", "total MB", "budget MB")
@@ -106,7 +105,7 @@ func TestThePackagedAppStaysWithinTheMemoryAndIdleBudgets(t *testing.T) {
 		shell := to.shell.Wakeups - from.shell.Wakeups
 		core := to.core.Wakeups - from.core.Wakeups
 		t.Logf("with the popover closed and nothing due, over %v: the shell took %d wakeups, at most %d are a sleeping process; the core took %d, which is logged and not held to the budget, because the Go runtime wakes it in bursts after activity", idleClosed, shell, idleWakeupBudget, core)
-		failures, note := wakeupVerdict(shell, wakeupsKnownFailing, os.Getenv("DM_BUDGET_ENFORCE_WAKEUPS") == "1")
+		failures, note := wakeupVerdict(shell, wakeupsKnownFailing)
 		if note != "" {
 			t.Log(note)
 		}
@@ -116,12 +115,44 @@ func TestThePackagedAppStaysWithinTheMemoryAndIdleBudgets(t *testing.T) {
 	})
 }
 
+func TestLaunchStopsTheAppWhenSetupExitsEarly(t *testing.T) {
+	work := t.TempDir()
+	bin := filepath.Join(work, "Budget.app", "Contents", "MacOS")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "shell"), []byte("#!/bin/sh\nexec /bin/sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var started *app
+	t.Cleanup(func() {
+		if started != nil && started.cmd.ProcessState == nil {
+			_ = started.cmd.Process.Kill()
+			_ = started.cmd.Wait()
+		}
+	})
+	t.Run("setup exits before an explicit stop", func(t *testing.T) {
+		started = launch(t, filepath.Dir(filepath.Dir(bin)), isolatedHome(t, work), "early-exit.log")
+		t.SkipNow()
+	})
+	if started == nil {
+		t.Fatal("launch did not start the app")
+	}
+	if err := syscall.Kill(started.cmd.Process.Pid, 0); err != syscall.ESRCH {
+		t.Fatalf("app survived setup exit: %v", err)
+	}
+	if started.cmd.ProcessState == nil {
+		t.Fatal("app was not reaped")
+	}
+}
+
 // runProtocol runs the popover through the fixed points of the package comment and returns the samples in order.
 func runProtocol(t *testing.T, app *app, popover driver, evidence string) []hostSample {
 	t.Helper()
 	var samples []hostSample
 	sample := func(phase string, open bool) {
 		t.Helper()
+		app.requireHealthyWidgets(t)
 		shell, err := budget.ReadUsage(app.cmd.Process.Pid)
 		if err != nil {
 			t.Fatal(err)
@@ -142,16 +173,7 @@ func runProtocol(t *testing.T, app *app, popover driver, evidence string) []host
 	open()
 	time.Sleep(openSettle)
 	sample("open-1", true)
-	top := filepath.Join(evidence, "open-1.png")
-	popover.run(t, pid, "capture", top)
-
-	// Real wheel events to the bottom of the widget column, and back.
-	popover.run(t, pid, "scroll", "-5", "40")
-	time.Sleep(time.Second)
-	bottom := filepath.Join(evidence, "scrolled-down.png")
-	popover.run(t, pid, "capture", bottom)
-	requireScrolled(t, top, bottom)
-	popover.run(t, pid, "scroll", "5", "60")
+	requireWorkload(t, app, popover, evidence)
 	time.Sleep(openSettle)
 	sample("open-scrolled", true)
 
@@ -179,34 +201,33 @@ func runProtocol(t *testing.T, app *app, popover driver, evidence string) []host
 	return samples
 }
 
-// requireScrolled fails the test unless scrolling changed what the widget column shows. The ten widgets are taller than the
-// popover, so a popover that holds them shows other content at the bottom than at the top, and one that holds none, which
-// would pass any budget, shows the same.
-func requireScrolled(t *testing.T, top, bottom string) {
+func requireWorkload(t *testing.T, app *app, popover driver, evidence string) {
 	t.Helper()
-	a, b := readPNG(t, top), readPNG(t, bottom)
-	if a.Bounds() != b.Bounds() {
-		t.Fatalf("the popover is %v at the top and %v at the bottom", a.Bounds(), b.Bounds())
-	}
-	share := changedShare(a, b)
-	t.Logf("scrolling changed %.0f%% of the widget column, %s against %s", share*100, top, bottom)
-	if share < scrollChangeMin {
-		t.Fatalf("scrolling changed only %.1f%% of the widget column: the popover does not show %d widgets taller than itself, so the memory it was measured with is not the budget's workload", share*100, widgetCount)
-	}
-}
-
-func readPNG(t *testing.T, path string) image.Image {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
+	if err := os.MkdirAll(evidence, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		t.Fatalf("%s: %v", path, err)
+	pid := app.cmd.Process.Pid
+	top := filepath.Join(evidence, "open-1.png")
+	popover.run(t, pid, "capture", top)
+	text := popover.run(t, pid, "read-text", top)
+	bottom := filepath.Join(evidence, "scrolled-down.png")
+	for range 20 {
+		popover.run(t, pid, "scroll", "-5", "2")
+		popover.run(t, pid, "capture", bottom)
+		text += "\n" + popover.run(t, pid, "read-text", bottom)
 	}
-	return img
+	if missing := missingWidgetTitles(text); len(missing) > 0 {
+		t.Fatalf("the popover did not render every fixture; missing titles %q:\n%s\n%s", missing, text, app.logText())
+	}
+	app.requireHealthyWidgets(t)
+	popover.run(t, pid, "scroll", "5", "60")
+}
+
+func (a *app) requireHealthyWidgets(t *testing.T) {
+	t.Helper()
+	if text := a.logText(); strings.Contains(text, "registry: ") {
+		t.Fatalf("the budget workload has a failed widget:\n%s", text)
+	}
 }
 
 // packagedBundle builds the release app bundle, gives the copy under test an identity of its own, and signs it ad hoc.
@@ -340,6 +361,7 @@ func launch(t *testing.T, bundle, home, logName string) *app {
 		t.Fatal(err)
 	}
 	a := &app{cmd: cmd, home: home, log: log, started: time.Now()}
+	t.Cleanup(func() { a.stop(t) })
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("%s:\n%s", logName, a.logText())
@@ -377,6 +399,7 @@ func (a *app) waitForModules(t *testing.T, widgets int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Minute)
 	for {
+		a.requireHealthyWidgets(t)
 		modules, _ := filepath.Glob(filepath.Join(a.home, ".daddy-menu", "cache", "modules", "*.wasm"))
 		if len(modules) >= widgets {
 			return

@@ -13,6 +13,8 @@
 // static (testdata/widgets): the shapes of a typical workspace, covering every node kind but Box, with the text and the
 // data fixed so that two runs show the same trees. A first launch builds them. The measured launch starts from the warm
 // module and compilation caches that build leaves, as a user's app does on every launch after the first.
+// Both launches must show every fixture's title in screenshots taken along the widget column, recognized from the pixels
+// with Vision; a loading or error card cannot stand in for a fixture. Registry failures also reject the workload.
 //
 // It drives the real popover on the real display, as a person would, with the Swift driver of the native UI tests
 // (../e2e/testdata/live-popover.swift): it opens and closes the popover through its tray button and scrolls it with real

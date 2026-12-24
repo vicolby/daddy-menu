@@ -92,6 +92,7 @@ A failure from a missing permission or a locked screen is an environment gap to 
 It builds the release bundle, gives its copy the bundle identifier `com.github.vicolby.daddy-menu.budget-test` and an ad hoc signature, and launches that copy with a private `HOME`, `TMPDIR` and `PATH` and ten static view-only widgets (`tests/budget/testdata/widgets`).
 It never touches the installed app, its preferences, your workspace or the network, and runs no turn, so it needs no credentials.
 It then opens, scrolls and closes the real popover and reads the shell's and the core's `phys_footprint` and wakeups from the kernel at fixed points; [`tests/budget/doc.go`](../tests/budget/doc.go) lists them.
+Both launches must show all ten fixture titles in screenshots along the widget column, checked with Vision text recognition, and registry failures reject the workload.
 A run takes about five minutes, most of it waiting at those points, and prints every sample, so a change that moves memory without breaking a budget still shows.
 
 It has the requirements of the native UI tests above, because it drives the same tray button and popover with the same Swift driver: a logged-in macOS GUI session with the desktop unlocked, Accessibility and Screen Recording access for the terminal that runs it, and hands off the mouse.
@@ -102,7 +103,6 @@ Like the native UI tests it takes the one desktop: run it on an idle machine, no
 
 The idle wakeup check holds the shell to a few wakeups over 60 seconds with the popover closed and nothing due. The core's count is logged beside it and not held, because the Go runtime wakes the core in bursts after activity. The check is known to fail today: the packaged shell wakes about 21 times a minute with the popover closed, because of the state `metal.init` creates ([#152](https://github.com/vicolby/daddy-menu/issues/152)).
 The check is not skipped. It measures on every run and logs the violation as `KNOWN FAILING`, and the run passes.
-`DM_BUDGET_ENFORCE_WAKEUPS=1 make test-budget` makes the run fail on it now.
 When the shell is fixed the run fails and says so, until `wakeupsKnownFailing` in [`tests/budget/checks_test.go`](../tests/budget/checks_test.go) is set to `false`, which enforces the check from then on.
 
 ## Releasing

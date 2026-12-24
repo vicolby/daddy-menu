@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Vision
 
 // Drives the real popover of a running shell from outside, as a person would: a click on its tray button, and a
 // screenshot of its window.
@@ -164,6 +165,22 @@ func pressKey(_ key: CGKeyCode, flags: CGEventFlags = []) {
 }
 
 switch command {
+case "read-text":
+    guard CommandLine.arguments.count == 4 else { fail("read-text needs a screenshot path") }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages = ["en-US", "ru-RU"]
+    request.usesLanguageCorrection = false
+    do {
+        try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[3])).perform([request])
+    } catch {
+        fail("Cannot read screenshot text: \(error)")
+    }
+    for observation in request.results ?? [] {
+        if let candidate = observation.topCandidates(1).first {
+            print(candidate.string)
+        }
+    }
 case "desktop-state":
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     print((session?["CGSSessionScreenIsLocked"] as? Bool == true) ? "locked" : "unlocked")

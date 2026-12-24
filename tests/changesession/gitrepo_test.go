@@ -41,6 +41,9 @@ func workspaceFixture(t *testing.T, root string) {
 	write(t, root, "AGENTS.md", "# workspace\n", 0o644)
 	mkdir(t, root, "recipes", 0o755)
 	write(t, root, "recipes/quota.md", "# quota\n", 0o644)
+	mkdir(t, root, "recipes/shared", 0o755)
+	write(t, root, "recipes/shared/base.md", "# base\n", 0o444)
+	chmod(t, root, "recipes/shared", 0o555)
 	mkdir(t, root, "empty", 0o700)
 }
 
@@ -80,7 +83,7 @@ func TestGitEachFolderHasItsOwnRepositoryInsideIt(t *testing.T) {
 	ws := t.TempDir()
 	workspaceFixture(t, ws)
 	begin(t, ws)
-	for _, name := range []string{"weather", "clock", "layout", "sdk", "recipes", "empty"} {
+	for _, name := range []string{"weather", "clock", "layout", "recipes", "empty"} {
 		if out := gitIn(t, ws, name, "rev-list", "--count", "HEAD"); out != "1\n" {
 			t.Errorf("%s has %q commits", name, out)
 		}
@@ -90,6 +93,57 @@ func TestGitEachFolderHasItsOwnRepositoryInsideIt(t *testing.T) {
 	}
 	if out := gitIn(t, ws, "weather", "ls-tree", "-r", "--name-only", "HEAD"); !strings.Contains(out, "view/main.go") || strings.Contains(out, "AGENTS") {
 		t.Errorf("weather records:\n%s", out)
+	}
+}
+
+// The SDK and the starter are host-owned and reseeded on every launch, so they are not extensions: they have no repository,
+// Changes does not report them, Keep does not record them, and Undo leaves the turn's edits to them in place.
+func TestGitHostOwnedFoldersAreNotExtensionFolders(t *testing.T) {
+	for _, tc := range []string{"keep", "undo"} {
+		t.Run(tc, func(t *testing.T) {
+			ws := t.TempDir()
+			writableOnCleanup(t, ws)
+			mkdir(t, ws, "weather/view", 0o755)
+			write(t, ws, "weather/view/main.go", "package main\n", 0o644)
+			mkdir(t, ws, "sdk/view", 0o755)
+			write(t, ws, "sdk/view/view.go", "package view\n", 0o644)
+			mkdir(t, ws, "starter", 0o755)
+			write(t, ws, "starter/main.go", "package main\n", 0o644)
+			s := begin(t, ws)
+			for _, name := range []string{"sdk", "starter"} {
+				if _, err := os.Lstat(filepath.Join(ws, name, ".git")); err == nil {
+					t.Fatalf("%s got a repository", name)
+				}
+			}
+			write(t, ws, "weather/view/main.go", "package main // edited\n", 0o644)
+			write(t, ws, "sdk/view/view.go", "package view // reseeded\n", 0o644)
+			write(t, ws, "sdk/view/new.go", "package view\n", 0o644)
+			write(t, ws, "starter/main.go", "package main // reseeded\n", 0o644)
+			write(t, ws, "starter/new.go", "package main\n", 0o644)
+			if got := changes(t, s); !slices.Equal(got, weatherUpdated()) {
+				t.Fatalf("changes %v", got)
+			}
+			if tc == "keep" {
+				if err := s.Keep(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := s.Undo(); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"sdk", "starter"} {
+				if _, err := os.Lstat(filepath.Join(ws, name, ".git")); err == nil {
+					t.Errorf("%s got a repository", name)
+				}
+			}
+			if got, err := os.ReadFile(filepath.Join(ws, "sdk/view/view.go")); err != nil || string(got) != "package view // reseeded\n" {
+				t.Errorf("sdk/view/view.go is %q, err %v", got, err)
+			}
+			for rel, want := range map[string]string{"starter/main.go": "package main // reseeded\n", "starter/new.go": "package main\n", "sdk/view/new.go": "package view\n"} {
+				if got, err := os.ReadFile(filepath.Join(ws, rel)); err != nil || string(got) != want {
+					t.Errorf("%s is %q, err %v", rel, got, err)
+				}
+			}
+		})
 	}
 }
 
@@ -384,7 +438,7 @@ func TestGitUndoOpensUnreadableDirectories(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("requires directory permissions to deny access")
 	}
-	for _, locked := range []string{"", "weather", "weather/server", "weather/.git", "new/deep", "sdk/view"} {
+	for _, locked := range []string{"", "weather", "weather/server", "weather/.git", "new/deep"} {
 		t.Run("locked="+locked, func(t *testing.T) {
 			ws := t.TempDir()
 			workspaceFixture(t, ws)
@@ -608,10 +662,10 @@ func turn(t *testing.T, ws string) {
 	mkdir(t, ws, "layout/main.go", 0o755)
 	write(t, ws, "layout/main.go/inner.go", "package inner\n", 0o644)
 	write(t, ws, "empty/new.go", "package empty\n", 0o644)
-	chmod(t, ws, "sdk/view", 0o755)
-	write(t, ws, "sdk/view/extra.go", "package view\n", 0o644)
-	chmod(t, ws, "sdk/view", 0o555)
 	removeAll(t, ws, "recipes/quota.md")
+	chmod(t, ws, "recipes/shared", 0o755)
+	write(t, ws, "recipes/shared/extra.md", "# extra\n", 0o644)
+	chmod(t, ws, "recipes/shared", 0o555)
 	mkdir(t, ws, "locked/deep", 0o755)
 	write(t, ws, "locked/deep/file", "x", 0o444)
 	chmod(t, ws, "locked/deep", 0o555)

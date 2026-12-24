@@ -75,7 +75,6 @@ func Seed(workspace string, set Set) (Report, error) {
 }
 
 // prune removes from the owned directory dir every entry the set does not list, and the directories that leaves empty.
-// It leaves the .git at the top of dir alone: the change session records each folder there.
 // It never follows a symlink: a link at dir or an unlisted path is itself removed.
 // A link at a listed file is left for place to replace atomically.
 func prune(root, dir string, files map[string][]byte) ([]string, error) {
@@ -103,13 +102,6 @@ func prune(root, dir string, files map[string][]byte) ([]string, error) {
 		}
 		rel, _ := filepath.Rel(root, p)
 		rel = filepath.ToSlash(rel)
-		// The change session's repository is not part of the owned directory, so what seeding owns is only what it lists.
-		if rel == dir+"/.git" {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
 		_, listed := files[rel]
 		switch {
 		case d.IsDir() && listed:

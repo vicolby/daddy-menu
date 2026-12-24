@@ -1,12 +1,14 @@
 // Package gitrepo is the change session adapter for the extension workspace.
-// A widget is one folder, and each widget folder is its own git repository: a .git created inside the folder on first use,
+// Each recorded workspace folder is its own git repository: a .git created inside the folder on first use,
 // owned by Daddy Menu. Begin commits what is on disk, so the last commit is the state before the turn; Changes compares the
 // folder with that commit; Keep commits the turn's changes; and Undo resets the folder to its Begin commit and removes the
 // files and directories git does not record.
 //
-// Every top-level directory of the workspace is a widget folder, the SDK and the layout included. Only build artifacts
-// and the workspace-root .git are excluded. The workspace's own top-level files, such as its instructions file, are not
-// widgets and have no repository. Begin reads them into memory, and the session reports and restores them from that copy.
+// Every top-level directory of the workspace is recorded, the layout included, except sdk and starter. The SDK and
+// the starter are owned by the host, which reseeds them on every launch, so they are excluded: Changes does not report
+// them, Keep does not record them, and Undo does not touch them. Build artifacts and the workspace-root .git are excluded
+// too. The workspace's own top-level files, such as its instructions file, have no repository. Begin
+// reads them into memory, and the session reports and restores them from that copy.
 //
 // Every command runs against one folder through GIT_DIR and GIT_WORK_TREE, with no user or system configuration, hooks,
 // filters, or signing, and a fixed commit identity. Commands name the host's artifact exclusions themselves, and Begin
@@ -15,14 +17,14 @@
 // A repository nested deeper gets the same treatment: nested repositories are neither recorded, reported, restored, nor
 // removed, and Undo leaves them in place.
 //
-// A turn that deletes a whole widget folder deletes its .git with it. Undo cannot restore that folder, because the history
+// A turn that deletes a whole recorded folder deletes its .git with it. Undo cannot restore that folder, because the history
 // it restores from is gone. Undo restores everything else and then says plainly which folders it could not restore.
 //
 // The session does not defend against an agent that deliberately works around it, by rewriting a .git, staging files by hand,
 // or swapping the workspace root for a link. That risk is accepted, and so is git's default file permissions in the repository.
 //
 // Git records files, symlinks, and the executable bit, and nothing else. These are outside what Undo restores:
-//   - Directory modes below a widget folder's top level, and empty directories at Begin. Undo removes every directory
+//   - Directory modes below a recorded folder's top level, and empty directories at Begin. Undo removes every directory
 //     git does not record, empty ones included, and leaves one that holds a build artifact or a nested repository.
 //   - File permission bits other than the executable bit.
 //   - Sockets, named pipes, and device nodes. Git skips them, so Changes never reports one, Keep never records one, and Undo
@@ -65,7 +67,7 @@ func RecordableMode(mode fs.FileMode) bool {
 	return mode.IsRegular() || mode.IsDir() || mode&fs.ModeSymlink != 0
 }
 
-// Begin commits every widget folder of the workspace into its own repository, creating each on first use, and records the
+// Begin commits every recorded workspace folder into its own repository, creating each on first use, and records the
 // commit of each. A symlinked workspace is recorded through its link, and the link itself is left alone.
 // It refuses a workspace that is missing or not a directory, a machine with no git, and a folder git cannot record,
 // such as one holding an unreadable file or one that cannot be written to.
@@ -134,7 +136,7 @@ func unusable(f *folder, err error) error {
 	return changesession.Refuse(changesession.ReasonWorkspaceUnusable, fmt.Sprintf("cannot record %s: %v", f.repo.tree, err))
 }
 
-// folder is one widget folder and its repository.
+// folder is one recorded workspace folder and its repository.
 type folder struct {
 	repo repo
 	// base is the commit at Begin, the state Undo returns to.
@@ -201,7 +203,7 @@ func (s *session) recorded() []*folder {
 
 // listTop maps each top-level entry of the workspace that a session records to its type, a symlink being a symlink whatever
 // it points at. A workspace that is missing or not a directory has none. The workspace-root .git, build artifacts,
-// and entries that are not recordable are left out: they are never reported, kept, restored, or removed.
+// the host-owned sdk and starter, and entries that are not recordable are left out: they are never reported, kept, restored, or removed.
 func (s *session) listTop() (map[string]fs.FileMode, error) {
 	entries, err := os.ReadDir(s.root)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNotDir) {
@@ -213,7 +215,7 @@ func (s *session) listTop() (map[string]fs.FileMode, error) {
 	top := make(map[string]fs.FileMode, len(entries))
 	for _, e := range entries {
 		name, mode := e.Name(), e.Type()
-		if name == ".git" || name == ".DS_Store" || (name == ".cache" && mode.IsDir()) || !RecordableMode(mode) || (!mode.IsDir() && isArtifact(name)) {
+		if name == ".git" || name == "sdk" || name == "starter" || name == ".DS_Store" || (name == ".cache" && mode.IsDir()) || !RecordableMode(mode) || (!mode.IsDir() && isArtifact(name)) {
 			continue
 		}
 		top[name] = mode
@@ -380,7 +382,7 @@ func (s *session) restoreRoot() error {
 	return nil
 }
 
-// restoreFolder returns one widget folder to its Begin commit, and its directory mode to the one it had.
+// restoreFolder returns one recorded folder to its Begin commit, and its directory mode to the one it had.
 // A turn can lock directories against even their owner, so access is opened only once something is refused for lack of it.
 func (s *session) restoreFolder(f *folder) error {
 	if err := unlock(f); err != nil {

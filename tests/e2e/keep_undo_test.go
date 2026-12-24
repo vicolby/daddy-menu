@@ -288,9 +288,20 @@ func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *test
 	waitComposer(t, d, `tone=none status=""`)
 }
 
-// movedFolder is the widget folder whose repository the tests move HEAD in. The SDK is always there, so it has a
-// repository from the first turn on, whatever the turn itself does.
-const movedFolder = "sdk"
+// movedFolder is the extension folder whose repository the tests move HEAD in. The host-owned sdk and starter folders have
+// no repository, so the test workspace gets a folder of its own before the first turn, and it has a repository from the
+// first turn on, whatever the turn itself does.
+const movedFolder = "moved"
+
+func startComposerWithMovedFolder(t *testing.T, home string) *driver {
+	t.Helper()
+	dir := filepath.Join(workspaceOf(home), movedFolder)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSource(t, filepath.Join(dir, "notes.md"), "# moved\n")
+	return startComposerIn(t, home)
+}
 
 // repoGit runs git against the repository the change session keeps inside one widget folder of the app's workspace.
 func repoGit(t *testing.T, home, folder string, args ...string) string {
@@ -330,7 +341,7 @@ func resetHead(t *testing.T, home, base string) {
 func TestAMovedRepositoryRefusesKeepAndUndoUntilHeadIsBack(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
-	d := startComposerIn(t, home)
+	d := startComposerWithMovedFolder(t, home)
 	clock := filepath.Join(workspaceOf(home), "clock")
 
 	askForTheClock(t, d, "")
@@ -364,15 +375,15 @@ func TestAMovedRepositoryRefusesKeepAndUndoUntilHeadIsBack(t *testing.T) {
 func TestAHandEditBeforeATurnIsNotTheTurnsChangeAndSurvivesUndo(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
-	d := startComposerIn(t, home)
+	d := startComposerWithMovedFolder(t, home)
 	clock := filepath.Join(workspaceOf(home), "clock")
-	notes := filepath.Join(workspaceOf(home), "starter", "NOTES.md")
+	notes := filepath.Join(workspaceOf(home), movedFolder, "NOTES.md")
 	if err := os.WriteFile(notes, []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	line := askForTheClock(t, d, "")
-	if strings.Contains(line, "NOTES") || strings.Contains(line, "starter") {
+	if strings.Contains(line, "NOTES") || strings.Contains(line, movedFolder) {
 		t.Fatalf("the bar reports a hand edit made before the turn: %q", line)
 	}
 	if reply := d.do("press undo"); reply != "ok sent" {
@@ -418,7 +429,7 @@ func TestAnEditWithTheSameTreeIsMarkedWhileTheAgentKeepsWorking(t *testing.T) {
 func TestKnownWidgetMarksSurviveHeadMovingBeforeTheTurnEnds(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
-	d := startComposerIn(t, home)
+	d := startComposerWithMovedFolder(t, home)
 	staged := stageExtension(t, "clock", clockView)
 	scratch := shortTemp(t)
 	ready, release := filepath.Join(scratch, "ready"), filepath.Join(scratch, "release")

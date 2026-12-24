@@ -1,6 +1,6 @@
 // Package changesession is the safety boundary around every turn.
 // A change session records the extension workspace before a turn, then reports the diff on disk, keeps it, or undoes it.
-// The git adapter, which records each extension folder in a git repository the host owns, implements Adapter and Session.
+// The gitrepo adapter implements Adapter and Session; its package documentation defines which workspace entries it records.
 // Callers depend only on these interfaces; every destructive operation is guarded inside the adapter that performs it.
 package changesession
 

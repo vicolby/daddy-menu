@@ -106,7 +106,6 @@ const (
 const (
 	SurfaceExtension    uint8 = 1
 	SurfaceLayout       uint8 = 2
-	SurfaceSDK          uint8 = 3
 	SurfaceInstructions uint8 = 4
 	SurfaceRecipes      uint8 = 5
 	SurfaceOther        uint8 = 6
@@ -301,7 +300,6 @@ func Schema() codecgen.Schema {
 			{Name: "OutcomeStopped", Type: codecgen.U8, Value: uint64(OutcomeStopped)},
 			{Name: "SurfaceExtension", Type: codecgen.U8, Value: uint64(SurfaceExtension)},
 			{Name: "SurfaceLayout", Type: codecgen.U8, Value: uint64(SurfaceLayout)},
-			{Name: "SurfaceSDK", Type: codecgen.U8, Value: uint64(SurfaceSDK)},
 			{Name: "SurfaceInstructions", Type: codecgen.U8, Value: uint64(SurfaceInstructions)},
 			{Name: "SurfaceRecipes", Type: codecgen.U8, Value: uint64(SurfaceRecipes)},
 			{Name: "SurfaceOther", Type: codecgen.U8, Value: uint64(SurfaceOther)},

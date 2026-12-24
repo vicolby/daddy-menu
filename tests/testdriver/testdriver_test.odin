@@ -417,17 +417,17 @@ core_messages_reach_the_store_before_the_next_command_runs :: proc(t: ^testing.T
 	setup(&r)
 	defer teardown(&r)
 
-	tree := treegen.encode({{key = 1, kind = .Card, parent = -1, text = "Starter"}})
+	tree := treegen.encode({{key = 1, kind = .Card, parent = -1, text = "Hello"}})
 	defer delete(tree)
-	deliver_list(&r, "starter")
-	deliver_tree(&r, "starter", tree)
+	deliver_list(&r, "hello")
+	deliver_tree(&r, "hello", tree)
 
 	say(&r, "open-popover")
 	summary := say(&r, "tree-summary")
 	testing.expect_value(t, summary.head, "ok 1")
-	testing.expect(t, strings.contains(summary.body[0], "widget=starter "))
+	testing.expect(t, strings.contains(summary.body[0], "widget=hello "))
 	testing.expect(t, strings.contains(summary.body[0], "host=nil"))
-	testing.expect(t, strings.contains(say(&r, "draw-list").body[len(say(&r, "draw-list").body) - 1], "Starter"))
+	testing.expect(t, strings.contains(say(&r, "draw-list").body[len(say(&r, "draw-list").body) - 1], "Hello"))
 	testing.expect(t, strings.contains(strings.join(say(&r, "counters").body, "\n", context.temp_allocator), "core_messages 2"))
 }
 

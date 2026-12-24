@@ -41,7 +41,7 @@ func bundleOfRealTools(t *testing.T) string {
 	return bundle
 }
 
-// A packaged app is launched with a minimal PATH and has no Homebrew directories to search: it must build the starter-style
+// A packaged app is launched with a minimal PATH and has no Homebrew directories to search: it must build the view-style
 // module with only the tools in its bundle, and must not write into the bundle.
 func TestRealBundledToolchainBuildsWithMinimalPathAndNoOtherTools(t *testing.T) {
 	for _, wrapped := range []bool{false, true} {

@@ -527,7 +527,7 @@ func TestTurnWaitsForLaunchBeforeEditingWidget(t *testing.T) {
 	script := `#!/bin/sh
 if [ "$1" = build ]; then
  case "$PWD" in
-  */starter/view)
+  */hello/view)
    touch "$DM_TURN_GATE/started"
    while [ ! -f "$DM_TURN_GATE/release" ]; do sleep 0.01; done
    ;;
@@ -592,7 +592,7 @@ func TestStopDuringLaunchCompletesBeforeTheLaunchBuild(t *testing.T) {
 	script := `#!/bin/sh
 if [ "$1" = build ]; then
  case "$PWD" in
-  */starter/view)
+  */hello/view)
    touch "$DM_TURN_GATE/started"
    while [ ! -f "$DM_TURN_GATE/release" ]; do sleep 0.01; done
    ;;
@@ -640,7 +640,7 @@ exec "$DM_REAL_TINYGO" "$@"
 		}
 	}
 	touchFile(t, release)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	if _, err := os.Stat(filepath.Join(workspaceOf(home), "LATE.md")); !os.IsNotExist(err) {
 		t.Fatalf("canceled agent edited after readiness: %v", err)
 	}
@@ -685,7 +685,7 @@ exec "$DM_REAL_TINYGO" "$@"
 		"DM_REAL_TINYGO="+tinygo, "DM_TURN_GATE="+gate)
 	for {
 		msg := startupReceive(t, client)
-		if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "starter" {
+		if tree, ok := msg.(wire.WidgetTree); ok && tree.ExtensionID == "hello" {
 			break
 		}
 	}

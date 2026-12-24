@@ -63,9 +63,8 @@ Recipes exist to close the agent's knowledge gaps, and they never shape what a f
 
 ## The default is empty
 
-A new install ships the starter onboarding widget and nothing else.
-The starter asks the user to describe a widget in the composer and appears only while there are no user widgets; removing or undoing the last user widget brings it back.
-Every other widget exists because a person asked for it, so no provider-specific widget joins the shipped default inventory.
+A new install ships no widget, and an empty workspace shows the composer alone.
+Every widget exists because a person asked for it, so no provider-specific widget joins the shipped default inventory.
 Community-shared extensions are welcome as a baseline the user's own agent then customizes, while a fixed catalog the user cannot change is not.
 Telemetry is anonymous, carries no user id, device id, prompt text, or file contents, fails silently, and can be turned off.
 Anything richer than that is strictly opt-in and off by default, because users own their data.

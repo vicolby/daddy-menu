@@ -11,6 +11,14 @@
 // first build, vendored dependencies, seeding itself) calls coldModuleCache(home) before it launches, and the core builds
 // from scratch.
 //
+// # The hello widget
+//
+// The host ships no widget, and an empty workspace shows the composer alone. A test that needs a widget at launch, or a
+// first tree to know the core has rendered, has one from prepareHome: it places the hello fixture (workspace_test.go) in a
+// disposable HOME whose workspace holds no extension yet, and waitForHello waits for its tree. A test about the empty
+// workspace calls emptyWorkspace(home) before it launches. The SDK the fixture builds against is seeded into the HOME's
+// state directory first, as the core seeds it at launch, and the module cache is seeded with the builder of that SDK.
+//
 // # Parallel tests
 //
 // Every test runs with t.Parallel, each against its own HOME and app processes, because most of a test is waiting on

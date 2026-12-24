@@ -63,6 +63,8 @@ func run(args []string, stderr io.Writer) int {
 }
 
 // seedWorkspace restores the managed defaults and returns the state directory and the extension workspace.
+// The SDK source is restored beside the workspace, an earlier build's copies of it and of the starter are retired from the
+// workspace, and the workspace instructions are restored last, since they name the SDK directory.
 // A failure is logged with its path and never stops launch; the paths are empty when the state directory is unknown.
 func seedWorkspace(stderr io.Writer) (dir, workspace string) {
 	logErr := func(err error) { logSeedErr(stderr, err) }
@@ -81,7 +83,27 @@ func seedWorkspace(stderr io.Writer) (dir, workspace string) {
 		return "", ""
 	}
 	workspace = statedir.Workspace(dir)
-	set, err := seed.Defaults()
+	sdkDir := statedir.SDK(dir)
+	sdkSet, err := seed.SDK()
+	if err != nil {
+		logErr(err)
+	} else {
+		report, err := seed.Seed(sdkDir, sdkSet)
+		if report.Workspace != "" {
+			fmt.Fprintf(stderr, "core: seeded SDK %s: wrote %d, removed %d\n", report.Workspace, len(report.Written), len(report.Removed))
+		}
+		if err != nil {
+			logErr(err)
+		}
+	}
+	changed, err := seed.Migrate(workspace, sdkDir)
+	if len(changed) > 0 {
+		fmt.Fprintf(stderr, "core: migrated workspace %s: %s\n", workspace, strings.Join(changed, ", "))
+	}
+	if err != nil {
+		logErr(err)
+	}
+	set, err := seed.Defaults(sdkDir)
 	if err != nil {
 		logErr(err)
 		return dir, workspace

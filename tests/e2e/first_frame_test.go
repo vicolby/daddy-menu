@@ -23,35 +23,35 @@ func counterOf(t *testing.T, d *driver, name string) int {
 	return 0
 }
 
-// waitForStarter polls until the core has delivered the starter widget's real tree, while the popover stays closed.
-func waitForStarter(t *testing.T, d *driver) {
+// waitForHello polls until the core has delivered the hello fixture's real tree, while the popover stays closed.
+func waitForHello(t *testing.T, d *driver) {
 	t.Helper()
 	deadline := time.Now().Add(hangGuard())
 	for time.Now().Before(deadline) {
 		for _, line := range d.query("tree-summary") {
-			if strings.Contains(line, "widget=starter ") && strings.Contains(line, "host=nil") {
+			if strings.Contains(line, "widget=hello ") && strings.Contains(line, "host=nil") {
 				return
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("the starter widget's tree never arrived")
+	t.Fatal("the hello widget's tree never arrived")
 }
 
 // dropCoreWidgets removes the widgets the core delivered at launch, so a test that puts its own trees sees only those.
 func dropCoreWidgets(t *testing.T, d *driver) {
 	t.Helper()
-	waitForStarter(t, d)
-	if reply := d.do("remove starter"); reply != "ok" {
-		t.Fatalf("remove starter answered %q", reply)
+	waitForHello(t, d)
+	if reply := d.do("remove " + helloID); reply != "ok" {
+		t.Fatalf("remove %s answered %q", helloID, reply)
 	}
 }
 
-func TestTheFirstFrameAfterOpenHasTheStarterAndNeededNoCoreMessage(t *testing.T) {
+func TestTheFirstFrameAfterOpenHasTheWidgetAndNeededNoCoreMessage(t *testing.T) {
 	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	if got := counterOf(t, d, "painted_frames"); got != 0 {
 		t.Fatalf("a closed popover painted %d frames", got)
 	}
@@ -61,7 +61,7 @@ func TestTheFirstFrameAfterOpenHasTheStarterAndNeededNoCoreMessage(t *testing.T)
 		t.Fatalf("open-popover answered %q", reply)
 	}
 	list := strings.Join(d.query("draw-list"), "\n")
-	for _, want := range []string{"damage ", "quad ", `"Ask for a widget"`} {
+	for _, want := range []string{"damage ", "quad ", `"` + helloTitle + `"`} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("the first frame lacks %q:\n%s", want, list)
 		}
@@ -78,25 +78,25 @@ func TestTheShellDrawsHostStatesInAWidgetsPlace(t *testing.T) {
 	t.Parallel()
 	_, l, d := startDriver(t)
 	l.waitFor(`shell: connected to core`)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	d.do("open-popover")
 
 	for state, want := range map[string]string{"stopped": `"Stopped responding"`, "loading": `"Loading…"`} {
-		if reply := d.do("host-state starter " + state); reply != "ok" {
+		if reply := d.do("host-state " + helloID + " " + state); reply != "ok" {
 			t.Fatalf("host-state %s answered %q", state, reply)
 		}
 		list := strings.Join(d.query("draw-list"), "\n")
-		if !strings.Contains(list, want) || strings.Contains(list, "Ask for a widget") {
+		if !strings.Contains(list, want) || strings.Contains(list, helloTitle) {
 			t.Fatalf("%s did not replace the widget with %s:\n%s", state, want, list)
 		}
 	}
-	if reply := d.do("remove starter"); reply != "ok" {
-		t.Fatalf("remove starter answered %q", reply)
+	if reply := d.do("remove " + helloID); reply != "ok" {
+		t.Fatalf("remove %s answered %q", helloID, reply)
 	}
 	if got := d.query("tree-summary"); len(got) != 0 {
 		t.Fatalf("a removed widget is still held: %q", got)
 	}
-	if reply := d.do("host-state starter stopped"); !strings.HasPrefix(reply, "error: ") {
+	if reply := d.do("host-state " + helloID + " stopped"); !strings.HasPrefix(reply, "error: ") {
 		t.Fatalf("host-state of a missing widget answered %q", reply)
 	}
 }

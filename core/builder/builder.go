@@ -58,6 +58,7 @@ type Builder struct {
 	initErr   error
 	toolDirs  []string
 	bundleDir string
+	sdkDir    string
 
 	mu        sync.Mutex
 	toolchain *toolchain
@@ -81,6 +82,14 @@ type Option func(*Builder)
 // executable. An empty dir means no bundled toolchain.
 func WithBundledToolchain(dir string) Option {
 	return func(b *Builder) { b.bundleDir = dir }
+}
+
+// WithSDK sets the source directory used for a local replacement of the SDK module in a non-vendored build.
+// The compiler receives a snapshot of dir regardless of the replacement's target, and that snapshot contributes to the
+// module's hash. In vendor mode the builder preserves the manifest and vendor metadata and uses the vendored SDK.
+// Without WithSDK the replacement is honored as written, like any other local replacement.
+func WithSDK(dir string) Option {
+	return func(b *Builder) { b.sdkDir = dir }
 }
 
 // WithToolDirs sets the directories searched for TinyGo, Go, and wasm-opt after PATH, in place of the standard
@@ -127,7 +136,7 @@ func (b *Builder) build(ctx context.Context, dir string) (Module, error) {
 		return Module{}, fmt.Errorf("create build directory: %w", err)
 	}
 	defer os.RemoveAll(work)
-	inputs, err := snapshotInputs(ctx, dir, filepath.Join(work, "inputs"), b.cacheDir)
+	inputs, err := snapshotInputs(ctx, dir, filepath.Join(work, "inputs"), b.cacheDir, b.sdkDir)
 	if err != nil {
 		return Module{}, err
 	}

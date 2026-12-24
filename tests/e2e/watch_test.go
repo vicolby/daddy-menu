@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/vicolby/daddy-menu/core/seed"
 )
 
 // These tests edit real files in the dev bundle's workspace and wait for the real FSEvents watcher, the debounce, the
@@ -260,12 +258,8 @@ func TestNewAndDeletedExtensionDirectoriesAddAndRemoveWidgets(t *testing.T) {
 	t.Parallel()
 	r := startWatched(t, "watched")
 	d := r.d
-	set, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
 	added := filepath.Join(r.workspace(), "added")
-	writeSource(t, filepath.Join(added, "go.mod"), strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module added", 1))
+	writeSource(t, filepath.Join(added, "go.mod"), goModFor("added", repoSDK(t)))
 	writeSource(t, filepath.Join(added, "view", "main.go"), watched("new"))
 
 	waitWidget(t, d, "added", "watch ", "watch new shown=1")

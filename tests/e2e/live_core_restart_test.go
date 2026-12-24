@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// firstTreeSettle and treeSettle are how long a core takes to send the starter widget's first tree, from a cold Wasm
+// firstTreeSettle and treeSettle are how long a core takes to send the hello widget's first tree, from a cold Wasm
 // compilation cache and a warm one: the core logs nothing when it does, and the live shell has no test driver to ask.
 const (
 	firstTreeSettle = 45 * time.Second
@@ -24,8 +24,8 @@ const (
 //
 // For each appearance it captures the open popover while the core is
 //
-//	connected    the starter widget's real tree
-//	restarting   killed with SIGKILL, with the starter's last tree under a "Core restarting" card
+//	connected    the hello widget's real tree
+//	restarting   killed with SIGKILL, with the hello's last tree under a "Core restarting" card
 //	restarted    back, with the banner gone
 //	down         killed on every restart until the supervisor gives up, with the recovery text above the last tree
 func TestLiveCoreRestart(t *testing.T) {

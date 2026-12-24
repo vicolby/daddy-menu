@@ -1,7 +1,8 @@
 // Package guidance is the embedded agent's prompt and the checks that keep the workspace instructions whole.
 // The agent prompt rides every turn and points at the workspace agent instructions, which the seeder places in the
 // workspace as a managed default. Both describe only the host ABI that extensions are written against, and both name only
-// files inside the extension workspace.
+// files inside the extension workspace, except the SDK source directory, which the instructions name by its absolute path
+// because the agent reads it and the workspace does not hold it.
 package guidance
 
 import (

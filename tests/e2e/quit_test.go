@@ -14,7 +14,7 @@ func TestQuitStopsAnUnresponsiveCore(t *testing.T) {
 	t.Parallel()
 	cmd, l, d := startDriver(t)
 	pid := corePID(t, l)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
 	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
 		t.Fatal(err)

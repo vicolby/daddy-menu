@@ -4,10 +4,8 @@
 // folder with that commit; Keep commits the turn's changes; and Undo resets the folder to its Begin commit and removes the
 // files and directories git does not record.
 //
-// Every top-level directory of the workspace is recorded, the layout included, except sdk and starter. The SDK and
-// the starter are owned by the host, which reseeds them on every launch, so they are excluded: Changes does not report
-// them, Keep does not record them, and Undo does not touch them. Build artifacts and the workspace-root .git are excluded
-// too. The workspace's own top-level files, such as its instructions file, have no repository. Begin
+// Every top-level directory of the workspace is recorded, the layout included. Build artifacts and the workspace-root .git
+// are excluded. The workspace's own top-level files, such as its instructions file, have no repository. Begin
 // reads them into memory, and the session reports and restores them from that copy.
 //
 // Every command runs against one folder through GIT_DIR and GIT_WORK_TREE, with no user or system configuration, hooks,
@@ -203,7 +201,7 @@ func (s *session) recorded() []*folder {
 
 // listTop maps each top-level entry of the workspace that a session records to its type, a symlink being a symlink whatever
 // it points at. A workspace that is missing or not a directory has none. The workspace-root .git, build artifacts,
-// the host-owned sdk and starter, and entries that are not recordable are left out: they are never reported, kept, restored, or removed.
+// and entries that are not recordable are left out: they are never reported, kept, restored, or removed.
 func (s *session) listTop() (map[string]fs.FileMode, error) {
 	entries, err := os.ReadDir(s.root)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNotDir) {
@@ -215,7 +213,7 @@ func (s *session) listTop() (map[string]fs.FileMode, error) {
 	top := make(map[string]fs.FileMode, len(entries))
 	for _, e := range entries {
 		name, mode := e.Name(), e.Type()
-		if name == ".git" || name == "sdk" || name == "starter" || name == ".DS_Store" || (name == ".cache" && mode.IsDir()) || !RecordableMode(mode) || (!mode.IsDir() && isArtifact(name)) {
+		if name == ".git" || name == ".DS_Store" || (name == ".cache" && mode.IsDir()) || !RecordableMode(mode) || (!mode.IsDir() && isArtifact(name)) {
 			continue
 		}
 		top[name] = mode

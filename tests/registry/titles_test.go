@@ -46,12 +46,13 @@ func titledWidget(title string) string { return fmt.Sprintf(titledSource, title)
 func TestTitlesNameAWidgetByItsCardTitle(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
+	r.extension("clock", titledWidget("Clock now"))
 	reg := r.start()
 	r.drain()
 	r.extension("weather", titledWidget("Weather now"))
 
-	got := reg.Titles(context.Background(), []string{"starter", "weather"})
-	want := map[string]string{"starter": "Ask for a widget", "weather": "Weather now"}
+	got := reg.Titles(context.Background(), []string{"clock", "weather"})
+	want := map[string]string{"clock": "Clock now", "weather": "Weather now"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("titles %v want %v", got, want)
 	}
@@ -87,6 +88,7 @@ func TestTitlesRememberARemovedWidgetAndKeepAGoodTitleThroughABrokenEdit(t *test
 	t.Parallel()
 	r := newRig(t)
 	r.extension("weather", titledWidget("Weather now"))
+	r.extension("clock", titledWidget("Clock now"))
 	reg := r.start()
 	r.drain()
 
@@ -100,9 +102,9 @@ func TestTitlesRememberARemovedWidgetAndKeepAGoodTitleThroughABrokenEdit(t *test
 	}
 
 	// An error card is the core's own tree, titled by the extension id, and is not a title the widget chose.
-	r.extension("starter", brokenSource)
-	r.swap(reg, viewOf("starter"))
-	if got := reg.Titles(context.Background(), []string{"starter"}); got["starter"] != "Ask for a widget" {
+	r.extension("clock", brokenSource)
+	r.swap(reg, viewOf("clock"))
+	if got := reg.Titles(context.Background(), []string{"clock"}); got["clock"] != "Clock now" {
 		t.Fatalf("a broken edit changed the title to %v", got)
 	}
 }

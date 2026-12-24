@@ -87,7 +87,7 @@ func drawn(d *driver) string { return strings.Join(d.query("draw-list"), "\n") }
 func TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState(t *testing.T) {
 	t.Parallel()
 	_, l, d := startDriver(t, coreRestartBackoff)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	tree, err := view.Finish(view.Card("Build", view.Text("passing")))
 	if err != nil {
 		t.Fatal(err)
@@ -107,13 +107,13 @@ func TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState(t *testing.T) {
 	killCore(t, l)
 	waitCoreState(t, d, "restarting")
 	list := drawn(d)
-	for _, want := range []string{`"Core restarting"`, `"Ask for a widget"`, `"passing"`} {
+	for _, want := range []string{`"Core restarting"`, `"Hello"`, `"passing"`} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("the popover lacks %q while the core restarts:\n%s", want, list)
 		}
 	}
 	if got := d.query("tree-summary"); len(got) != 2 {
-		t.Fatalf("the retained trees changed on a restart (ci, starter): %q", got)
+		t.Fatalf("the retained trees changed on a restart (ci, hello): %q", got)
 	}
 	if got := d.query("tree-bytes ci"); len(got) != 1 || got[0] != fmt.Sprintf("%x", tree) {
 		t.Fatalf("the ci tree is not the one the dead core's session put: %q", got)
@@ -123,19 +123,19 @@ func TestKillingTheCoreKeepsEveryTreeUnderACoreRestartingState(t *testing.T) {
 func TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState(t *testing.T) {
 	t.Parallel()
 	_, l, d := startDriver(t, "DM_TEST_BACKOFF_MS=300,600000")
-	waitForStarter(t, d)
-	stale, err := view.Finish(view.Card("Stale", view.Text("stale starter")))
+	waitForHello(t, d)
+	stale, err := view.Finish(view.Card("Stale", view.Text("stale hello")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply := d.do(fmt.Sprintf("put-tree starter %x", stale)); reply != "ok stored" {
+	if reply := d.do(fmt.Sprintf("put-tree hello %x", stale)); reply != "ok stored" {
 		t.Fatalf("put-tree answered %q", reply)
 	}
 	d.do("open-popover")
 
 	pid := killCore(t, l)
 	waitCoreState(t, d, "restarting")
-	if list := drawn(d); !strings.Contains(list, `"stale starter"`) || !strings.Contains(list, `"Core restarting"`) {
+	if list := drawn(d); !strings.Contains(list, `"stale hello"`) || !strings.Contains(list, `"Core restarting"`) {
 		t.Fatalf("the last tree and the state are not both drawn:\n%s", list)
 	}
 
@@ -144,13 +144,13 @@ func TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState(t *t
 		t.Fatalf("still pid %d", pid)
 	}
 	waitCoreState(t, d, "connected")
-	list := waitDrawn(t, d, `"Ask for a widget"`)
-	for _, gone := range []string{"stale starter", "Core restarting", "Core is down"} {
+	list := waitDrawn(t, d, `"Hello"`)
+	for _, gone := range []string{"stale hello", "Core restarting", "Core is down"} {
 		if strings.Contains(list, gone) {
 			t.Fatalf("%q is still drawn after the core came back:\n%s", gone, list)
 		}
 	}
-	if got := d.query("tree-summary"); len(got) != 1 || !strings.Contains(got[0], "widget=starter ") {
+	if got := d.query("tree-summary"); len(got) != 1 || !strings.Contains(got[0], "widget=hello ") {
 		t.Fatalf("the retained trees after the restart: %q", got)
 	}
 }
@@ -158,7 +158,7 @@ func TestTheRestartedCoresLaunchRenderReplacesTreesInPlaceAndClearsTheState(t *t
 func TestACoreThatKeepsDyingEndsDownWithHowToRecover(t *testing.T) {
 	t.Parallel()
 	cmd, l, d := startDriver(t, "DM_TEST_BACKOFF_MS=10,80")
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	d.do("open-popover")
 
 	// 10, 20 and 40ms restarts, then the 80ms the cap allows is refused: the fourth death.
@@ -172,7 +172,7 @@ func TestACoreThatKeepsDyingEndsDownWithHowToRecover(t *testing.T) {
 	l.waitFor(`shell: core down: the core stopped 4 times in a row`)
 	waitCoreState(t, d, "down")
 	list := drawn(d)
-	for _, want := range []string{`"Core is down"`, "Quit Daddy Menu", `"the core stopped 4 times in a row`, `"Ask for a widget"`} {
+	for _, want := range []string{`"Core is down"`, "Quit Daddy Menu", `"the core stopped 4 times in a row`, `"Hello"`} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("the down popover lacks %q:\n%s", want, list)
 		}

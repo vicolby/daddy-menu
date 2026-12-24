@@ -25,7 +25,7 @@ func glyphRow(frame, text string) (float64, bool) {
 func TestWheelingOverTheWidgetsScrollsATallColumnIntoView(t *testing.T) {
 	t.Parallel()
 	_, _, d := startDriver(t)
-	waitForStarter(t, d)
+	waitForHello(t, d)
 	rows := make([]view.Node, 30)
 	for i := range rows {
 		rows[i] = view.Text(fmt.Sprintf("row %d", i+1))

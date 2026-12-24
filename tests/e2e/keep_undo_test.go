@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/core/statedir"
 )
 
@@ -51,12 +50,8 @@ const clockText = "clock says hello"
 // The agent's script is typed into the composer as one line, so a whole extension is one "copy" line.
 func stageExtension(t *testing.T, id, view string) string {
 	t.Helper()
-	set, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := filepath.Join(shortTemp(t), id)
-	writeSource(t, filepath.Join(dir, "go.mod"), strings.Replace(string(set.Files["starter/go.mod"]), "module starter", "module "+id, 1))
+	writeSource(t, filepath.Join(dir, "go.mod"), goModFor(id, repoSDK(t)))
 	writeSource(t, filepath.Join(dir, "view", "main.go"), view)
 	return dir
 }
@@ -176,6 +171,7 @@ func askForTheClock(t *testing.T, d *driver, script string) string {
 func TestAskingForAWidgetShowsItAndTheBarReportsItCreatedAndUndoRemovesBoth(t *testing.T) {
 	t.Parallel()
 	home := shortTemp(t)
+	emptyWorkspace(home)
 	d := startComposerIn(t, home)
 	clock := filepath.Join(workspaceOf(home), "clock")
 	requireExists(t, clock, false)
@@ -208,9 +204,10 @@ func TestAskingForAWidgetShowsItAndTheBarReportsItCreatedAndUndoRemovesBoth(t *t
 	requireNotDrawn(t, d, clockText, "Created Clock", "Keep", notKeptNew, "Keep or Undo to ask again or quit.")
 	// Nothing stale is left in the composer.
 	waitComposer(t, d, `tone=none status=""`)
-	// Undo leaves no user widgets, so onboarding returns.
-	waitForStarter(t, d)
-	requireDrawn(t, d, "Ask for a widget")
+	// Undo leaves the empty workspace it found: no widget, and nothing in its place.
+	if got := d.query("tree-summary"); len(got) != 0 {
+		t.Fatalf("undo left the shell holding %q", got)
+	}
 }
 
 func TestKeepLeavesTheFilesAndTheWidgetAndTheBarSaysSo(t *testing.T) {
@@ -288,9 +285,8 @@ func TestAFailedTurnShowsTheFailureAndItsPartialChangeAndUndoTakesItBack(t *test
 	waitComposer(t, d, `tone=none status=""`)
 }
 
-// movedFolder is the extension folder whose repository the tests move HEAD in. The host-owned sdk and starter folders have
-// no repository, so the test workspace gets a folder of its own before the first turn, and it has a repository from the
-// first turn on, whatever the turn itself does.
+// movedFolder is the extension folder whose repository the tests move HEAD in. The test workspace gets a folder of its own
+// before the first turn, and it has a repository from the first turn on, whatever the turn itself does.
 const movedFolder = "moved"
 
 func startComposerWithMovedFolder(t *testing.T, home string) *driver {

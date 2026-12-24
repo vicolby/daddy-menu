@@ -19,7 +19,7 @@ import (
 	"github.com/vicolby/daddy-menu/core/changesession/gitrepo"
 )
 
-// workspaceFixture writes a workspace with two extensions, a layout, the SDK, instructions, recipes, and an empty extension.
+// workspaceFixture writes a workspace with two extensions, a layout, an extension with read-only files, instructions, recipes, and an empty extension.
 func workspaceFixture(t *testing.T, root string) {
 	t.Helper()
 	writableOnCleanup(t, root)
@@ -35,9 +35,9 @@ func workspaceFixture(t *testing.T, root string) {
 	write(t, root, "clock/view/main.go", "package main // clock\n", 0o644)
 	mkdir(t, root, "layout", 0o755)
 	write(t, root, "layout/main.go", "package main // layout\n", 0o644)
-	mkdir(t, root, "sdk/view", 0o755)
-	write(t, root, "sdk/view/view.go", "package view\n", 0o444)
-	chmod(t, root, "sdk/view", 0o555)
+	mkdir(t, root, "locked/view", 0o755)
+	write(t, root, "locked/view/view.go", "package view\n", 0o444)
+	chmod(t, root, "locked/view", 0o555)
 	write(t, root, "AGENTS.md", "# workspace\n", 0o644)
 	mkdir(t, root, "recipes", 0o755)
 	write(t, root, "recipes/quota.md", "# quota\n", 0o644)
@@ -96,32 +96,31 @@ func TestGitEachFolderHasItsOwnRepositoryInsideIt(t *testing.T) {
 	}
 }
 
-// The SDK and the starter are host-owned and reseeded on every launch, so they are not extensions: they have no repository,
-// Changes does not report them, Keep does not record them, and Undo leaves the turn's edits to them in place.
-func TestGitHostOwnedFoldersAreNotExtensionFolders(t *testing.T) {
+// The workspace holds no host-owned folder: a folder named sdk or starter is a person's extension like any other, so it is
+// recorded in a repository of its own, reported, kept, and undone.
+func TestGitFoldersNamedLikeFormerHostFoldersAreExtensionFolders(t *testing.T) {
 	for _, tc := range []string{"keep", "undo"} {
 		t.Run(tc, func(t *testing.T) {
 			ws := t.TempDir()
 			writableOnCleanup(t, ws)
-			mkdir(t, ws, "weather/view", 0o755)
-			write(t, ws, "weather/view/main.go", "package main\n", 0o644)
-			mkdir(t, ws, "sdk/view", 0o755)
-			write(t, ws, "sdk/view/view.go", "package view\n", 0o644)
-			mkdir(t, ws, "starter", 0o755)
-			write(t, ws, "starter/main.go", "package main\n", 0o644)
+			for _, name := range []string{"sdk", "starter"} {
+				mkdir(t, ws, name+"/view", 0o755)
+				write(t, ws, name+"/view/main.go", "package main\n", 0o644)
+			}
 			s := begin(t, ws)
 			for _, name := range []string{"sdk", "starter"} {
-				if _, err := os.Lstat(filepath.Join(ws, name, ".git")); err == nil {
-					t.Fatalf("%s got a repository", name)
+				if _, err := os.Lstat(filepath.Join(ws, name, ".git")); err != nil {
+					t.Fatalf("%s got no repository: %v", name, err)
 				}
+				write(t, ws, name+"/view/main.go", "package main // edited\n", 0o644)
 			}
-			write(t, ws, "weather/view/main.go", "package main // edited\n", 0o644)
-			write(t, ws, "sdk/view/view.go", "package view // reseeded\n", 0o644)
-			write(t, ws, "sdk/view/new.go", "package view\n", 0o644)
-			write(t, ws, "starter/main.go", "package main // reseeded\n", 0o644)
-			write(t, ws, "starter/new.go", "package main\n", 0o644)
-			if got := changes(t, s); !slices.Equal(got, weatherUpdated()) {
-				t.Fatalf("changes %v", got)
+			write(t, ws, "sdk/view/new.go", "package main\n", 0o644)
+			want := []cs.Change{
+				{Surface: cs.SurfaceExtension, Name: "sdk", Kind: cs.KindUpdated},
+				{Surface: cs.SurfaceExtension, Name: "starter", Kind: cs.KindUpdated},
+			}
+			if got := changes(t, s); !slices.Equal(got, want) {
+				t.Fatalf("changes %v, want %v", got, want)
 			}
 			if tc == "keep" {
 				if err := s.Keep(); err != nil {
@@ -130,18 +129,17 @@ func TestGitHostOwnedFoldersAreNotExtensionFolders(t *testing.T) {
 			} else if err := s.Undo(); err != nil {
 				t.Fatal(err)
 			}
+			wantMain, wantNew := "package main\n", false
+			if tc == "keep" {
+				wantMain, wantNew = "package main // edited\n", true
+			}
 			for _, name := range []string{"sdk", "starter"} {
-				if _, err := os.Lstat(filepath.Join(ws, name, ".git")); err == nil {
-					t.Errorf("%s got a repository", name)
+				if got, err := os.ReadFile(filepath.Join(ws, name, "view/main.go")); err != nil || string(got) != wantMain {
+					t.Errorf("%s/view/main.go is %q, err %v", name, got, err)
 				}
 			}
-			if got, err := os.ReadFile(filepath.Join(ws, "sdk/view/view.go")); err != nil || string(got) != "package view // reseeded\n" {
-				t.Errorf("sdk/view/view.go is %q, err %v", got, err)
-			}
-			for rel, want := range map[string]string{"starter/main.go": "package main // reseeded\n", "starter/new.go": "package main\n", "sdk/view/new.go": "package view\n"} {
-				if got, err := os.ReadFile(filepath.Join(ws, rel)); err != nil || string(got) != want {
-					t.Errorf("%s is %q, err %v", rel, got, err)
-				}
+			if _, err := os.Lstat(filepath.Join(ws, "sdk/view/new.go")); (err == nil) != wantNew {
+				t.Errorf("sdk/view/new.go present=%t, want %t", err == nil, wantNew)
 			}
 		})
 	}

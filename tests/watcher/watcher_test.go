@@ -174,14 +174,22 @@ func TestABurstOfWritesIsOneBatch(t *testing.T) {
 	r.quiet()
 }
 
-func TestTheSDKTheWorkspaceFilesAndDotEntriesAreIgnored(t *testing.T) {
+func TestTheWorkspaceFilesAndDotEntriesAreIgnored(t *testing.T) {
 	r := newRig(t)
-	write(t, filepath.Join(r.root, "sdk/abi/x.go"), "package abi")
 	write(t, filepath.Join(r.root, "AGENTS.md"), "changed")
 	write(t, filepath.Join(r.root, ".hidden/x"), "x")
 	write(t, filepath.Join(r.root, "weather/.git/HEAD"), "ref")
 	write(t, filepath.Join(r.root, "weather/view/.main.go.swp"), "swap")
 	r.quiet()
+}
+
+// The host keeps nothing in the workspace, so a folder called sdk is an extension like any other.
+func TestAnExtensionNamedSDKIsReported(t *testing.T) {
+	r := newRig(t)
+	write(t, filepath.Join(r.root, "sdk/view/main.go"), "package main")
+	if got := r.batch(); !slices.Equal(got, []watcher.Module{view("sdk")}) {
+		t.Fatalf("got %v", got)
+	}
 }
 
 func TestANewExtensionDirectoryIsReported(t *testing.T) {

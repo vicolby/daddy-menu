@@ -3,15 +3,11 @@ package e2e_test
 import (
 	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/vicolby/daddy-menu/core/seed"
-	"github.com/vicolby/daddy-menu/core/statedir"
 	"github.com/vicolby/daddy-menu/core/wire"
 	"github.com/vicolby/daddy-menu/sdk/abi"
 )
@@ -22,17 +18,10 @@ func TestCoreLaunchRendersAllWidgetsWithoutInputAndResendsOnRestart(t *testing.T
 	bin := startupCoreBinary(t)
 	home := shortTemp(t)
 	coldModuleCache(home)
-	workspace := statedir.Workspace(filepath.Join(home, ".daddy-menu"))
-	defaults, err := seed.Defaults()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := seed.Seed(workspace, defaults); err != nil {
-		t.Fatal(err)
-	}
+	seedWorkspace(t, home)
 	for id, source := range map[string]string{
-		"alpha":  strings.ReplaceAll(string(defaults.Files["starter/view/main.go"]), "Ask for a widget", "Alpha ready"),
-		"zulu":   strings.ReplaceAll(string(defaults.Files["starter/view/main.go"]), "Ask for a widget", "Zulu ready"),
+		"alpha":  strings.ReplaceAll(helloSource, helloTitle, "Alpha ready"),
+		"zulu":   strings.ReplaceAll(helloSource, helloTitle, "Zulu ready"),
 		"broken": "package main\nfunc main() { undefinedName() }\n",
 		"initfail": fmt.Sprintf(`package main
 import "github.com/vicolby/daddy-menu/sdk/abi"
@@ -50,16 +39,7 @@ func main() {}
 func render(ptr, n uint32) uint64 { return 0 }
 `,
 	} {
-		dir := filepath.Join(workspace, id)
-		if err := os.MkdirAll(filepath.Join(dir, "view"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		mod := strings.Replace(string(defaults.Files["starter/go.mod"]), "module starter", "module "+id, 1)
-		for name, content := range map[string]string{"go.mod": mod, "view/main.go": source} {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
+		writeExtension(t, home, id, map[string]string{"view/main.go": source})
 	}
 
 	first := map[string][]byte{}

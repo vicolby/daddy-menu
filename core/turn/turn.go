@@ -359,8 +359,6 @@ func surface(s changesession.Surface) uint8 {
 		return wire.SurfaceExtension
 	case changesession.SurfaceLayout:
 		return wire.SurfaceLayout
-	case changesession.SurfaceSDK:
-		return wire.SurfaceSDK
 	case changesession.SurfaceInstructions:
 		return wire.SurfaceInstructions
 	case changesession.SurfaceRecipes:

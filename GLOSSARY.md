@@ -46,7 +46,7 @@ A self-contained unit of capability in the extension workspace, identified by it
 _Avoid_: plugin, add-on, app
 
 **Extension workspace**:
-The active directory holding every extension, the root layout, the SDK, the workspace agent instructions, and the recipes, and the only place the embedded agent edits.
+The active directory holding every extension, the root layout, the workspace agent instructions, and the recipes, and the only place the embedded agent edits.
 _Avoid_: extensions folder, project
 
 **Widget**:
@@ -106,7 +106,7 @@ One entry in the host ABI that the core implements for extensions to call, added
 _Avoid_: host import, bridge method, preload method, IPC channel
 
 **SDK**:
-The Go library shipped into the extension workspace that extensions are written against, carrying the host ABI's types.
+The Go library that extensions are written against, carrying the host ABI's types. It is part of the core, which restores its source beside the extension workspace, never inside it, for the embedded agent to read.
 _Avoid_: contracts, env types
 
 **Build swap**:
@@ -172,16 +172,12 @@ _Avoid_: diff view, approval prompt
 ### Defaults and guidance
 
 **Managed defaults**:
-The files the host ships into the extension workspace and repairs on every launch, never deleting a user extension.
+The files the host ships into the extension workspace and repairs on every launch, never deleting a user extension. No widget is among them.
 _Avoid_: bundled extensions, presets, seeds
 
 **User extension**:
 An extension that exists because the user asked for it, as opposed to a managed default.
 _Avoid_: custom extension, generated extension
-
-**Starter widget**:
-The onboarding widget and the only widget in the shipped defaults. Its visibility follows [the default policy](VISION.md#the-default-is-empty).
-_Avoid_: hello-world, demo widget
 
 **Guidance**:
 The embedded agent's prompt, the workspace agent instructions, and the recipes, together held to the same standard as the runtime.

@@ -26,7 +26,7 @@ MACOS_MIN := 26.0
 RELEASE_BUNDLE ?= build/Daddy Menu.app
 RELEASE_DMG ?= build/Daddy-Menu-$(VERSION)-arm64.dmg
 
-.PHONY: setup check-toolchain build bundle release-bundle release-dmg verify-release test test-rest test-pkgs test-race lint generate check-codegen
+.PHONY: setup check-toolchain build bundle release-bundle release-dmg verify-release test test-rest test-pkgs test-race test-budget lint generate check-codegen
 
 # Bare make lints. setup must be asked for by name.
 .DEFAULT_GOAL := lint
@@ -95,6 +95,13 @@ test-pkgs: check-toolchain
 RACE_PKGS := ./registry/... ./turn/... ./exthost/... ./watcher/...
 test-race: check-toolchain
 	@(cd tests && go test -race -timeout 30m $(RACE_PKGS))
+
+# test-budget runs the packaged-app budget test (tests/budget): it builds the release bundle, launches it with ten widgets
+# on the real menu bar, and holds the memory and idle wakeup budgets to what the kernel accounts to it. It needs a GUI
+# session and the permissions of the native UI tests, which no CI job has, so `make test` and CI skip it; see
+# docs/development.md. It runs verbose because the known-failing idle wakeup check reports through the log.
+test-budget: check-toolchain
+	@(cd tests && DM_NATIVE_UI_TEST=1 go test -v -count=1 -timeout 30m ./budget)
 
 build: check-toolchain
 ifeq ($(GO_DIRS),)

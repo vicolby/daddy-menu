@@ -240,7 +240,7 @@ The first implementation spike either confirms each number or revises it in this
 | --- | --- | --- |
 | Idle CPU, popover closed, no background task due | < 0.1% of one core averaged over 10 min | No render loop, no polling; the shell sleeps on the run loop and the Go scheduler parks when no goroutine is runnable |
 | Host wakeups while idle | at most one per coalesced background tick | All background tasks align to one shared timer grid with the 60-second minimum from baby-menu, so ten extensions wake the machine once a minute, not ten times |
-| Resident memory, shell + core, 10 typical widgets | ≤ 60 MB closed, ≤ 80 MB open | A native Metal shell with no browser engine, one Go runtime, and TinyGo modules of a few hundred KB each |
+| Memory footprint (`phys_footprint`), shell + core, 10 typical widgets | ≤ 60 MB closed, ≤ 80 MB open | A native Metal shell with no browser engine, one Go runtime, and TinyGo modules of a few hundred KB each |
 | Per-instance linear memory | 16 MiB cap by default | Enforced by wazero's memory page limit; growth beyond it fails, and a resulting guest fault is handled as a cut-off |
 | Launch render, 10 widgets, warm module and compilation caches | ≤ 300 ms from core start to a first tree per widget in the shell, once per core start | One instantiation from the compilation cache plus one `render` per widget and one layout `render`, each a few milliseconds; the instances it creates are the ones that serve afterwards, so it adds no resident memory beyond the closed budget. A cold cache adds one TinyGo build per uncached module, as in save to updated widget |
 | Tray click to complete first frame | ≤ 16 ms p95 | The launch render guarantees retained trees, and with a warm atlas the first frame needs no core round trip and lays out only trees that changed while hidden |
@@ -253,6 +253,12 @@ Each process counts its own resident size and wakeups from the kernel's accounti
 The counters are plain integers bumped where the work happens, so they cost nothing at idle, and a release core serves none to the test driver.
 [`tests/e2e/idle_test.go`](tests/e2e/idle_test.go) holds the idle rows to them: after launch, after the popover closes, and after a kept turn with the popover closed, nothing paints, no frame is requested, no Wasm call runs, no wire message moves, and wakeups stay at a sleeping process's baseline.
 A dev build can be told to run a polling timer, and a second test requires the idle check to report it, so the check is known to catch the regression it exists for.
+
+[`tests/budget`](tests/budget/doc.go) holds the memory and wakeup rows to the packaged app itself, which the idle test cannot: it launches the release bundle with ten view-only widgets on the real menu bar and display, and reads the shell's and the core's `phys_footprint` and wakeups from the kernel at fixed points of opening, scrolling and closing the popover (`make test-budget`).
+The memory rows are footprint, not resident size, because resident size counts the clean pages of the shared system libraries every graphical process maps, so it would fail the budget for any app that draws a window.
+The wakeup check holds the shell to a few wakeups in a minute with the popover closed and nothing due, and logs the core's count without holding it to a number, because the Go runtime wakes the core in bursts after activity.
+The shell's check is written and measures on every run, but is known to fail: the packaged shell wakes about 21 times a minute while idle, because of the state `metal.init` creates ([#152](https://github.com/vicolby/daddy-menu/issues/152)).
+The test does not measure the latency rows yet.
 
 ## Extension limits
 

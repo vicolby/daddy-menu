@@ -9,6 +9,7 @@ import ApplicationServices
 //	swift live-popover.swift <shell pid> width           print the open popover's width in points
 //	swift live-popover.swift <shell pid> capture <png>   save the popover window, which must be open
 //	swift live-popover.swift <shell pid> click <x> <y>   left-click at a point in points from the popover's top-left corner
+//	swift live-popover.swift <shell pid> scroll <lines> <count>   scroll the open popover's widget column with real wheel events, then restore the pointer
 
 func fail(_ message: String) -> Never {
     fputs("\(message)\n", stderr)
@@ -235,6 +236,21 @@ case "click":
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.05)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+case "scroll":
+    // The pointer is warped over the widget column for the scroll and put back, so the run leaves the desktop as it was.
+    guard CommandLine.arguments.count == 5, let lines = Int32(CommandLine.arguments[3]), let count = Int(CommandLine.arguments[4]) else {
+        fail("scroll needs lines and count")
+    }
+    guard CGPreflightPostEventAccess(), let bounds = popoverBounds() else { fail("the popover is not open or event posting is not allowed") }
+    let saved = CGEvent(source: nil)!.location
+    CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY + 60))
+    Thread.sleep(forTimeInterval: 0.1)
+    for _ in 0..<count {
+        CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)!.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.03)
+    }
+    Thread.sleep(forTimeInterval: 0.1)
+    CGWarpMouseCursorPosition(saved)
 default:
     fail("unknown command \(command)")
 }

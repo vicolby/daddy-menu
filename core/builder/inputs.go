@@ -6,7 +6,6 @@ import (
 	"go/version"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -97,7 +96,7 @@ func snapshotInputs(ctx context.Context, dir, dst, cacheDir, sdkDir string) (*in
 			continue
 		}
 		var source string
-		if sdkDir != "" && replacement.Old.Path == sdk.Module && replacement.Old.Version == "" {
+		if sdkDir != "" && replacement.Old.Path == sdk.Module {
 			if vendorMode {
 				continue
 			}
@@ -180,15 +179,11 @@ func pointSDKAtCapture(mod *modfile.File, moduleCopy, dst, ancestor, sdkSource s
 	if !strings.HasPrefix(path, "../") {
 		path = "./" + path
 	}
-	for _, r := range slices.Clone(mod.Replace) {
-		if r.Old.Path == sdk.Module && r.Old.Version == "" && r.New.Version == "" {
-			if err := mod.DropReplace(r.Old.Path, r.Old.Version); err != nil {
-				return err
-			}
+	for _, r := range mod.Replace {
+		if r.Old.Path == sdk.Module && r.New.Version == "" {
+			r.New.Path = path
+			r.Syntax.Token[len(r.Syntax.Token)-1] = modfile.AutoQuote(path)
 		}
-	}
-	if err := mod.AddReplace(sdk.Module, "", path, ""); err != nil {
-		return err
 	}
 	data, err := mod.Format()
 	if err != nil {

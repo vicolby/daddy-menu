@@ -108,9 +108,8 @@ func replacesLegacy(mod *modfile.File) bool {
 func repoint(dir string, mod *modfile.File, sdkDir string) error {
 	for _, r := range mod.Replace {
 		if r.Old.Path == sdk.Module && r.New.Version == "" && r.New.Path == legacySDKReplacement {
-			if err := mod.AddReplace(sdk.Module, r.Old.Version, sdkDir, ""); err != nil {
-				return err
-			}
+			r.New.Path = sdkDir
+			r.Syntax.Token[len(r.Syntax.Token)-1] = modfile.AutoQuote(sdkDir)
 		}
 	}
 	data, err := mod.Format()

@@ -3,6 +3,7 @@ package builder_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/vicolby/daddy-menu/core/builder"
+	"github.com/vicolby/daddy-menu/core/seed"
 	"github.com/vicolby/daddy-menu/sdk"
 )
 
@@ -102,6 +104,71 @@ func TestBuildLeavesTheManifestOnDiskAsItWas(t *testing.T) {
 	after, err := os.ReadFile(r.manifest)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("the build rewrote the extension's go.mod: %q %v", after, err)
+	}
+}
+
+func TestBuildPreservesSDKReplacementVersionsAfterMigration(t *testing.T) {
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wildcard := range []bool{false, true} {
+		t.Run(fmt.Sprintf("wildcard=%t", wildcard), func(t *testing.T) {
+			r := newSDKRig(t, func(string) string { return "../sdk" })
+			if err := os.Rename(r.sdkDir, r.sdkDir+" with spaces"); err != nil {
+				t.Fatal(err)
+			}
+			r.sdkDir += " with spaces"
+			ext := filepath.Dir(r.manifest)
+			replacements := sdk.Module + " v0.0.0 => ../sdk\n" + sdk.Module + " v0.1.0 => ../sdk\n"
+			wantVersions := map[string]bool{"v0.0.0": true, "v0.1.0": true}
+			if wildcard {
+				replacements += sdk.Module + " => ../sdk\n"
+				wantVersions[""] = true
+			}
+			writeFile(t, r.manifest, "module ext\n\ngo 1.25\n\nrequire "+sdk.Module+" v0.0.0\n\nreplace (\n"+replacements+")\n", 0o644)
+			if _, err := seed.Migrate(filepath.Dir(ext), r.sdkDir); err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := os.ReadFile(r.manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			installFake(t, filepath.Dir(r.log), fake{build: "go list -deps . >/dev/null || exit 1\nprintf '\\000asm' > \"$out\"\ngo mod edit -json >> \"$out\""})
+			writeFile(t, filepath.Join(filepath.Dir(r.log), "go"), fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", realGo), 0o755)
+			for _, target := range []string{"view", "server"} {
+				src := filepath.Join(ext, target)
+				if err := os.MkdirAll(src, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(src, "main.go"), "package main\nimport _ \""+sdk.Module+"\"\nfunc main() {}\n", 0o644)
+				m, err := builder.New(r.state, builder.WithSDK(r.sdkDir)).Build(context.Background(), src)
+				if err != nil {
+					t.Fatalf("%s build after migration: %v", target, err)
+				}
+				var captured struct {
+					Replace []struct {
+						Old, New struct{ Path, Version string }
+					}
+				}
+				if err := json.Unmarshal(m.Wasm[len(wasmMagic):], &captured); err != nil {
+					t.Fatal(err)
+				}
+				if len(captured.Replace) != len(wantVersions) {
+					t.Fatalf("%s capture changed the replacement count: %+v", target, captured.Replace)
+				}
+				seen := map[string]bool{}
+				for _, replacement := range captured.Replace {
+					if replacement.Old.Path != sdk.Module || !wantVersions[replacement.Old.Version] || seen[replacement.Old.Version] || replacement.New.Version != "" || filepath.IsAbs(replacement.New.Path) {
+						t.Fatalf("%s capture changed the replacement selector or missed its local target: %+v", target, replacement)
+					}
+					seen[replacement.Old.Version] = true
+				}
+			}
+			if after, err := os.ReadFile(r.manifest); err != nil || !bytes.Equal(after, manifest) {
+				t.Fatalf("build changed the migrated manifest: %q, %v", after, err)
+			}
+		})
 	}
 }
 

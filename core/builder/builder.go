@@ -84,7 +84,7 @@ func WithBundledToolchain(dir string) Option {
 	return func(b *Builder) { b.bundleDir = dir }
 }
 
-// WithSDK sets the source directory used for an unversioned local replacement of the SDK module in a non-vendored build.
+// WithSDK sets the source directory used for a local replacement of the SDK module in a non-vendored build.
 // The compiler receives a snapshot of dir regardless of the replacement's target, and that snapshot contributes to the
 // module's hash. In vendor mode the builder preserves the manifest and vendor metadata and uses the vendored SDK.
 // Without WithSDK the replacement is honored as written, like any other local replacement.

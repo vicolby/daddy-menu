@@ -35,12 +35,21 @@ type Report struct {
 }
 
 // Seed makes the directory hold the set's managed files and nothing else in the directories the set owns.
-// It creates a missing directory and writes through a symlinked one without replacing the link.
+// It creates a missing directory and writes through a symlinked one without replacing the link,
+// unless the set owns the directory itself ("."): then a symlink there is replaced by a real directory and never followed.
 // A file outside the set and outside its owned directories, such as a user extension, is never touched.
 // Each file is replaced atomically, and only when its content differs.
 // A failure on one path is joined into the error, naming the path, and the rest are still seeded.
 func Seed(workspace string, set Set) (Report, error) {
 	var report Report
+	if slices.Contains(set.Owned, ".") {
+		// The set prunes the whole directory, so a link there must not stand in for it: what it points at is not ours to prune.
+		if info, err := os.Lstat(workspace); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			if err := os.Remove(workspace); err != nil {
+				return report, fmt.Errorf("replace symlink %s: %w", workspace, err)
+			}
+		}
+	}
 	if _, err := os.Lstat(workspace); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(workspace, 0o755); err != nil {
 			return report, err

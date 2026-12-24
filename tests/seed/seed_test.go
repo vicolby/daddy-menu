@@ -361,11 +361,14 @@ func TestSeedNeverTouchesUserExtensions(t *testing.T) {
 	}
 }
 
-func TestSeedWritesThroughASymlinkedDirectory(t *testing.T) {
-	set := sdkSet(t)
+func TestSeedWritesThroughASymlinkedDirectoryItDoesNotOwn(t *testing.T) {
+	set := defaults(t, sdkDir(t))
 	real := t.TempDir()
-	link := filepath.Join(t.TempDir(), "sdk")
+	link := filepath.Join(t.TempDir(), "extensions")
 	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "mine.txt"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	report, err := seed.Seed(link, set)
@@ -390,6 +393,46 @@ func TestSeedWritesThroughASymlinkedDirectory(t *testing.T) {
 		t.Fatalf("directory %s, want %s", report.Workspace, resolved)
 	}
 	assertSeeded(t, real, set)
+	if data, err := os.ReadFile(filepath.Join(real, "mine.txt")); err != nil || string(data) != "mine\n" {
+		t.Fatalf("a file of the user's changed: %q %v", data, err)
+	}
+}
+
+// The SDK directory is owned whole, so seeding prunes everything in it. A link there must be replaced by a real
+// directory and never followed: what it points at is not the host's to prune.
+func TestSeedReplacesASymlinkedSDKDirectoryWithoutTouchingItsTarget(t *testing.T) {
+	set := sdkSet(t)
+	target := t.TempDir()
+	keep := map[string]string{"notes.txt": "mine\n", "src/main.go": "package main\n"}
+	for rel, content := range keep {
+		p := filepath.Join(target, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "sdk")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.Seed(link, set); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || !info.IsDir() {
+		t.Fatalf("the SDK location is still not a real directory: %v", err)
+	}
+	assertSeeded(t, link, set)
+	for rel, content := range keep {
+		data, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(rel)))
+		if err != nil || string(data) != content {
+			t.Fatalf("the link target's %s changed: %q %v", rel, data, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(target, "sdk.go")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the SDK was written through the link: %v", err)
+	}
 }
 
 func TestSeedRefusesADanglingSymlink(t *testing.T) {

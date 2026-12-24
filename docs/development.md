@@ -86,6 +86,19 @@ The native tests share one menu bar, pointer, and active popover, so within one 
 The lock only covers one process: never run native UI tests from two checkouts or two `go test` processes at once on the same machine, because their popovers close each other and their clicks land in the wrong window.
 A failure from a missing permission or a locked screen is an environment gap to fix, not a reason to skip the test.
 
+## Packaged-app budget test
+
+Run `make test-budget` for the packaged-app measurements. [`ARCHITECTURE.md`](../ARCHITECTURE.md#budgets) owns the targets and current enforcement coverage; [`tests/budget/doc.go`](../tests/budget/doc.go) describes the workload, isolation, and sampling protocol.
+A run takes about five minutes and prints every sample, so a change that moves memory without breaking a budget still shows.
+
+It has the [native UI test requirements](#native-ui-tests), because it drives the same tray button and popover with the same Swift driver.
+CI runs no job that has them, and the existing native UI tests are left out of CI for the same reason, so `make test` and CI skip the test, with a message, unless `DM_NATIVE_UI_TEST=1` is set. `make test-budget` sets it.
+A CI job could run `make test-budget` once a runner is known to grant those permissions; nothing in the test needs more.
+Like the native UI tests it takes the one desktop: run it on an idle machine, not beside another native UI run.
+`DM_LIVE_EVIDENCE` names a directory that keeps the popover screenshots the run takes.
+
+[`wakeupsKnownFailing`](../tests/budget/checks_test.go) documents how the known wakeup failure is reported and when to enable enforcement.
+
 ## Releasing
 
 A release is the ad-hoc signed, arm64, unnotarized app in a DMG, published to GitHub releases and to the `vicolby/homebrew-tap` cask.

@@ -45,7 +45,9 @@ func newRigDebounced(t *testing.T, quiet time.Duration) *rig {
 		mkdir(t, filepath.Join(root, dir))
 	}
 	write(t, filepath.Join(root, "AGENTS.md"), "x")
-	w, err := watcher.Watch(context.Background(), root, watcher.Config{Debounce: quiet})
+	// Finite edits exercise the quiet period, even when a busy runner stretches their duration. The continuous-write
+	// test configures MaxDelay separately to check forced delivery before the workspace becomes quiet.
+	w, err := watcher.Watch(context.Background(), root, watcher.Config{Debounce: quiet, MaxDelay: hangGuard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,13 +162,11 @@ func TestAFileSharedByBothModulesReportsBoth(t *testing.T) {
 }
 
 func TestABurstOfWritesIsOneBatch(t *testing.T) {
-	// The debounce is well over the gap between writes, so a busy machine that stretches a gap past the usual debounce
-	// does not split the burst.
+	// Write without deliberate pauses so this is a finite burst, rather than a stream that can hit MaxDelay.
 	r := newRigDebounced(t, burstDebounce)
 	for i := range 40 {
 		write(t, filepath.Join(r.root, "weather/view/main.go"), string(rune('a'+i%26)))
 		write(t, filepath.Join(r.root, "weather/server/main.go"), string(rune('a'+i%26)))
-		time.Sleep(5 * time.Millisecond)
 	}
 	if got := r.batch(); !slices.Equal(got, []watcher.Module{view("weather"), server("weather")}) {
 		t.Fatalf("got %v", got)

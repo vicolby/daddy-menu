@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Vision
 
 // Drives the real popover of a running shell from outside, as a person would: a click on its tray button, and a
 // screenshot of its window.
@@ -8,7 +9,9 @@ import ApplicationServices
 //	swift live-popover.swift <shell pid> close           click the tray button if the popover is open
 //	swift live-popover.swift <shell pid> width           print the open popover's width in points
 //	swift live-popover.swift <shell pid> capture <png>   save the popover window, which must be open
+//	swift live-popover.swift <shell pid> read-text <png> print text recognized in a screenshot
 //	swift live-popover.swift <shell pid> click <x> <y>   left-click at a point in points from the popover's top-left corner
+//	swift live-popover.swift <shell pid> scroll <lines> <count>   scroll the open popover's widget column with real wheel events, then restore the pointer
 
 func fail(_ message: String) -> Never {
     fputs("\(message)\n", stderr)
@@ -163,6 +166,22 @@ func pressKey(_ key: CGKeyCode, flags: CGEventFlags = []) {
 }
 
 switch command {
+case "read-text":
+    guard CommandLine.arguments.count == 4 else { fail("read-text needs a screenshot path") }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages = ["en-US", "ru-RU"]
+    request.usesLanguageCorrection = false
+    do {
+        try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[3])).perform([request])
+    } catch {
+        fail("Cannot read screenshot text: \(error)")
+    }
+    for observation in request.results ?? [] {
+        if let candidate = observation.topCandidates(1).first {
+            print(candidate.string)
+        }
+    }
 case "desktop-state":
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     print((session?["CGSSessionScreenIsLocked"] as? Bool == true) ? "locked" : "unlocked")
@@ -235,6 +254,21 @@ case "click":
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.05)
     CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
+case "scroll":
+    // The pointer is warped over the widget column for the scroll and put back, so the run leaves the desktop as it was.
+    guard CommandLine.arguments.count == 5, let lines = Int32(CommandLine.arguments[3]), let count = Int(CommandLine.arguments[4]) else {
+        fail("scroll needs lines and count")
+    }
+    guard CGPreflightPostEventAccess(), let bounds = popoverBounds() else { fail("the popover is not open or event posting is not allowed") }
+    let saved = CGEvent(source: nil)!.location
+    CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY + 60))
+    Thread.sleep(forTimeInterval: 0.1)
+    for _ in 0..<count {
+        CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)!.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.03)
+    }
+    Thread.sleep(forTimeInterval: 0.1)
+    CGWarpMouseCursorPosition(saved)
 default:
     fail("unknown command \(command)")
 }

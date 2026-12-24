@@ -1,4 +1,4 @@
-// Package hostcounters is what the shell counts about itself for the development test driver and the budget test: frames
+// Package hostcounters is what the shell counts about itself for the development test driver: frames
 // asked for, wire messages in and out, and the process's own wakeups and resident size.
 //
 // The counters are plain integers bumped where the work happens, so counting costs nothing while the shell is idle, and

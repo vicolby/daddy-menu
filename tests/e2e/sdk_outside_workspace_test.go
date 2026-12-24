@@ -160,6 +160,36 @@ func TestLaunchMigratesAVendoredWidgetAndItsServerStillRebuilds(t *testing.T) {
 	probeDrawing(t, d, ":ok:upgraded:shown")
 }
 
+// Version-qualified SDK replacements were valid in the old workspace. An upgrade must keep both Wasm modules
+// working with the relocated SDK, including when the manifest also has a wildcard replacement.
+func TestLaunchMigratesVersionQualifiedSDKAndBothModulesStillRebuild(t *testing.T) {
+	t.Parallel()
+	for _, wildcard := range []bool{false, true} {
+		name := "versioned"
+		if wildcard {
+			name = "versioned-and-wildcard"
+		}
+		t.Run(name, func(t *testing.T) {
+			home := shortTemp(t)
+			coldModuleCache(home)
+			dir := installServerProbe(t, home, "probe", probeView(`ctx.Invoke("echo", []byte("shown"))`, `ctx.Invoke("echo", []byte("press"))`, "", ""), serverProbeServer)
+			manifest := strings.Replace(legacyGoMod("probe"), sdk.Module+" =>", sdk.Module+" v0.0.0 =>", 1)
+			if wildcard {
+				manifest += "replace " + sdk.Module + " => ../sdk\n"
+			}
+			writeSource(t, filepath.Join(dir, "go.mod"), manifest)
+			_, d := startProbe(t, home)
+			waitProbe(t, d, ":ok:echo:shown")
+			pressProbe(t, d, "Run")
+			waitProbe(t, d, ":ok:echo:press")
+			writeSource(t, filepath.Join(dir, "server", "main.go"), strings.Replace(serverProbeServer, `[]byte("echo:")`, `[]byte("migrated:")`, 1))
+			waitProbe(t, d, ":ok:migrated:shown")
+			probeDrawing(t, d, ":ok:migrated:shown")
+			requireExists(t, filepath.Join(workspaceOf(home), "sdk"), false)
+		})
+	}
+}
+
 // The host's SDK is authoritative even when a widget's manifest names a stale or unusable copy. The public oracle is
 // a working view/server round trip; compiling the named broken SDK would instead fail before any response appeared.
 func TestTheCoreBuildsViewAndServerWithItsSDKDespiteAStaleReplacement(t *testing.T) {
